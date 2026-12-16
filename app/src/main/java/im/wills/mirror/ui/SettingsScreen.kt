@@ -61,6 +61,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         SetRow("volume", "Volume", (Library.volume.value * 100).roundToInt().toString() + "%", Library.volume.value),
         SetRow("outline", "Outline highlight on posters and cast", if (Library.outline.value) "On" else "Off"),
         SetRow("name", "Your name", Library.name.value),
+        SetRow("player", "Player", PLAYERS.first { it.first == Library.player.value }.second),
         SetRow("addons", "Addons", im.wills.mirror.data.Addons.list.size.let { if (it == 0) "None" else "$it installed" }),
         SetRow("clear", "Clear Library and recent searches", cleared),
         SetRow("update", "Check for updates", upd.ifEmpty { Updater.version }),
@@ -73,6 +74,10 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         when (rows[i].id) {
             "sounds" -> Library.set(ctx, "sounds", !Library.sounds.value)
             "outline" -> Library.set(ctx, "outline", !Library.outline.value)
+            "player" -> {
+                val k = PLAYERS.indexOfFirst { it.first == Library.player.value }
+                Library.set(ctx, "player", PLAYERS[(k + dx + PLAYERS.size) % PLAYERS.size].first)
+            }
             "volume" -> {
                 val v = Library.volume.value
                 val k = VOL_STEPS.indices.minBy { abs(VOL_STEPS[it] - v) }
@@ -191,3 +196,5 @@ private fun NameEditor(draft: String, nk: Int) {
         }
     }
 }
+
+private val PLAYERS = listOf("auto" to "Built in (VLC if needed)", "vlc" to "Built in VLC", "external" to "Another app")

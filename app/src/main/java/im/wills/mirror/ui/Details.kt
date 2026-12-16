@@ -58,6 +58,10 @@ fun runtimeText(min: Int): String = when {
 }
 
 private const val ML_STEP = 176f
+/** Overview: margin from the screen edges, and the fixed box the logo sits in (top left). */
+private const val EDGE_D = 72f
+private const val LOGO_SLOT_W = 560f
+private const val LOGO_SLOT_H = 170f
 val STAGE_RECT = Rect(96f, 470f, 1728f, 540f)
 
 // Content entry and exit (round 2): elements rise in from slightly below, one after another, and on Back sink out
@@ -226,30 +230,30 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
 
         Box(Modifier.fillMaxSize().graphicsLayer { translationY = pageY.spx }) {
             // ---------- page 0: overview ----------
-            val parts = ArrayList<@Composable (Modifier) -> Unit>()
-            if (dd != null) {
-                val logoUrl = img(dd.logo)
-                val lb = rememberLogo(logoUrl)
-                if (logoUrl != null && lb != null) {
-                    parts += { m ->
-                        val (w, h) = logoSize(lb, 440f, if (tv) 150f else 170f)
-                        Box(m.padding(top = (if (tv) 72 else 96).px, bottom = (if (tv) 24 else 36).px).size(w.px, h.px)) {
-                            LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = if (tv) 150f else 170f, shadowAlpha = .5f)
+            // Fixed places (round 6): the logo sits in a fixed box 72px from the left and top; the details always start
+            // at the same height under that box; the buttons sit 72px from the left and bottom. Nothing moves with the
+            // logo's or the synopsis's size.
+            val meta = metaLine(dd, x)
+            val rating = imdb
+            val genres = x.genres.joinToString(" / ")
+            val head: @Composable (Modifier) -> Unit = { m ->
+                Box(m.size(LOGO_SLOT_W.px, LOGO_SLOT_H.px)) {
+                    if (dd != null) {
+                        val logoUrl = img(dd.logo)
+                        val lb = rememberLogo(logoUrl)
+                        if (logoUrl != null && lb != null) {
+                            LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = LOGO_SLOT_H, shadowAlpha = .5f)
+                        } else if (logoUrl == null) {
+                            T(x.title, if (tv) 64f else 72f, weight = 700, lineHeight = 1.05f, maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 820.px))
                         }
-                    }
-                } else if (logoUrl == null) {
-                    parts += { m ->
-                        T(x.title, if (tv) 64f else 76f, weight = 700, lineHeight = 1.05f,
-                            modifier = m.padding(top = (if (tv) 80 else 110).px, bottom = (if (tv) 24 else 36).px).widthIn(max = 820.px))
                     }
                 }
             }
-            val meta = metaLine(dd, x)
-            val rating = imdb
-            parts += { m ->
+            val info = ArrayList<@Composable (Modifier) -> Unit>()
+            info += { m ->
                 Row(m.padding(bottom = 14.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.px)) {
                     T(meta.joinToString(" · "), 26f, color = Ink80)
-                    if (rating != null) Chip("IMDb $rating")
+                    if (rating != null) ImdbChip(rating)
                     if (saved) Row(verticalAlignment = Alignment.CenterVertically) {
                         T("·", 20f, color = Ink45)
                         Spacer(Modifier.width(12.px))
@@ -257,19 +261,19 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                     }
                 }
             }
-            val genres = x.genres.joinToString(" / ")
-            parts += { m ->
-                if (genres.isNotEmpty()) T(genres, 22f, weight = 500, letterSpacingEm = .01f, modifier = m.padding(bottom = (if (tv) 18 else 26).px))
-                else Spacer(m.height((if (tv) 18 else 26).px))
+            info += { m ->
+                if (genres.isNotEmpty()) T(genres, 22f, weight = 500, letterSpacingEm = .01f, modifier = m.padding(bottom = 22.px))
+                else Spacer(m.height(22.px))
             }
-            if (dd != null && dd.tagline.isNotEmpty() && !tv) parts += { m ->
-                T(dd.tagline, 32f, weight = 400, lineHeight = 1.3f, modifier = m.padding(bottom = 14.px).widthIn(max = 860.px))
+            if (dd != null && dd.tagline.isNotEmpty() && !tv) info += { m ->
+                T(dd.tagline, 30f, weight = 400, lineHeight = 1.3f, maxLines = 2, modifier = m.padding(bottom = 14.px).widthIn(max = 900.px))
             }
-            parts += { m ->
-                T(x.overview, if (tv) 24f else 26f, color = Ink80, lineHeight = 1.5f, maxLines = 4,
-                    modifier = m.padding(bottom = (if (tv) 30 else 40).px).widthIn(max = 860.px))
+            info += { m ->
+                // room for most synopses in full; very long ones end with an ellipsis
+                T(x.overview, if (tv) 24f else 25f, color = Ink80, lineHeight = 1.5f, maxLines = if (tv) 7 else 6, ellipsis = true,
+                    modifier = m.widthIn(max = 900.px))
             }
-            parts += { m ->
+            val buttons: @Composable (Modifier) -> Unit = { m ->
                 Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
                     val labels = buildList {
                         add("Play") // "Resume Sx Ey" once watch progress is tracked
@@ -279,9 +283,13 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                     labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv) }
                 }
             }
-            val total = parts.size + 1 // + page bar
-            Column(Modifier.padding(start = 96.px, top = 40.px)) {
-                parts.forEachIndexed { i, p -> p(Modifier.stagger(i + 1, total)) }
+            val total = info.size + 3 // logo, info parts, buttons, pointers
+            Box(Modifier.size(1920.px, 1080.px)) {
+                head(Modifier.offset(EDGE_D.px, EDGE_D.px).stagger(1, total))
+                Column(Modifier.offset(EDGE_D.px, (EDGE_D + LOGO_SLOT_H + 34f).px)) {
+                    info.forEachIndexed { i, p -> p(Modifier.stagger(i + 2, total)) }
+                }
+                buttons(Modifier.align(Alignment.BottomStart).padding(start = EDGE_D.px, bottom = EDGE_D.px).stagger(info.size + 2, total))
             }
 
             if (dd != null) {
@@ -292,7 +300,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                     if (poster != null) {
                         AsyncImage(
                             model = Images.posterRequest(poster, 380.spx.toInt(), 570.spx.toInt()), contentDescription = null,
-                            contentScale = ContentScale.Crop, modifier = Modifier.offset(96.px, 130.px).size(380.px, 570.px).clip(RoundedCornerShape(4.px)),
+                            contentScale = ContentScale.Crop, modifier = Modifier.offset(96.px, ((1080 - 570) / 2).px).size(380.px, 570.px).clip(RoundedCornerShape(4.px)),
                         )
                     }
                     Column(Modifier.offset(620.px, 110.px).width(1204.px)) {

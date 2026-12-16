@@ -79,7 +79,6 @@ sealed class Screen {
     data class Browse(val section: String) : Screen()
     data object Search : Screen()
     data object Addons : Screen()
-    class ExploreGrid(val tab: String, val section: Int, val from: Rect?) : Screen()
     data class Person(val id: Int, val face: String?) : Screen()
     data class Episodes(val item: Item) : Screen()
     class Sources(val args: SourcesArgs) : Screen()
@@ -95,7 +94,7 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     /** Fading out over the screen below (Back from screens other than Details, or a replace). */
     var leaving by mutableStateOf(false)
     /** Fades in over the screen below. */
-    val fadeIn = screen !is Screen.Home && screen !is Screen.ExploreGrid && !(screen is Screen.Details && hero != null)
+    val fadeIn = screen !is Screen.Home && !(screen is Screen.Details && hero != null)
     /** The card this screen would expand from / shrink back into, measured on demand. */
     var cardSnap: (() -> CardSnap?)? = null
 }

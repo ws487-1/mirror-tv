@@ -1,26 +1,38 @@
 package im.wills.mirror.ui
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,23 +47,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import android.view.SurfaceView
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import im.wills.mirror.data.Library
 import kotlinx.coroutines.delay
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 private fun clock(sec: Int): String {
     val s = sec.coerceAtLeast(0)
@@ -60,122 +69,326 @@ private fun clock(sec: Int): String {
 }
 
 private val frameDim = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(.78f, .78f, .78f, 1f) })
+private val hhmm = DateTimeFormatter.ofPattern("HH:mm")
+private val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, .75f)
+private val SUB_SIZES = listOf(38f, 48f, 60f)
+private val SUB_SIZE_NAMES = listOf("Small", "Medium", "Large")
+
+// Bottom row, left to right: Audio, Subtitles | back 10 s, play/pause, forward 10 s (centred on the screen) | Fit, Speed, Sources
+private const val B_AUDIO = 0
+private const val B_SUBS = 1
+private const val B_BACK = 2
+private const val B_PLAY = 3
+private const val B_FWD = 4
+private const val B_FIT = 5
+private const val B_SPEED = 6
+private const val B_SOURCES = 7
+
+/** A side panel: audio or subtitle choices. */
+private class Panel(val kind: String, val title: String, val rows: List<TrackOpt>)
 
 /**
- * Player: plays an addon stream (ExoPlayer), or without one is the mock (the backdrop as a paused frame).
- * Up = progress bar, Down = buttons. Left/Right seeks on the bar or moves between buttons. The controls hide
- * 4 s after the last key while "playing"; any key brings them back.
+ * Player. ExoPlayer by default; when ExoPlayer or the box can't decode a stream (no playable audio or video track,
+ * a decoder or format error) it hands over to libVLC at the same point. Settings > Player can pick VLC outright.
+ * Without a stream it's the mock (the backdrop as a paused frame).
+ *
+ * Keys with the controls hidden: Left/Right skip 10 s, OK pauses, anything else shows the controls.
+ * With them shown: Up = progress bar (Left/Right seek, faster while held), Down = the button row.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val ctx = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
+    val main = remember { Handler(Looper.getMainLooper()) }
     val stream = args.stream?.takeIf { it.playable }
-    // A real stream plays through ExoPlayer; without one this stays the mock (the backdrop as a paused frame).
-    val exo = remember { stream?.let { buildPlayer(ctx, it) } }
+    val resumeKey = remember { (args.imdb ?: args.title) + if (args.season != null) ":${args.season}:${args.episode}" else "" }
+    val resumeAt = remember { if (stream != null) Library.resumeAt(resumeKey) else 0 }
+
+    var engine by remember {
+        mutableStateOf<Engine?>(stream?.let { if (Library.player.value == "vlc") VlcEngine(ctx, it, resumeAt * 1000L) else ExoEngine(ctx, it) })
+    }
     var total by remember { mutableIntStateOf((if (args.runtime > 0) args.runtime else 110) * 60) }
-    var pos by remember { mutableIntStateOf(if (exo != null) 0 else (total * .32f).toInt()) }
-    var playing by remember { mutableStateOf(exo != null) }
-    var buffering by remember { mutableStateOf(exo != null) }
+    var pos by remember { mutableIntStateOf(if (stream != null) 0 else (total * .32f).toInt()) }
+    var playing by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(stream != null) }
     var firstFrame by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    var noteAt by remember { mutableLongStateOf(0L) }
+    var cues by remember { mutableStateOf("") }
+    var aspect by remember { mutableFloatStateOf(0f) }
+    var fit by remember { mutableIntStateOf(0) }
+    var speed by remember { mutableIntStateOf(0) }
     var shown by remember { mutableStateOf(true) }
-    var focus by remember { mutableIntStateOf(1) } // -1 = bar, buttons 0..3
+    var focus by remember { mutableIntStateOf(B_PLAY) } // -1 = bar
     var bump by remember { mutableIntStateOf(0) }
+    var panel by remember { mutableStateOf<Panel?>(null) }
+    var pi by remember { mutableIntStateOf(0) }
+    var resumed by remember { mutableStateOf(resumeAt <= 0 || Library.player.value == "vlc") }
+    var lastSeek by remember { mutableLongStateOf(0L) }
+    var seekRun by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(exo) {
-        val l = object : Player.Listener {
-            override fun onRenderedFirstFrame() { firstFrame = true }
-            override fun onPlayerError(e: PlaybackException) { error = "This source couldn't be played (" + e.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ') + ")" }
+    fun say(s: String) { note = s; noteAt = System.currentTimeMillis() }
+
+    DisposableEffect(engine) {
+        val e = engine
+        if (e != null) {
+            e.onFirstFrame = { main.post { firstFrame = true } }
+            e.onCues = { c -> main.post { cues = c } }
+            e.onError = { msg, fallback -> main.post {
+                if (engine !== e) return@post
+                if (fallback && e is ExoEngine && stream != null) {
+                    val at = e.positionMs().takeIf { it > 0 } ?: (resumeAt * 1000L)
+                    firstFrame = false; cues = ""; buffering = true
+                    engine = VlcEngine(ctx, stream, at)
+                    say("$msg, so it's playing in VLC")
+                } else error = msg
+            } }
         }
-        exo?.addListener(l)
-        view.keepScreenOn = exo != null
-        onDispose { exo?.removeListener(l); exo?.release(); view.keepScreenOn = false }
+        view.keepScreenOn = e != null
+        onDispose {
+            e?.let { x ->
+                val p = (x.positionMs() / 1000).toInt(); val t = (x.durationMs() / 1000).toInt()
+                if (t > 0 && p > 30) Library.saveResume(resumeKey, if (p > t * .95f) 0 else p)
+                x.release()
+            }
+            view.keepScreenOn = false
+        }
     }
-    LaunchedEffect(exo, playing) {
-        if (exo != null) {
+    LaunchedEffect(engine, fit) { engine?.setFit(fit) }
+    LaunchedEffect(engine, speed) { engine?.setSpeed(SPEEDS[speed]) }
+    LaunchedEffect(engine, playing) {
+        val e = engine
+        if (e != null) {
+            var n = 0
             while (true) {
-                pos = (exo.currentPosition / 1000).toInt()
-                if (exo.duration > 0) total = (exo.duration / 1000).toInt()
-                playing = exo.playWhenReady
-                buffering = exo.playbackState == Player.STATE_BUFFERING
-                delay(500)
+                pos = (e.positionMs() / 1000).toInt()
+                val d = (e.durationMs() / 1000).toInt()
+                if (d > 0) total = d
+                buffering = e.buffering()
+                aspect = e.aspect()
+                if (!resumed && d > 0) {
+                    resumed = true
+                    if (resumeAt > 30 && resumeAt < d * .95f) { e.seekTo(resumeAt * 1000L); pos = resumeAt; say("Resumed at ${clock(resumeAt)}") }
+                }
+                if (++n % 60 == 0 && pos > 30) Library.saveResume(resumeKey, pos) // every 15 s
+                delay(250)
             }
         } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
     }
-    LaunchedEffect(shown, playing, bump) {
-        if (shown && playing) { delay(4000); shown = false }
+    LaunchedEffect(shown, playing, bump, panel) {
+        if (shown && playing && panel == null) { delay(4500); shown = false }
     }
+    LaunchedEffect(noteAt) { if (note != null) { delay(5000); note = null } }
+
     fun seek(d: Int) {
         pos = (pos + d).coerceIn(0, total)
-        exo?.seekTo(pos * 1000L)
+        engine?.seekTo(pos * 1000L)
+    }
+    /** Held arrows on the bar: 10 s steps, then 30 s, then a minute. */
+    fun seekHeld(dir: Int) {
+        val now = System.currentTimeMillis()
+        seekRun = if (now - lastSeek < 350) seekRun + 1 else 0
+        lastSeek = now
+        seek(dir * when { seekRun < 5 -> 10; seekRun < 14 -> 30; else -> 60 })
     }
     fun toggle() {
         playing = !playing
-        exo?.playWhenReady = playing
+        engine?.playing = playing
+    }
+    fun openPanel(kind: String) {
+        val e = engine ?: return say("No tracks in the preview")
+        val rows = if (kind == "audio") e.audio() else e.subs() + TrackOpt("size", "Text size: " + SUB_SIZE_NAMES[Library.subSize.intValue], false)
+        if (rows.isEmpty() || (kind == "audio" && rows.size < 1)) return say("No audio tracks to choose from yet")
+        panel = Panel(kind, if (kind == "audio") "Audio" else "Subtitles", rows)
+        pi = rows.indexOfFirst { it.selected }.coerceAtLeast(0)
     }
 
     nav.handler(entry.uid) { k ->
-        if (k == Key.Back) { nav.pop(); return@handler true }
         bump++
-        if (!shown) { shown = true; return@handler true }
+        panel?.let { pn ->
+            when (k) {
+                Key.Back, Key.Left -> panel = null
+                Key.Up -> pi = (pi - 1).coerceAtLeast(0)
+                Key.Down -> pi = (pi + 1).coerceAtMost(pn.rows.size - 1)
+                Key.Ok -> {
+                    val r = pn.rows[pi]
+                    if (r.id == "size") {
+                        Library.set(ctx, "subSize", (Library.subSize.intValue + 1) % SUB_SIZES.size)
+                        panel = Panel(pn.kind, pn.title, pn.rows.dropLast(1) + TrackOpt("size", "Text size: " + SUB_SIZE_NAMES[Library.subSize.intValue], false))
+                    } else {
+                        if (pn.kind == "audio") engine?.selectAudio(r.id) else engine?.selectSub(r.id)
+                        panel = null
+                    }
+                }
+                else -> {}
+            }
+            return@handler true
+        }
+        if (k == Key.Back) { if (shown && error == null) shown = false else nav.pop(); return@handler true }
+        if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null))); return@handler true }
+        if (!shown) {
+            shown = true
+            when (k) {
+                Key.Left, Key.Right -> { focus = -1; seekHeld(if (k == Key.Left) -1 else 1) }
+                Key.Ok -> toggle()
+                else -> {}
+            }
+            return@handler true
+        }
         when (k) {
             Key.Up -> focus = -1
-            Key.Down -> if (focus == -1) focus = 1
-            Key.Left -> if (focus == -1) seek(-10) else focus = (focus - 1).coerceAtLeast(0)
-            Key.Right -> if (focus == -1) seek(10) else focus = (focus + 1).coerceAtMost(3)
+            Key.Down -> if (focus == -1) focus = B_PLAY
+            Key.Left -> if (focus == -1) seekHeld(-1) else focus = (focus - 1).coerceAtLeast(0)
+            Key.Right -> if (focus == -1) seekHeld(1) else focus = (focus + 1).coerceAtMost(B_SOURCES)
             Key.Ok -> when (focus) {
-                0 -> seek(-10)
-                1, -1 -> toggle()
-                2 -> seek(10)
-                3 -> nav.replace(Screen.Sources(args.with(null)))
+                -1, B_PLAY -> toggle()
+                B_BACK -> seek(-10)
+                B_FWD -> seek(10)
+                B_AUDIO -> openPanel("audio")
+                B_SUBS -> openPanel("subs")
+                B_FIT -> fit = (fit + 1) % FIT_MODES.size
+                B_SPEED -> speed = (speed + 1) % SPEEDS.size
+                B_SOURCES -> nav.replace(Screen.Sources(args.with(null)))
             }
             else -> {}
         }
         true
     }
 
-    val osd by animateFloatAsState(if (shown) 1f else 0f, tween(500, easing = Ease), label = "osd")
-    val paused by animateFloatAsState(if (!playing && shown) 1f else 0f, tween(500, easing = CssEase), label = "pm")
+    val osd by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "osd")
+    val paused by animateFloatAsState(if (!playing) 1f else 0f, tween(500, easing = CssEase), label = "pm")
+    val panelIn by animateFloatAsState(if (panel != null) 1f else 0f, tween(300, easing = Ease), label = "pn")
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (exo != null) AndroidView(factory = { c -> SurfaceView(c).also { exo.setVideoSurfaceView(it) } }, modifier = Modifier.fillMaxSize())
+        // the picture: ExoPlayer's surface is sized here to keep the video's shape; VLC scales its own
+        val e = engine
+        if (e != null) key(e) {
+            if (e.scalesItself || fit == 2 || aspect <= 0f) AndroidView(factory = { c -> e.view(c) }, modifier = Modifier.fillMaxSize())
+            else BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val screen = maxWidth / maxHeight
+                val m = if (fit == 0) {
+                    if (aspect > screen) Modifier.fillMaxWidth().aspectRatio(aspect) else Modifier.fillMaxHeight().aspectRatio(aspect)
+                } else {
+                    if (aspect > screen) Modifier.requiredSize(maxHeight * aspect, maxHeight) else Modifier.requiredSize(maxWidth, maxWidth / aspect)
+                }
+                AndroidView(factory = { c -> e.view(c) }, modifier = m)
+            }
+        }
         if (!firstFrame) Crossfade(args.backdrop, Modifier.fillMaxSize(), colorFilter = frameDim)
-        if (exo != null && (buffering || !firstFrame) && error == null) T("Loading", 22f, weight = 400, color = Ink60, letterSpacingEm = .12f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.px, end = 96.px))
-        error?.let { T(it, 26f, weight = 400, color = Ink80, modifier = Modifier.align(Alignment.Center)) }
         if (!firstFrame) Box(Modifier.fillMaxSize().drawBehind {
             drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
                 center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
         })
-        T("PAUSED", 22f, weight = 400, color = Ink60, letterSpacingEm = .12f, modifier = Modifier.offset(96.px, 84.px).graphicsLayer { alpha = paused })
+        if (e != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
+        error?.let {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                T(it, 30f, weight = 400, color = Ink)
+                T("Press OK to choose another source", 24f, color = Ink60, modifier = Modifier.padding(top = 12.px))
+            }
+        }
 
+        // subtitles (ExoPlayer; VLC draws its own), lifted above the controls while they show
+        if (cues.isNotBlank()) {
+            val sz = SUB_SIZES[Library.subSize.intValue]
+            T(cues, sz, weight = 500, color = Color.White, lineHeight = 1.25f, align = TextAlign.Center,
+                shadow = Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 240.px).graphicsLayer { translationY = -(70f + osd * 300f).spx })
+        }
+
+        // top: what's playing on the left, the time on the right
+        Box(Modifier.fillMaxWidth().height(260.px).graphicsLayer { alpha = maxOf(osd, paused) }
+            .background(Brush.verticalGradient(0f to Color.Black.copy(.7f), 1f to Color.Transparent))) {
+            Column(Modifier.offset(96.px, 72.px)) {
+                T(if (!playing) "PAUSED" else e?.name?.uppercase() ?: "PREVIEW", 20f, weight = 400, color = Ink60, letterSpacingEm = .14f)
+                note?.let { T(it, 24f, weight = 400, color = Ink80, modifier = Modifier.padding(top = 10.px)) }
+            }
+            var now by remember { mutableStateOf(LocalTime.now()) }
+            LaunchedEffect(Unit) { while (true) { delay(5000); now = LocalTime.now() } }
+            T(now.format(hhmm), 44f, weight = 300, letterSpacingEm = -.02f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.px, end = 96.px))
+        }
+
+        // bottom: title, progress, buttons
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .graphicsLayer { alpha = osd; translationY = (1f - osd) * 24.spx }
                 .background(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Black.copy(.6f), 1f to Color.Black.copy(.9f)))
-                .padding(start = 96.px, end = 96.px, top = 200.px, bottom = 70.px)
+                .padding(start = 96.px, end = 96.px, top = 200.px, bottom = 64.px)
         ) {
-            T(args.title, 48f, weight = 700, lineHeight = 1.1f, maxLines = 1, ellipsis = true)
-            if (args.sub.isNotEmpty()) T(args.sub, 24f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 10.px))
-            Bar(pos.toFloat() / total, focus == -1)
-            Row(Modifier.fillMaxWidth().padding(top = 18.px), horizontalArrangement = Arrangement.SpaceBetween) {
+            T(args.title, 44f, weight = 400, lineHeight = 1.1f, maxLines = 1, ellipsis = true)
+            if (args.sub.isNotEmpty()) T(args.sub, 24f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 8.px))
+            Bar(pos.toFloat() / total.coerceAtLeast(1), focus == -1)
+            Row(Modifier.fillMaxWidth().padding(top = 14.px), horizontalArrangement = Arrangement.SpaceBetween) {
                 T(clock(pos), 22f, weight = 400, color = Ink60)
-                T(clock(total - pos) + " left", 22f, weight = 400, color = Ink60)
+                val left = total - pos
+                val ends = LocalTime.now().plusSeconds((left / SPEEDS[speed]).toLong()).format(hhmm)
+                T("-" + clock(left) + "   ·   ends at " + ends, 22f, weight = 400, color = Ink60)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 18.px), horizontalArrangement = Arrangement.Center) {
-                for (b in 0..3) {
-                    if (b > 0) Spacer(Modifier.width(28.px))
-                    PButton(focus == b) {
-                        when (b) {
-                            0 -> rotateIcon(false)
-                            1 -> if (playing) pauseIcon() else playIcon()
-                            2 -> rotateIcon(true)
-                            else -> listIcon()
+            Box(Modifier.fillMaxWidth().padding(top = 14.px).height(84.px)) {
+                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+                    OsdText("Audio", focus == B_AUDIO)
+                    Spacer(Modifier.width(44.px))
+                    OsdText("Subtitles", focus == B_SUBS)
+                }
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                    for (b in B_BACK..B_FWD) {
+                        if (b > B_BACK) Spacer(Modifier.width(36.px))
+                        PButton(focus == b) {
+                            when (b) {
+                                B_BACK -> rotateIcon(false)
+                                B_PLAY -> if (playing) pauseIcon() else playIcon()
+                                else -> rotateIcon(true)
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                    OsdText(FIT_MODES[fit], focus == B_FIT, endAnchor = true)
+                    Spacer(Modifier.width(44.px))
+                    OsdText(SPEEDS[speed].let { if (it == 1f) "1×" else "${it}×".replace(".0×", "×") }, focus == B_SPEED, endAnchor = true)
+                    Spacer(Modifier.width(44.px))
+                    OsdText("Sources", focus == B_SOURCES, endAnchor = true)
+                }
+            }
+        }
+
+        // audio / subtitles panel
+        if (panelIn > 0f) {
+            val pn = panel
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = panelIn }.background(Color.Black.copy(.35f)))
+            Column(
+                Modifier.align(Alignment.CenterEnd).width(620.px).fillMaxHeight()
+                    .graphicsLayer { alpha = panelIn; translationX = (1f - panelIn) * 60.spx }
+                    .background(Brush.horizontalGradient(0f to Color.Black.copy(.6f), .3f to Color.Black.copy(.88f)))
+                    .padding(start = 80.px, end = 72.px, top = 120.px)
+            ) {
+                if (pn != null) {
+                    T(pn.title, 22f, weight = 400, color = Ink60, letterSpacingEm = .14f)
+                    Column(Modifier.padding(top = 28.px).wrapContentHeight(Alignment.Top, unbounded = true)
+                        .graphicsLayer { translationY = -maxOf(0, pi - 9) * 62f.spx }) {
+                        pn.rows.forEachIndexed { n, r ->
+                            val on = n == pi
+                            val c by animateColorAsState(if (on) Color.White else Ink60, tween(200, easing = CssEase), label = "pr")
+                            Row(Modifier.height(62.px), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(10.px).clip(CircleShape).background(if (r.selected) Color.White else Color.Transparent))
+                                Spacer(Modifier.width(22.px))
+                                T(r.label, 28f, weight = if (on) 400 else 300, colorProducer = { c }, maxLines = 1, ellipsis = true)
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** A text button in the player's row: dim, and white and a little larger when focused (like Details' buttons). */
+@Composable
+private fun OsdText(label: String, on: Boolean, endAnchor: Boolean = false) {
+    val c by animateColorAsState(if (on) Color.White else Ink45, tween(220, easing = CssEase), label = "oc")
+    val sc by animateFloatAsState(if (on) 1.1f else 1f, tween(250, easing = Ease), label = "os")
+    T(label, 28f, weight = if (on) 400 else 300, colorProducer = { c },
+        modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(if (endAnchor) 1f else 0f, .5f) })
 }
 
 @Composable
@@ -232,20 +445,4 @@ private fun DrawScope.rotateIcon(cw: Boolean) {
     drawLine(Ink, tip, Offset(tip.x - s * u(.5f), tip.y + u(4.5f)), strokeWidth = stroke().width, cap = StrokeCap.Round)
 }
 
-private fun DrawScope.listIcon() {
-    val w = stroke().width
-    for ((i, y) in listOf(6f, 12f, 18f).withIndex()) drawLine(Ink, at(3f, y), at(if (i == 2) 11f else 21f, y), strokeWidth = w, cap = StrokeCap.Round)
-    val p = Path().apply { val a = at(15f, 15f); moveTo(a.x, a.y); at(21f, 18f).let { lineTo(it.x, it.y) }; at(15f, 21f).let { lineTo(it.x, it.y) }; close() }
-    drawPath(p, Ink, style = stroke())
-}
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun buildPlayer(ctx: android.content.Context, s: im.wills.mirror.data.Stream): ExoPlayer {
-    val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(s.headers)
-        .setUserAgent(s.headers["User-Agent"] ?: "Mirror")
-    val p = ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).build()
-    p.setMediaItem(MediaItem.fromUri(s.url!!))
-    p.playWhenReady = true
-    p.prepare()
-    return p
-}

@@ -112,7 +112,18 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     // Round 2: the featured artwork cycles through every title in the row.
     // col and feat count along an endless row: the title is list[pos % n] (round 5: the row wraps around)
     val pos = if (inRail) col else feat
-    val cur = pos % n
+    // The artwork follows the focus, but while a direction is held (moves under 200 ms apart) it waits until the
+    // focus settles, so fast scrolling only moves posters instead of decoding a full-screen backdrop for every step.
+    val pace = remember { object { var last = 0L } }
+    var heroPos by remember { mutableIntStateOf(pos) }
+    LaunchedEffect(pos) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val rapid = now - pace.last < 200
+        pace.last = now
+        if (rapid) delay(200)
+        heroPos = pos
+    }
+    val cur = heroPos % n
     val shown: Item? = list?.getOrNull(cur)
 
     // Keep the neighbours of the focused item warm (backdrops + logos).
@@ -183,9 +194,10 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
         Box(content) { ArtCard(shown, CARD_RECT, art, hideLogo = nav.logoHeld(entry)) }
 
-        // Clock, date and menu: one column whose right edge sits 72px from the screen edge, like the art on the left.
+        // Clock, date and menu: one column beside the art, one poster gap from it. Its left edge is fixed, so a wider
+        // digit in the time never shifts it.
         Box(Modifier.fillMaxSize()) {
-            Column(content.align(Alignment.TopEnd).padding(top = EDGE.px, end = EDGE.px)) {
+            Column(content.offset((CARD_RECT.x + CARD_RECT.w + 26.4f).px, EDGE.px)) {
                 Clock(size = 149f)
                 Column(Modifier.padding(top = 56.px), verticalArrangement = Arrangement.spacedBy(8.px)) {
                     MENU.forEachIndexed { i, m ->

@@ -75,6 +75,7 @@ private const val VISIBLE = 7
  */
 @Composable
 fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
+    val srcCtx = androidx.compose.ui.platform.LocalContext.current
     var i by remember { mutableIntStateOf(0) }
     val streams = remember { mutableStateListOf<Stream>() }
     var pending by remember { mutableIntStateOf(0) }
@@ -126,7 +127,11 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, count - 1))
             Key.Ok -> if (!real) {
                 nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })))
-            } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s -> nav.replace(Screen.Player(args.with(s))) }
+            } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s ->
+                // Settings > Player > Another app: hand it over and stay here; Mirror plays it if no app takes it
+                val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
+                if (im.wills.mirror.data.Library.player.value != "external" || !openExternal(srcCtx, s, title)) nav.replace(Screen.Player(args.with(s)))
+            }
             else -> {}
         }
         true

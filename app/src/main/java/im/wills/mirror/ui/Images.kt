@@ -119,6 +119,13 @@ object Images {
         d?.cast?.take(6)?.forEach { c -> img(c.photo)?.let { u -> runCatching { loader.execute(posterRequest(u, face, face)) } } }
     }
 
+    /** Fetch an episode still ahead of time: decoded into memory when [decode], otherwise only onto the disk. */
+    suspend fun prefetchStill(url: String, wPx: Int, hPx: Int, decode: Boolean) {
+        val r = posterRequest(url, wPx, hPx).newBuilder()
+        if (!decode) r.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
+        runCatching { loader.execute(r.build()) }
+    }
+
     /** The system is short of memory: let go of decoded images (they reload from the disk cache). */
     fun trim() {
         backdrops.evictAll()

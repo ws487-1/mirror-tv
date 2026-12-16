@@ -35,6 +35,23 @@ object Library {
         volume.value = prefs.getFloat("volume", 0.5f)
         outline.value = prefs.getBoolean("outline", false)
         name.value = prefs.getString("name", "Will") ?: "Will"
+        player.value = prefs.getString("player", "auto") ?: "auto"
+        subSize.value = prefs.getInt("subSize", 1)
+    }
+
+    /** Which player plays streams: "auto" (ExoPlayer, VLC when it can't), "vlc", or "external" (another app). */
+    val player = androidx.compose.runtime.mutableStateOf("auto")
+    /** Subtitle text size: 0 small, 1 medium, 2 large. */
+    val subSize = androidx.compose.runtime.mutableIntStateOf(1)
+
+    /** Where playback stopped, in seconds, per title or episode (the last 200). */
+    fun resumeAt(key: String): Int = runCatching { JSONObject(prefs.getString("resume", "{}")!!).optInt(key, 0) }.getOrDefault(0)
+    fun saveResume(key: String, sec: Int) {
+        val o = runCatching { JSONObject(prefs.getString("resume", "{}")!!) }.getOrDefault(JSONObject())
+        o.remove(key)
+        if (sec > 0) o.put(key, sec)
+        while (o.length() > 200) o.remove(o.keys().next())
+        prefs.edit().putString("resume", o.toString()).apply()
     }
 
     fun set(ctx: Context, key: String, v: Any) {
@@ -44,6 +61,8 @@ object Library {
             "outline" -> { outline.value = v as Boolean; e.putBoolean(key, v) }
             "volume" -> { volume.value = v as Float; e.putFloat(key, v) }
             "name" -> { name.value = v as String; e.putString(key, v) }
+            "player" -> { player.value = v as String; e.putString(key, v) }
+            "subSize" -> { subSize.value = v as Int; e.putInt(key, v) }
         }
         e.apply()
     }

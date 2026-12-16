@@ -1,1 +1,2 @@
 -keep class im.wills.mirror.** { *; }
+-keep class org.videolan.libvlc.** { *; }

@@ -22,6 +22,7 @@ import im.wills.mirror.update.Updater
 
 class MainActivity : ComponentActivity() {
     private var nav: Nav? = null
+    private var lastArrow = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +74,10 @@ class MainActivity : ComponentActivity() {
         }
         if (event.action != KeyEvent.ACTION_DOWN) return true
         if (event.repeatCount > 0 && (k == Key.Ok || k == Key.Back)) return true
+        // Held arrows: at most one step every 90 ms, so a held direction scrolls evenly instead of flooding the UI
+        val now = event.eventTime
+        if (event.repeatCount > 0 && now - lastArrow < 90) return true
+        lastArrow = now
         val n = nav ?: return true
         // The launch greeting swallows keys; any key skips it.
         if (Greeting.phase.value != GreetPhase.Done) { Greeting.skip(); return true }

@@ -29,6 +29,8 @@ android {
         targetSdk = 35
         versionCode = vCode
         versionName = vName
+        // TV boxes are ARM; leaving out x86 keeps libVLC's native code (and the update download) about half the size
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -50,6 +52,9 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+
+    // compress libVLC's native code inside the APK: the download and the repo copy stay ~40 MB instead of ~100 MB
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     buildFeatures {
         compose = true
@@ -79,5 +84,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
     // QR code for adding addons from a phone
     implementation("com.google.zxing:core:3.5.4")
+    // fallback player for formats ExoPlayer or the box can't decode (DTS, TrueHD, some MKV and AVI files)
+    implementation("org.videolan.android:libvlc-all:3.7.8")
 
 }

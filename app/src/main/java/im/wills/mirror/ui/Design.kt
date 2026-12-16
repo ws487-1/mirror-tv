@@ -65,6 +65,8 @@ val FlyEase: Easing = CubicBezierEasing(.4f, 0f, .2f, 1f)
 /** Rails: a quick ease in and out, no bounce (round 2). */
 val RailEase: Easing = CubicBezierEasing(.45f, 0f, .25f, 1f)
 const val RAIL_MS = 260
+/** A rail already in motion: ease out only. */
+val RailGlide: Easing = CubicBezierEasing(0f, 0f, .2f, 1f)
 
 // DM Sans variable. Browsers set the optical size axis from the font size (font-optical-sizing: auto),
 // so each (weight, size) gets its own variation settings.

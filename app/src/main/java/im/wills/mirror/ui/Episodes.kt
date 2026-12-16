@@ -1,5 +1,9 @@
 package im.wills.mirror.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.launch
@@ -49,6 +53,7 @@ import im.wills.mirror.data.Episode
 import im.wills.mirror.data.Item
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -155,12 +160,26 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
     val dd = d
     val season = dd?.seasons?.getOrNull(si)
     val sn = season?.number
-    // this season and its neighbours, so a season switch rarely waits
+    // this season and the next two either side, with the stills you'd land on, so flicking through seasons rarely
+    // waits: the nearest season's stills are decoded, the ones two away only fetched to the disk (keeps RAM low).
     LaunchedEffect(sn) {
         if (dd == null || sn == null) return@LaunchedEffect
-        for (k in intArrayOf(si, si + 1, si - 1)) {
+        delay(120)
+        val near = intArrayOf(si, si + 1, si - 1, si + 2, si - 2)
+        for (k in near) {
             val s2 = dd.seasons.getOrNull(k)?.number ?: continue
             if (eps[s2] == null) runCatching { Tmdb.season(seed.id, s2) }.getOrNull()?.let { eps[s2] = it }
+        }
+        val at = (sn.let { eps[it] }?.getOrNull(ei)?.n) ?: 1
+        val lw = LW.spx.toInt(); val lh = LH.spx.toInt() // the list requests every still at this one size
+        for (k in near.drop(1)) {
+            val list = dd.seasons.getOrNull(k)?.number?.let { eps[it] } ?: continue
+            val c = list.indices.minByOrNull { abs(list[it].n - at) } ?: continue
+            val decode = abs(k - si) == 1
+            for (j in (c - 1)..(c + 3)) {
+                val u = img(list.getOrNull(j)?.still) ?: continue
+                Images.prefetchStill(u, lw, lh, decode)
+            }
         }
     }
     val episodes = sn?.let { eps[it] } ?: emptyList()
@@ -232,7 +251,14 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         val bg = img(ep?.still ?: x.backdrop ?: x.poster)
         val blur = ((30f - .5f) / .57735f).spx
         Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.1f; scaleY = 1.1f }) {
-            Crossfade(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
+            // An episode's still comes from the same request as its thumbnail in the list, so it's already in memory
+            // and swaps at once, however fast the list moves (the full-size decode used before couldn't keep up).
+            if (ep?.still != null) androidx.compose.animation.Crossfade(bg, Modifier.fillMaxSize(), tween<Float>(220, easing = CssEase), label = "epbg") { u ->
+                if (u != null) AsyncImage(
+                    model = Images.posterRequest(u, LW.spx.toInt(), LH.spx.toInt()), contentDescription = null,
+                    contentScale = ContentScale.Crop, colorFilter = dimBg, modifier = Modifier.fillMaxSize(),
+                )
+            } else Crossfade(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)))
 
@@ -261,14 +287,32 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(120.px).zIndex(5f).graphicsLayer { alpha = rest() }
             .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(.85f))))
 
-        // season switcher
+        // season switcher: one row that slides, so the selected season always sits at the same spot (above the
+        // list) with earlier seasons passing off to the left and fading; every season is reachable however many
         if (dd != null && dd.seasons.isNotEmpty()) {
-            Row(Modifier.offset(SX.px, 90.px).zIndex(6f).graphicsLayer { alpha = rest() }) {
-                dd.seasons.forEachIndexed { i, s ->
-                    val sel = i == si
-                    val col by animateColorAsState(if (sel) Color.White else Color.White.copy(.45f), tween(300, easing = CssEase), label = "sc")
-                    if (i > 0) Spacer(Modifier.width(40.px))
-                    T(if (s.name.startsWith("season", ignoreCase = true)) s.name else "Season ${s.number}", 26f, weight = if (sel) 700 else 500, colorProducer = { col })
+            val widths = remember(dd) { HashMap<Int, Float>() }
+            var meas by remember(dd) { mutableIntStateOf(0) }
+            var off = 0f
+            meas.let { for (n in 0 until si) off += (widths[n] ?: 130f) + 40f }
+            val sx by animateFloatAsState(-off, tween(RAIL_MS + 60, easing = RailEase), label = "ssx")
+            val clipL = 420f // the row is clipped here (right of the logo) with a soft fade into it
+            Box(
+                Modifier.offset(clipL.px, 80.px).size((1920f - clipL).px, 56.px).zIndex(6f)
+                    .graphicsLayer { alpha = rest(); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen; clip = true }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.horizontalGradient(0f to Color.Transparent, ((SX - clipL - 40f) / (1920f - clipL)) to Color.Black, 1f to Color.Black),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                    }
+            ) {
+                Row(Modifier.offset((SX - clipL).px, 10.px).wrapContentWidth(Alignment.Start, unbounded = true).graphicsLayer { translationX = sx.spx }) {
+                    dd.seasons.forEachIndexed { i, s ->
+                        val sel = i == si
+                        val col by animateColorAsState(if (sel) Color.White else Color.White.copy(.45f), tween(300, easing = CssEase), label = "sc")
+                        if (i > 0) Spacer(Modifier.width(40.px))
+                        T(if (s.name.startsWith("season", ignoreCase = true)) s.name else "Season ${s.number}", 26f, weight = if (sel) 700 else 500, colorProducer = { col }, maxLines = 1,
+                            modifier = Modifier.onSizeChanged { val w = it.width / Canvas.pxPerUnit; if (widths[i] != w) { widths[i] = w; meas++ } })
+                    }
                 }
             }
         }

@@ -1,5 +1,15 @@
 # Changelog
 
+## v6 (round 6: player, Library, Explore in one screen, fixed layouts)
+- Home: holding an arrow glides smoothly (repeats are paced, the rail no longer restarts its ease each step, and the big artwork waits until you slow down); the clock, date and menu sit one poster gap right of the art with a fixed left edge, so the time no longer jerks when digits change; the date sits just under the time.
+- Explore: one screen (round-4 mockup B): All / Movies / Series, then sections and genres in a sliding row, then 4 x 2 posters with the focused title's artwork, details and overview. The old menu is gone.
+- Library: new screen. "Library" and All / Movies / Series top left, the focused title's artwork top right with its details to the left, two rows of eight large posters along the bottom with even 72 px margins and even gaps; Right past the last column turns the page.
+- Details page: fixed layout. Logo 72 px from the left and top, details at fixed positions below it whatever the logo's size, buttons bottom left 72 px from the edges, and the full synopsis when it fits.
+- Cast & details: the poster is centred top to bottom.
+- IMDb: the rating chip uses the IMDb logo instead of the word (Details, Explore, Library).
+- Episodes: every season is reachable; the season names slide so the selected one stays in place, earlier ones fading off to the left. The next two seasons each way and the thumbnails you'd land on are loaded ahead. The blurred background follows the focused episode instantly, even when scrolling fast.
+- Player: redesigned. The picture keeps its shape (Fit, Zoom or Stretch); play controls centred with Audio and Subtitles on the left and Fit, Speed and Sources on the right; audio and subtitle track menus with subtitle size; resume where you stopped; Left/Right skip 10 s with the controls hidden and speed up while held; clock and "ends at" time; smaller buffer for low-RAM boxes. VLC is built in and takes over automatically when the box can't decode a stream (DTS or TrueHD audio, some MKV and AVI files). Settings > Player can pick VLC or another app instead.
+
 ## v5 (round 5: Home layout, Explore and Sources polish, performance)
 - Greeting: the words fade, the blurred backdrop holds for a beat, then Home (loaded underneath during the greeting) fades in gently.
 - Home: no row title; the art is 72px from the left and top and reaches down to one poster gap above the row; clock 20% bigger with its top level with the art; clock, date and menu sit 72px from the right edge; menu words a little larger; no dark fade over the posters; the row is an endless carousel; Up from the row goes to Settings; Down from the menu lands on the featured title.

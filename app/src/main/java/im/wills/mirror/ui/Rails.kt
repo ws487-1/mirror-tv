@@ -59,8 +59,11 @@ fun Rail(
     val tx = remember { Animatable(-shift * step) }
     var moving by remember { mutableStateOf(false) }
     LaunchedEffect(shift) {
+        // From rest: the quick ease in and out. Already moving (a held key): carry on without easing in again,
+        // so a run of steps is one continuous glide instead of a stutter of restarts.
+        val running = moving
         moving = true
-        tx.animateTo(-shift * step, tween(RAIL_MS, easing = RailEase))
+        tx.animateTo(-shift * step, if (running) tween(180, easing = RailGlide) else tween(RAIL_MS, easing = RailEase))
         moving = false
     }
     val edge by animateFloatAsState(if (moving) 1f else 0f, tween(if (moving) 120 else 220, easing = CssEase), label = "edge")

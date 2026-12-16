@@ -1,0 +1,171 @@
+package im.wills.mirror.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import im.wills.mirror.data.Library
+import im.wills.mirror.data.Tmdb
+import im.wills.mirror.data.img
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+// Layout: two rows of eight large posters along the bottom with the same 72 px margin left, right and bottom and one
+// even gap between posters; "Library" and the All / Movies / Series tabs top left; the focused title's artwork top
+// right, ending one poster gap above the posters, with its details to the left of it.
+private const val L_EDGE = 72f
+private const val L_COLS = 8
+private const val L_PER = 16
+private const val L_W = 196f
+private val L_GAP = (1920f - 2 * L_EDGE - L_COLS * L_W) / (L_COLS - 1) // ≈ 29.7
+private const val L_H = 294f
+private val L_TOP = 1080f - L_EDGE - 2 * L_H - L_GAP // ≈ 390
+private val L_PAGE_W = L_COLS * (L_W + L_GAP) + 120f
+private val L_ART = Rect(1920f - L_EDGE - 512f, L_EDGE, 512f, 288f)
+private const val L_INFO_X = 760f
+
+private object LibraryState { val tab = mutableIntStateOf(0); val fi = mutableIntStateOf(0) }
+
+/** Library: saved titles, newest first, as pages of 8 x 2 posters. Right past the last column turns the page. */
+@Composable
+fun LibraryScreen(nav: Nav, entry: Entry) {
+    var tab by LibraryState.tab
+    var fiState by LibraryState.fi
+    var zone by remember { mutableStateOf("grid") } // tabs | grid
+    val tabId = EXPLORE_TABS[tab].first
+    val items = Library.saved.filter { tabId == "all" || it.type == tabId }
+    if (items.isEmpty() && zone == "grid" && Library.saved.isNotEmpty()) zone = "tabs"
+    val fi = fiState.coerceIn(0, maxOf(0, items.size - 1))
+    val page = fi / L_PER
+    val item = items.getOrNull(fi)
+    val art = remember { ArtState() }
+    fun snap() = art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f)
+
+    var info by remember { mutableStateOf<List<String>>(emptyList()) }
+    var rating by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(item?.key) {
+        rating = null
+        val it = item ?: return@LaunchedEffect
+        info = listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Movie")
+        delay(150)
+        val dt = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
+        info = listOfNotNull(it.year.ifEmpty { null }, dt?.runtime?.takeIf { r -> r > 0 }?.let { r -> runtimeText(r) } ?: if (it.type == "tv") "Series" else null, dt?.cert?.ifEmpty { null })
+        rating = dt?.imdbId?.let { id -> Tmdb.peekImdb(id)?.ifEmpty { null } ?: Tmdb.imdbRating(id) }
+        Images.prefetch(it)
+    }
+
+    entry.cardSnap = { snap() }
+
+    nav.handler(entry.uid) { k ->
+        if (k == Key.Back) { if (zone != "grid" && items.isNotEmpty()) zone = "grid" else nav.pop(); return@handler true }
+        if (zone == "tabs") when (k) {
+            Key.Left -> { tab = (tab - 1).coerceAtLeast(0); fiState = 0 }
+            Key.Right -> { tab = (tab + 1).coerceAtMost(EXPLORE_TABS.size - 1); fiState = 0 }
+            Key.Down, Key.Ok -> if (items.isNotEmpty()) zone = "grid"
+            else -> {}
+        } else {
+            val inPage = fi % L_PER
+            val r = inPage / L_COLS
+            val c = inPage % L_COLS
+            when (k) {
+                Key.Left -> if (c > 0) fiState = fi - 1 else if (page > 0) fiState = (fi - L_PER + L_COLS - 1).coerceAtMost(items.size - 1)
+                Key.Right -> if (c < L_COLS - 1 && fi + 1 < items.size) fiState = fi + 1
+                    else if ((page + 1) * L_PER < items.size) fiState = minOf(items.size - 1, (page + 1) * L_PER + r * L_COLS)
+                Key.Up -> if (r > 0) fiState = fi - L_COLS else zone = "tabs"
+                Key.Down -> if (r == 0 && fi + L_COLS < items.size) fiState = fi + L_COLS
+                Key.Ok -> item?.let { nav.open(it, snap()) }
+                else -> {}
+            }
+        }
+        true
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        BlurBackdrop(img(item?.backdrop))
+
+        // title and tabs
+        Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px)) {
+            T("Library", 64f, weight = 200, letterSpacingEm = -.01f)
+            Row(Modifier.padding(top = 26.px)) {
+                EXPLORE_TABS.forEachIndexed { n, (_, label) ->
+                    if (n > 0) Spacer(Modifier.width(40.px))
+                    val on = n == tab
+                    val foc = zone == "tabs" && on
+                    val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "lt")
+                    val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "lts")
+                    Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
+                        T(label, 28f, weight = 400, colorProducer = { c })
+                        val bar by animateFloatAsState(if (on) 1f else 0f, tween(300, easing = Ease), label = "ltb")
+                        Box(Modifier.padding(top = 9.px).size(26.px, 3.px).graphicsLayer { alpha = bar; scaleX = bar; transformOrigin = TransformOrigin(0f, .5f) }.clip(RoundedCornerShape(2.px)).background(Color.White))
+                    }
+                }
+            }
+            val count = items.size
+            val pages = (count + L_PER - 1) / L_PER
+            T((if (count == 1) "1 title" else "$count titles") + if (pages > 1) "  ·  page ${page + 1} of $pages" else "", 22f, color = Ink45, modifier = Modifier.padding(top = 18.px))
+        }
+
+        if (items.isEmpty()) {
+            Column(Modifier.offset(L_EDGE.px, (L_TOP + 80).px)) {
+                T(if (Library.saved.isEmpty()) "Your Library is empty" else "Nothing saved here yet", 34f, weight = 300)
+                T("Use Save on a movie or series page and it will show up here.", 24f, color = Ink45, modifier = Modifier.padding(top = 12.px))
+            }
+            return@Box
+        }
+
+        // the focused title: details to the left of its artwork
+        if (item != null) {
+            ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, logoMaxW = 230f, logoMaxH = 84f, logoLeft = 26f, logoBottom = 22f, textSize = 30f, textMaxW = 420f)
+            Column(Modifier.offset(L_INFO_X.px, L_EDGE.px).size((L_ART.x - L_GAP - L_INFO_X).px, L_ART.h.px), verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom) {
+                T(item.title, 34f, weight = 400, maxLines = 1, ellipsis = true)
+                Row(Modifier.padding(top = 10.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
+                    T(info.joinToString(" · "), 22f, weight = 400, color = Ink80)
+                    rating?.let { Spacer(Modifier.width(16.px)); ImdbChip(it, 17f) }
+                }
+                T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 12.px))
+            }
+        }
+
+        // posters
+        val pageX by animateFloatAsState(-page * L_PAGE_W, tween(RAIL_MS + 120, easing = RailEase), label = "lp")
+        Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * L_H + L_GAP + 48).px).graphicsLayer { clip = true }) {
+            Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
+                for (pg in (page - 1)..(page + 1)) {
+                    if (pg < 0) continue
+                    for (j in 0 until L_PER) {
+                        val n = pg * L_PER + j
+                        val it = items.getOrNull(n) ?: break
+                        val x = pg * L_PAGE_W + (j % L_COLS) * (L_W + L_GAP)
+                        val y = (j / L_COLS) * (L_H + L_GAP)
+                        key(it.key) { Box(Modifier.offset(x.px, y.px)) { Poster(it, L_W, L_H, lit = n == fi && zone == "grid", near = abs(pg - page) <= 1, litScale = 1.05f) } }
+                    }
+                }
+            }
+        }
+    }
+}
