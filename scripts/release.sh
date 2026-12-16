@@ -14,5 +14,5 @@ printf '{"versionCode": %s, "versionName": "v%s", "apkUrl": "https://raw.githubu
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r rm -f
 git add updates scripts
-git commit -q -m "Release v$N: $NOTES"
+git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -m "Claude-Session: https://claude.ai/code/session_019Et1YiLjiewuzpNTZfDE4S"
 git -c push.negotiate=true push -q origin main
