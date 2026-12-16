@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Build, sign and publish a numbered Mirror build into updates/ (APK + version.json) on main.
+# The app's self update reads raw.githubusercontent.com/ws487-1/mirror-tv/main/updates/version.json.
+# Usage: scripts/release.sh N "notes"
+set -euo pipefail
+N="$1"; NOTES="${2:-Mirror v$N}"
+REPO=ws487-1/mirror-tv
+cd "$(dirname "$0")/.."
+./gradlew --no-daemon -q :app:assembleRelease -PversionCode="$N" -PversionName="$N"
+mkdir -p updates
+cp app/build/outputs/apk/release/app-release.apk "updates/mirror-v$N.apk"
+printf '{"versionCode": %s, "versionName": "v%s", "apkUrl": "https://raw.githubusercontent.com/%s/main/updates/mirror-v%s.apk"}\n' "$N" "$N" "$REPO" "$N" > updates/version.json
+# keep the three newest APKs in the tree (older ones stay in git history)
+ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
+ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r rm -f
+git add updates scripts
+git commit -q -m "Release v$N: $NOTES"
+git -c push.negotiate=true push -q origin main

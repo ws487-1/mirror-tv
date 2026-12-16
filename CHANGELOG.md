@@ -6,7 +6,7 @@
 - Home: blurred backdrop, artwork card with late logo, clock and date, menu, trending row with the Home dim and focus rules, featured rotation every 14s, Left/Right from the menu into the featured poster.
 - OK on a Home poster expands the card into Details (Overview); Back plays the exact reverse with the shade blend and logo fades.
 - Settings (requested early): Sounds, Volume, Outline highlight, Your name, Clear Library, Check for updates with the version number (v1, v2, ...), Credits.
-- Self update from GitHub Releases on launch and from Settings.
+- Self update on launch and from Settings, from updates/version.json in this repo.
 
 ### Not matched yet / open
 - Explore, Search, Library, Episodes, Play (sources/player), Details deeper pages, greeting and sound arrive in milestone 2.

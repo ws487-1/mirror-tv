@@ -23,12 +23,12 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Self update. Each published build is a GitHub Release on ws487-1/mirror-tv carrying the APK and a version.json
+ * Self update. Each published build is committed to updates/ on ws487-1/mirror-tv: the APK and version.json
  * ({ versionCode, versionName, apkUrl }). On launch, and from Settings > Check for updates, the app reads the latest
  * version.json; if it lists a higher versionCode it downloads that APK and asks Android to install it.
  */
 object Updater {
-    const val VERSION_URL = "https://github.com/ws487-1/mirror-tv/releases/latest/download/version.json"
+    const val VERSION_URL = "https://raw.githubusercontent.com/ws487-1/mirror-tv/main/updates/version.json"
 
     /** Shown in Settings next to "Check for updates". Empty = show the version. */
     val status = mutableStateOf("")
