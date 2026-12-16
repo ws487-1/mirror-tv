@@ -82,7 +82,16 @@ object Tmdb {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isV4 = TMDB_KEY.startsWith("eyJ")
-    private val cache = ConcurrentHashMap<String, Deferred<JSONObject>>()
+    /** TMDB JSON, kept in memory for the session but bounded (oldest dropped first). */
+    private val cache = lru<String, Deferred<JSONObject>>(160)
+
+    /** A small synchronized LRU map. */
+    private fun <K, V> lru(max: Int): MutableMap<K, V> = java.util.Collections.synchronizedMap(object : LinkedHashMap<K, V>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > max
+    })
+
+    /** Memory is low: drop the JSON kept for revisits (the disk-cached images stay). */
+    fun trim() { cache.clear() }
 
     suspend fun get(path: String, params: Map<String, String> = emptyMap()): JSONObject {
         val b = (API + path).toHttpUrl().newBuilder()
@@ -92,7 +101,7 @@ object Tmdb {
         for ((k, v) in params) b.setQueryParameter(k, v)
         val url = b.build()
         val key = url.toString()
-        val d = cache.getOrPut(key) {
+        val d = synchronized(cache) { cache.getOrPut(key) {
             scope.async {
                 val req = Request.Builder().url(url).apply { if (isV4) header("Authorization", "Bearer $TMDB_KEY") }.build()
                 http.newCall(req).execute().use { r ->
@@ -100,11 +109,11 @@ object Tmdb {
                     JSONObject(r.body.string())
                 }
             }
-        }
+        } }
         return try {
             d.await()
         } catch (e: Throwable) {
-            cache.remove(key, d)
+            synchronized(cache) { if (cache[key] === d) cache.remove(key) }
             throw e
         }
     }
@@ -222,7 +231,7 @@ object Tmdb {
         return ""
     }
 
-    private val detailsCache = ConcurrentHashMap<String, Details>()
+    private val detailsCache = lru<String, Details>(80)
     fun peekDetails(type: String, id: Int) = detailsCache["$type:$id"]
 
     suspend fun details(type: String, id: Int): Details {

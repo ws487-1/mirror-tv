@@ -64,9 +64,10 @@ object Addons {
         return u
     }
 
-    private suspend fun fetch(url: String, timeoutMs: Long = 12000): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun fetch(url: String, timeoutMs: Long = 12000, fresh: Boolean = false): JSONObject = withContext(Dispatchers.IO) {
         withTimeout(timeoutMs) {
-            Tmdb.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            val rq = Request.Builder().url(url).apply { if (fresh) cacheControl(okhttp3.CacheControl.FORCE_NETWORK) }.build()
+            Tmdb.http.newCall(rq).execute().use { r ->
                 if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
                 JSONObject(r.body.string())
             }
@@ -108,10 +109,10 @@ object Addons {
     fun streamId(type: String, imdb: String, season: Int, episode: Int) = if (type == "tv") "$imdb:$season:$episode" else imdb
 
     /** Streams from one addon for a title (Stremio calls series "series"). */
-    suspend fun streams(a: Addon, type: String, id: String): List<Stream> {
+    suspend fun streams(a: Addon, type: String, id: String, fresh: Boolean = false): List<Stream> {
         val st = if (type == "tv") "series" else "movie"
         if (!a.handles(st, id)) return emptyList()
-        val o = fetch("${a.base}/stream/$st/$id.json", 20000)
+        val o = fetch("${a.base}/stream/$st/$id.json", 20000, fresh)
         val out = ArrayList<Stream>()
         o.optJSONArray("streams")?.forEachObj { s ->
             val headers = HashMap<String, String>()

@@ -81,13 +81,14 @@ private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
-fun Clock(modifier: Modifier = Modifier) {
+fun Clock(modifier: Modifier = Modifier, size: Float = 124f) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) { delay(10_000); now = LocalDateTime.now() }
     }
     Column(modifier) {
-        T(now.format(timeFmt), 124f, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f)
+        // DM Sans at line height 1: the digits' tops sit ~0.062em below the box top; pull them up so they line up
+        T(now.format(timeFmt), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, modifier = Modifier.offset(y = (-.062f * size).px))
         T(now.format(dateFmt), 24f, color = Ink60, modifier = Modifier.padding(top = 14.px))
     }
 }

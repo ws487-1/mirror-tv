@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,8 +70,8 @@ object TextEntry {
 
 private const val PER_PAGE = 8
 private const val GRID_COLS = 4
-private const val RES_W = 222f
-private const val RES_H = 333f
+private const val RES_W = 212f
+private const val RES_H = 318f
 private const val RES_GAP_X = 40f
 private const val RES_GAP_Y = 40f
 private const val PAGE_W = GRID_COLS * RES_W + (GRID_COLS - 1) * RES_GAP_X
@@ -86,7 +87,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     var results by remember { mutableStateOf<List<Item>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var trending by remember { mutableStateOf<List<Item>>(emptyList()) }
-    var zone by remember { mutableStateOf("keys") } // field | keys | results | recent
+    var zone by remember { mutableStateOf("field") } // field | keys | results | recent (opens on the search box)
     var kr by remember { mutableIntStateOf(0) }
     var kc by remember { mutableIntStateOf(0) }
     var rc by remember { mutableIntStateOf(0) }
@@ -153,14 +154,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     }
 
     nav.handler(entry.uid) { k ->
-        if (k == Key.Back) {
-            when {
-                zone == "keys" && q.isNotEmpty() -> q = q.dropLast(1)
-                zone != "keys" -> zone = "keys"
-                else -> nav.pop()
-            }
-            return@handler true
-        }
+        // Back leaves Search; deleting is the keyboard's Delete key (or the TV keyboard's own)
+        if (k == Key.Back) { nav.pop(); return@handler true }
         when (zone) {
             "field" -> when (k) {
                 Key.Down -> zone = "keys"
@@ -220,7 +215,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(img(bg))
         // keyboard
-        Column(Modifier.offset(96.px, 110.px).width(560.px)) {
+        Column(Modifier.offset(96.px, 190.px).width(560.px)) {
             T("Search", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
             val fieldOn = zone == "field"
             val fieldScale by animateFloatAsState(if (fieldOn) 1.04f else 1f, tween(250, easing = Ease), label = "f")
@@ -258,7 +253,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
             }
         }
         // results: pages of 4 x 2 posters, nothing but the posters
-        Column(Modifier.offset(740.px, 110.px).width(1084.px)) {
+        Column(Modifier.offset(740.px, 150.px).width(1084.px)) {
             val label = when {
                 empty -> "Trending this week"
                 results == null -> ""
@@ -277,9 +272,9 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                             val it = shown.getOrNull(i) ?: break
                             val x = pg * (PAGE_W + 200f) + (j % GRID_COLS) * (RES_W + RES_GAP_X)
                             val y = (j / GRID_COLS) * (RES_H + RES_GAP_Y)
-                            Box(Modifier.offset(x.px, y.px).trackRect { r -> rects[i] = r }) {
+                            key(i) { Box(Modifier.offset(x.px, y.px).trackRect { r -> rects[i] = r }) {
                                 Poster(it, RES_W, RES_H, lit = zone == "results" && i == rc, near = abs(pg - page) <= 1, litScale = 1.05f)
-                            }
+                            } }
                         }
                     }
                 }

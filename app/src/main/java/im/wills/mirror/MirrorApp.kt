@@ -21,6 +21,15 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         im.wills.mirror.data.Addons.init(this)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // RUNNING_LOW while open, or the app went to the background: free decoded images and cached JSON
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            Images.trim()
+            Tmdb.trim()
+        }
+    }
+
     // Bounded caches for boxes with 1.5-2 GB of RAM. Memory: mostly posters (backdrops and logos keep their own small LRUs).
     // Disk: 80 MB at most, so storage never grows past that.
     override fun newImageLoader(context: PlatformContext): ImageLoader =

@@ -1,5 +1,14 @@
 # Changelog
 
+## v5 (round 5: Home layout, Explore and Sources polish, performance)
+- Greeting: the words fade, the blurred backdrop holds for a beat, then Home (loaded underneath during the greeting) fades in gently.
+- Home: no row title; the art is 72px from the left and top and reaches down to one poster gap above the row; clock 20% bigger with its top level with the art; clock, date and menu sit 72px from the right edge; menu words a little larger; no dark fade over the posters; the row is an endless carousel; Up from the row goes to Settings; Down from the menu lands on the featured title.
+- Search: opens on the search box; Back leaves (it no longer deletes); keyboard and results moved down to sit in the middle.
+- Explore: every genre can be reached; the menu art has no logo or caption and is centred top to bottom at the same height and right edge as on the grid; All / Movies / Series move from the menu's corner to above the posters, and can be switched on the grid (Up from the top row).
+- Sources: rows arrive in a quick cascade; the whole list scrolls; spinner with "Loading N addons"; filter by addon (All, or one addon) and Refresh above the list (Up from the first row).
+- Settings: unfocused rows a little brighter (there was no overlay).
+- Performance: focus that rests 150 ms on a title preloads its Details data, backdrop, logo and first cast photos (cancelled when focus moves on); poster slots are keyed so scrolling reuses them instead of recomposing every poster; TMDB JSON and Details caches are bounded; images and JSON are released when Android reports low memory.
+
 ## v4 (round 4: Episodes transition, addons, new Explore)
 - Episodes: the list starts at the top; once you scroll, the focused still rests just under the logo and season count. OK slides the still across under the logo and Sources fades in with the logo kept. Back slides it home. Left/Right switches season with a slide and lands on the same episode number (or the closest).
 - Addons: Settings > Addons serves a small page on your Wi-Fi (address and QR code on screen) where you paste Stremio addon manifest URLs; they are stored on the box only. Sources lists the streams your addons return (IMDb id, or imdb:season:episode), and the player plays direct links with ExoPlayer. Torrent-only streams are shown but can't be played.

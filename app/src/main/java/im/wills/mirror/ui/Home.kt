@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +38,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private const val EDGE = 72f
+/** Top of the Home posters. */
+private const val ROW_Y = 830f
 private const val POSTER_W = 132f
 private const val POSTER_STEP = POSTER_W + 26.4f // round 2: gaps 10% wider (24 -> 26.4)
 
@@ -50,7 +54,8 @@ private val MENU = listOf(
     MenuEntry("settings", "Settings"),
 )
 
-val CARD_RECT = Rect(96f, 72f, 1296f, 680f)
+/** Round 5: 72px from the left and top; its bottom sits one poster gap above the row. */
+val CARD_RECT = Rect(EDGE, EDGE, 1368f, ROW_Y - 26.4f - EDGE)
 
 /** filter: blur(48px) brightness(.34) saturate(1.15) */
 val blurBgFilter = ColorFilter.colorMatrix(
@@ -105,19 +110,28 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     val list = items
     val n = list?.size?.coerceAtLeast(1) ?: 1
     // Round 2: the featured artwork cycles through every title in the row.
-    val cur = if (inRail) col else feat % n
+    // col and feat count along an endless row: the title is list[pos % n] (round 5: the row wraps around)
+    val pos = if (inRail) col else feat
+    val cur = pos % n
     val shown: Item? = list?.getOrNull(cur)
 
     // Keep the neighbours of the focused item warm (backdrops + logos).
     LaunchedEffect(list, cur) {
         if (list == null) return@LaunchedEffect
-        for (d in intArrayOf(0, 1, -1, 2, -2, 3)) list.getOrNull(cur + d)?.let { Images.warm(it) }
+        for (d in intArrayOf(0, 1, -1, 2, -2, 3)) list.getOrNull(((cur + d) % list.size + list.size) % list.size)?.let { Images.warm(it) }
+    }
+
+    // Focus settled on a title for 150 ms: preload its Details page (cancelled if focus moves on).
+    LaunchedEffect(shown?.key, inRail) {
+        val it = shown ?: return@LaunchedEffect
+        delay(150)
+        Images.prefetch(it)
     }
 
     // Slowly cycle the featured artwork while the menu has focus, once the greeting is done.
     LaunchedEffect(inRail, sel, list != null, greet) {
         if (inRail || list == null || greet != GreetPhase.Done) return@LaunchedEffect
-        while (true) { delay(14_000); feat = (feat + 1) % n }
+        while (true) { delay(14_000); feat++ }
     }
 
     entry.cardSnap = { art.snap(CARD_RECT) }
@@ -129,11 +143,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
             when (k) {
                 Key.Up -> sel = (sel - 1).coerceIn(0, MENU.size - 1)
                 // Down from the last button enters the row at its first poster.
-                Key.Down -> if (sel == MENU.size - 1) { col = 0; inRail = true } else sel++
-                // Left or Right from a menu button moves focus to the poster whose backdrop is featured.
-                Key.Left, Key.Right -> { col = (feat % n).coerceIn(0, l.size - 1); inRail = true }
+                // Down from the last button (or Left/Right anywhere) enters the row at the featured title.
+                Key.Down -> if (sel == MENU.size - 1) { col = feat; inRail = true } else sel++
+                Key.Left, Key.Right -> { col = feat; inRail = true }
                 Key.Ok -> when (MENU[sel].id) {
-                    "home" -> { col = (feat % n).coerceIn(0, l.size - 1); inRail = true }
+                    "home" -> { col = feat; inRail = true }
                     "explore" -> nav.push(Screen.Browse("explore"))
                     "search" -> nav.push(Screen.Search)
                     "saved" -> nav.push(Screen.Browse("saved"))
@@ -144,10 +158,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         } else {
             when (k) {
                 // the featured title becomes the one you were on, so the row stays where it is
-                Key.Up, Key.Back -> { feat = col; inRail = false }
-                Key.Left -> if (col == 0) { feat = 0; inRail = false } else col--
-                Key.Right -> col = (col + 1).coerceIn(0, l.size - 1)
-                Key.Ok -> nav.open(l[col], art.snap(CARD_RECT))
+                // Up returns to the menu at its last button (Settings)
+                Key.Up, Key.Back -> { feat = col; sel = MENU.size - 1; inRail = false }
+                Key.Left -> if (col == 0) { feat = 0; sel = MENU.size - 1; inRail = false } else col--
+                Key.Right -> col++
+                Key.Ok -> nav.open(l[col % l.size], art.snap(CARD_RECT))
                 Key.Down -> {}
             }
         }
@@ -160,7 +175,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
 
     // Home's elements stay hidden under the greeting and fade in once its text has gone.
-    val reveal by animateFloatAsState(if (greet == GreetPhase.Hold) 0f else 1f, tween(if (greet == GreetPhase.Hold) 0 else 380, easing = CssEase), label = "reveal")
+    val reveal by animateFloatAsState(if (greet == GreetPhase.Hold) 0f else 1f, tween(if (greet == GreetPhase.Hold) 0 else 520, easing = Ease), label = "reveal")
     val content = Modifier.graphicsLayer { alpha = reveal }
 
     Box(Modifier.fillMaxSize()) {
@@ -168,38 +183,38 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
         Box(content) { ArtCard(shown, CARD_RECT, art, hideLogo = nav.logoHeld(entry)) }
 
-        // Clock and menu.
-        Box(content.offset(1424.px, 72.px).size(420.px, 680.px)) {
-            Clock()
-            Column(Modifier.offset(y = 232.px), verticalArrangement = Arrangement.spacedBy(8.px)) {
-                MENU.forEachIndexed { i, m ->
-                    val on = i == sel && !inRail
-                    val curM = i == sel && inRail
-                    val color by animateColorAsState(if (on) Color.White else if (curM) Ink80 else Ink45, tween(250, easing = CssEase), label = "c")
-                    val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
-                    Box(Modifier.height(76.px), contentAlignment = Alignment.CenterStart) {
-                        T(
-                            m.label, 38f, weight = if (on) 400 else 300, colorProducer = { color },
-                            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) },
-                        )
+        // Clock, date and menu: one column whose right edge sits 72px from the screen edge, like the art on the left.
+        Box(Modifier.fillMaxSize()) {
+            Column(content.align(Alignment.TopEnd).padding(top = EDGE.px, end = EDGE.px)) {
+                Clock(size = 149f)
+                Column(Modifier.padding(top = 56.px), verticalArrangement = Arrangement.spacedBy(8.px)) {
+                    MENU.forEachIndexed { i, m ->
+                        val on = i == sel && !inRail
+                        val curM = i == sel && inRail
+                        val color by animateColorAsState(if (on) Color.White else if (curM) Ink80 else Ink45, tween(250, easing = CssEase), label = "c")
+                        val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
+                        Box(Modifier.height(80.px), contentAlignment = Alignment.CenterStart) {
+                            T(
+                                m.label, 43f, weight = if (on) 400 else 300, colorProducer = { color },
+                                modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) },
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // The trending row. It follows the featured title too, so leaving the row never jerks it back.
-        Box(content.offset(96.px, 772.px)) {
-            T("Trending this week · Movies & series", 24f, weight = 400, color = Ink, modifier = Modifier.height(36.px))
+        // The row: endless (it wraps around to the start). It follows the featured title too, so leaving it never jerks it back.
+        Box(content.offset(EDGE.px, ROW_Y.px)) {
             Rail(
-                count = list.size, step = POSTER_STEP, shift = maxOf(0, cur - 4), width = 1728f, height = 198f,
-                modifier = Modifier.offset((-12).px, (36 + 22 - 12).px),
-                window = (cur - 16)..(cur + 16),
+                count = pos + 40, step = POSTER_STEP, shift = maxOf(0, pos - 4), width = 1920f - 2 * EDGE, height = 198f,
+                modifier = Modifier.offset((-12).px, (-12).px),
+                window = (pos - 16)..(pos + 16),
             ) { ci ->
-                val it = list[ci]
-                Poster(it, POSTER_W, 198f, lit = it === shown, near = abs(ci - cur) <= 14, litScale = 1.04f, outlined = inRail)
+                val it = list[ci % list.size]
+                Poster(it, POSTER_W, 198f, lit = ci == pos, near = abs(ci - pos) <= 14, litScale = 1.04f, outlined = inRail)
             }
         }
 
-        BottomFade(content.align(Alignment.BottomStart))
     }
 }

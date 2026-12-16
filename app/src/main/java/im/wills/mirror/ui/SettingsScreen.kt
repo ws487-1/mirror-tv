@@ -138,7 +138,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
 
 @Composable
 private fun SettingRow(r: SetRow, on: Boolean) {
-    val color by animateColorAsState(if (on) Color.White else Ink60, tween(200, easing = CssEase), label = "c")
+    val color by animateColorAsState(if (on) Color.White else Ink80, tween(200, easing = CssEase), label = "c")
     val scale by animateFloatAsState(if (on) 1.03f else 1f, tween(250, easing = Ease), label = "s")
     val mod = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }
     if (r.id == "credits") {

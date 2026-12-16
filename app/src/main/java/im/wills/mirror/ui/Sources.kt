@@ -42,6 +42,16 @@ import im.wills.mirror.data.AddonServer
 import im.wills.mirror.data.Addons
 import im.wills.mirror.data.Stream
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawBehind
 
 private class Src(val q: String, val v: String, val size: String, val a: String)
 
@@ -56,7 +66,7 @@ private val PLACEHOLDER = listOf(
 
 private const val ROW_H = 104f
 private const val ROW_GAP = 10f
-private const val VISIBLE = 8
+private const val VISIBLE = 7
 
 /**
  * Sources: the streams your addons offer for this title (movies by IMDb id, episodes by imdb:season:episode).
@@ -69,32 +79,54 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val streams = remember { mutableStateListOf<Stream>() }
     var pending by remember { mutableIntStateOf(0) }
     var failed by remember { mutableIntStateOf(0) }
+    var round by remember { mutableIntStateOf(0) } // bumped by Refresh
+    /** The addon whose sources are shown (null = All). */
+    var filter by remember { mutableStateOf<String?>(null) }
+    var onBar by remember { mutableStateOf(false) }
+    var barI by remember { mutableIntStateOf(0) }
     val real = Addons.list.isNotEmpty()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(round) {
+        streams.clear(); failed = 0; i = 0
         val imdb = args.imdb ?: return@LaunchedEffect
         val id = Addons.streamId(args.type, imdb, args.season, args.episode)
         val addons = Addons.list.toList()
         pending = addons.size
         for (a in addons) launch {
             try {
-                val got = Addons.streams(a, args.type, id)
+                val got = Addons.streams(a, args.type, id, fresh = round > 0)
                 // playable streams first, keeping each addon's own order
                 streams += got.filter { it.playable } + got.filter { !it.playable }
             } catch (_: Exception) { failed++ }
             pending--
         }
     }
-    val count = if (real) streams.size else PLACEHOLDER.size
+    val shown = if (filter == null) streams.toList() else streams.filter { it.addon == filter }
+    val count = if (real) shown.size else PLACEHOLDER.size
+    // the bar above the list: All, each addon, Refresh
+    val bar = if (real) listOf<String?>(null) + Addons.list.map { it.name } + listOf(REFRESH) else emptyList()
 
     nav.handler(entry.uid) { k ->
+        if (k == Key.Back) { nav.pop(); return@handler true }
+        if (onBar) {
+            when (k) {
+                Key.Left -> barI = (barI - 1).coerceAtLeast(0)
+                Key.Right -> barI = (barI + 1).coerceAtMost(bar.size - 1)
+                Key.Down -> if (count > 0) onBar = false
+                Key.Ok -> when (val b = bar.getOrNull(barI)) {
+                    REFRESH -> { filter = null; round++ }
+                    else -> { filter = b; i = 0; if (count > 0) onBar = false }
+                }
+                else -> {}
+            }
+            return@handler true
+        }
         when (k) {
-            Key.Back -> nav.pop()
-            Key.Up -> i = (i - 1).coerceAtLeast(0)
+            Key.Up -> if (i == 0 && real) { onBar = true; barI = bar.indexOf(filter).coerceAtLeast(0) } else i = (i - 1).coerceAtLeast(0)
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, count - 1))
             Key.Ok -> if (!real) {
                 nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })))
-            } else streams.getOrNull(i)?.takeIf { it.playable }?.let { s -> nav.replace(Screen.Player(args.with(s))) }
+            } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s -> nav.replace(Screen.Player(args.with(s))) }
             else -> {}
         }
         true
@@ -121,26 +153,71 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Column(Modifier.offset(0.px, textTop.px).width(560.px)) {
                 T("SOURCES", 20f, weight = 400, color = Ink60, letterSpacingEm = .12f)
                 if (args.sub.isNotEmpty()) T(args.sub, 26f, weight = 400, color = Ink80, lineHeight = 1.3f, maxLines = 2, modifier = Modifier.padding(top = 10.px))
-                val note = when {
-                    !real -> "Placeholder list. Add your addons in Settings > Addons to see real sources."
-                    args.imdb == null -> "This title has no IMDb id, so addons can't look it up."
-                    pending > 0 -> "Asking ${Addons.list.size} addon${if (Addons.list.size == 1) "" else "s"}…"
-                    streams.isEmpty() -> if (failed > 0) "Your addons didn't answer. Try again in a moment." else "No sources found."
-                    else -> "${streams.size} sources"
+                Row(Modifier.padding(top = 26.px), verticalAlignment = Alignment.CenterVertically) {
+                    if (real && args.imdb != null && pending > 0) { Spinner(); Spacer(Modifier.width(14.px)) }
+                    val note = when {
+                        !real -> "Placeholder list. Add your addons in Settings > Addons to see real sources."
+                        args.imdb == null -> "This title has no IMDb id, so addons can't look it up."
+                        pending > 0 -> "Loading ${pending} addon${if (pending == 1) "" else "s"}"
+                        streams.isEmpty() -> if (failed > 0) "Your addons didn't answer. Try Refresh." else "No sources found."
+                        filter != null -> "${shown.size} of ${streams.size} sources"
+                        else -> "${streams.size} sources"
+                    }
+                    T(note, 21f, weight = 400, color = Ink45, lineHeight = 1.5f)
                 }
-                T(note, 21f, weight = 400, color = Ink45, lineHeight = 1.5f, modifier = Modifier.padding(top = 26.px))
             }
         }
-        // right: the list, scrolling so the focused row stays in view
+        // right: filter bar, then the list (it scrolls so the focused row stays in view)
+        if (real) Row(Modifier.offset(796.px, 120.px), verticalAlignment = Alignment.CenterVertically) {
+            bar.forEachIndexed { n, b ->
+                if (n > 0) Spacer(Modifier.width(34.px))
+                val sel = b == filter && b != REFRESH
+                val foc = onBar && n == barI
+                val c by animateColorAsState(if (foc) Color.White else if (sel) Ink80 else Ink45, tween(200, easing = CssEase), label = "fb")
+                val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "fs")
+                Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
+                    T(b ?: "All", 24f, weight = 400, colorProducer = { c }, maxLines = 1)
+                    Box(Modifier.padding(top = 8.px).size(24.px, 3.px).clip(RoundedCornerShape(2.px)).background(if (sel) Color.White else Color.Transparent))
+                }
+            }
+        }
+        val top = if (real) 200f else 120f
         val first = (i - VISIBLE + 2).coerceIn(0, maxOf(0, count - VISIBLE))
         val ty by animateFloatAsState(-first * (ROW_H + ROW_GAP), tween(RAIL_MS, easing = RailEase), label = "src")
-        Box(Modifier.offset(760.px, 120.px).size(1100.px, (VISIBLE * (ROW_H + ROW_GAP)).px).graphicsLayer { clip = true }) {
-            Column(Modifier.graphicsLayer { translationY = ty.spx }, verticalArrangement = Arrangement.spacedBy(ROW_GAP.px)) {
-                if (real) streams.forEachIndexed { n, s -> if (n in (first - 3)..(first + VISIBLE + 3)) StreamRow(s, n == i) else Box(Modifier.height(ROW_H.px)) }
+        Box(Modifier.offset(760.px, top.px).size(1100.px, (VISIBLE * (ROW_H + ROW_GAP)).px).graphicsLayer { clip = true }) {
+            // unbounded height: every row is laid out (the box only clips), so the whole list scrolls
+            Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = ty.spx }, verticalArrangement = Arrangement.spacedBy(ROW_GAP.px)) {
+                if (real) shown.forEachIndexed { n, s ->
+                    key(s.addon, s.name, s.title, s.url, s.infoHash) {
+                        if (n in (first - 3)..(first + VISIBLE + 3)) Cascade(n - first) { StreamRow(s, n == i && !onBar) } else Box(Modifier.height(ROW_H.px))
+                    }
+                }
                 else PLACEHOLDER.forEachIndexed { n, s -> SourceRow("Source ${n + 1}", "${s.q} · ${s.v} · ${s.size}", s.a, n == i, true) }
             }
         }
     }
+}
+
+private const val REFRESH = "Refresh"
+
+/** Rows arrive in a quick cascade: each fades and rises a little, 28ms after the one above. */
+@Composable
+private fun Cascade(slot: Int, content: @Composable () -> Unit) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(slot.coerceIn(0, 10) * 28L); a.animateTo(1f, tween(200, easing = Ease)) }
+    Box(Modifier.graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 14.spx }) { content() }
+}
+
+/** A small spinning arc. */
+@Composable
+fun Spinner(size: Float = 22f) {
+    val t = rememberInfiniteTransition(label = "spin")
+    val r by t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "r")
+    Box(Modifier.size(size.px).graphicsLayer { rotationZ = r }.drawBehind {
+        val sw = 2.5f.spx
+        drawArc(Ink60, 0f, 270f, false, topLeft = androidx.compose.ui.geometry.Offset(sw / 2, sw / 2),
+            size = androidx.compose.ui.geometry.Size(this.size.width - sw, this.size.height - sw), style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+    })
 }
 
 @Composable

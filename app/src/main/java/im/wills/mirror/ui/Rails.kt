@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -81,7 +82,8 @@ fun Rail(
         Box(Modifier.offset(pad.px, pad.px).graphicsLayer { translationX = tx.value.spx }) {
             for (i in window) {
                 if (i < 0 || i >= count) continue
-                Box(Modifier.offset(x = (i * step).px)) { item(i) }
+                // keyed by index, so sliding the window reuses each poster instead of recomposing every slot
+                key(i) { Box(Modifier.offset(x = (i * step).px)) { item(i) } }
             }
         }
     }

@@ -107,6 +107,25 @@ object Images {
      * Posters, stills and faces: the smallest TMDB size at least as wide as the image is drawn on screen
      * (w154 / w185 for Home posters on a 1080p box, w342 on a 4K one), never "original". Decoded to exactly that size.
      */
+    /**
+     * Focus has settled on a title: fetch what its Details page will show (data, backdrop, logo, first cast photos)
+     * so opening it is instant. Runs in the caller's coroutine, so moving focus on cancels it.
+     */
+    suspend fun prefetch(it: Item) {
+        val d = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
+        img(it.backdrop)?.let { u -> runCatching { backdrop(u) } }
+        img(d?.logo ?: Tmdb.logo(it.type, it.id))?.let { u -> runCatching { logo(u) } }
+        val face = (140 * Canvas.pxPerUnit).toInt()
+        d?.cast?.take(6)?.forEach { c -> img(c.photo)?.let { u -> runCatching { loader.execute(posterRequest(u, face, face)) } } }
+    }
+
+    /** The system is short of memory: let go of decoded images (they reload from the disk cache). */
+    fun trim() {
+        backdrops.evictAll()
+        logos.evictAll()
+        loader.memoryCache?.clear()
+    }
+
     fun posterRequest(url: String, wPx: Int, hPx: Int) =
         ImageRequest.Builder(app).data(sized(url, wPx)).size(wPx, hPx).scale(Scale.FILL).precision(Precision.EXACT).build()
 

@@ -28,7 +28,7 @@ enum class GreetPhase { Hold, Reveal, Done }
 
 /**
  * Greeting on every launch: "Good evening, Will." over the blurred backdrop of the first Home title.
- * Text fades in over 1s; after 1.9s it fades out (350ms), Home's elements fade in, and the layer fades away.
+ * Text fades in over 1s; after 1.9s it fades out, the backdrop holds for a beat, then Home's elements fade in.
  * Any key skips it.
  */
 object Greeting {
@@ -70,17 +70,20 @@ fun GreetingOverlay() {
     LaunchedEffect(out) {
         if (!out) return@LaunchedEffect
         Greeting.showing = false
-        launch { textOut.animateTo(1f, tween(350, easing = CssEase)) }
-        launch { delay(350); Greeting.phase.value = GreetPhase.Reveal }
-        launch { delay(400); layer.animateTo(0f, tween(550, easing = CssEase)) }
-        delay(1000)
+        // 1. the words fade; 2. the greeting layer hands over to Home's identical blurred backdrop;
+        // 3. a beat of backdrop alone; 4. Home's elements (already loaded underneath) fade in.
+        textOut.animateTo(1f, tween(380, easing = CssEase))
+        layer.animateTo(0f, tween(200, easing = CssEase))
+        delay(260)
+        Greeting.phase.value = GreetPhase.Reveal
+        delay(600)
         Greeting.phase.value = GreetPhase.Done
     }
 
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = layer.value }.background(Color.Black)) {
         if (ready) {
-            BlurBackdrop(bg, shade = false)
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(.32f)))
+            // the same backdrop and shade as Home, so handing over is invisible
+            BlurBackdrop(bg)
             val p = text.value
             val o = textOut.value
             T(
