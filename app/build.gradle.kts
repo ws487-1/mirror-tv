@@ -1,0 +1,76 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Release signing. The keystore is never committed. Point MIRROR_SIGNING_DIR at the folder holding
+// mirror-release.jks and keystore.properties (default: the project's private files folder).
+val signingDir = file(System.getenv("MIRROR_SIGNING_DIR") ?: "/mnt/project-files/signing")
+val signingProps = Properties().apply {
+    val f = File(signingDir, "keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+// Every build must have a higher versionCode: ./gradlew assembleRelease -PversionCode=N -PversionName=X
+val vCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
+val vName = (project.findProperty("versionName") as String?) ?: "0.1.0"
+
+android {
+    namespace = "im.wills.mirror"
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId = "im.wills.mirror"
+        minSdk = 31
+        targetSdk = 35
+        versionCode = vCode
+        versionName = vName
+    }
+
+    signingConfigs {
+        create("release") {
+            if (signingProps.isNotEmpty()) {
+                storeFile = File(signingDir, signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+}

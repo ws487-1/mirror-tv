@@ -1,0 +1,188 @@
+package im.wills.mirror.ui
+
+import android.content.Context
+import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.size.Precision
+import coil3.size.Scale
+import coil3.toBitmap
+import im.wills.mirror.data.Item
+import im.wills.mirror.data.Tmdb
+import im.wills.mirror.data.img
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Decoded images. Files are always TMDB "original"; they are decoded no larger than the screen needs.
+ * Backdrops and logos are kept in small bounded LRU caches so the card, the fly and Details share one bitmap
+ * (no second decode, no pop), and neighbours can be warmed ahead of focus.
+ */
+object Images {
+    lateinit var app: Context
+    private val loader: ImageLoader get() = SingletonImageLoader.get(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Bitmap plus whether it was decoded at its natural size (logos, for CSS max-width/max-height sizing). */
+    class Bmp(val image: ImageBitmap, val natural: Boolean)
+
+    private val backdrops = LruCache<String, ImageBitmap>(10)
+    private val logos = LruCache<String, Bmp>(40)
+
+    private const val LOGO_W = 1000
+    private const val LOGO_H = 400
+
+    fun peekBackdrop(url: String?): ImageBitmap? = url?.let { backdrops.get(it) }
+    fun peekLogo(url: String?): Bmp? = url?.let { logos.get(it) }
+
+    private suspend fun decode(url: String, w: Int, h: Int): ImageBitmap? {
+        val req = ImageRequest.Builder(app).data(url).size(w, h).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        val r = loader.execute(req)
+        return (r as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
+    }
+
+    suspend fun backdrop(url: String): ImageBitmap? {
+        backdrops.get(url)?.let { return it }
+        val b = decode(url, Canvas.screenW, Canvas.screenH) ?: return null
+        backdrops.put(url, b)
+        return b
+    }
+
+    suspend fun logo(url: String): Bmp? {
+        logos.get(url)?.let { return it }
+        val req = ImageRequest.Builder(app).data(url).size(LOGO_W, LOGO_H).scale(Scale.FIT).precision(Precision.INEXACT).build()
+        val r = loader.execute(req) as? SuccessResult ?: return null
+        val bm = r.image.toBitmap()
+        val b = Bmp(bm.asImageBitmap(), natural = bm.width < LOGO_W && bm.height < LOGO_H)
+        logos.put(url, b)
+        return b
+    }
+
+    fun preloadBackdrop(url: String?) {
+        if (url == null || backdrops.get(url) != null) return
+        scope.launch { runCatching { backdrop(url) } }
+    }
+
+    /** Warm the backdrop and the logo (file and image) of an item. */
+    fun warm(it: Item) {
+        preloadBackdrop(img(it.backdrop))
+        scope.launch {
+            runCatching { img(Tmdb.logo(it.type, it.id))?.let { u -> logo(u) } }
+        }
+    }
+
+    fun posterRequest(url: String, wPx: Int, hPx: Int) =
+        ImageRequest.Builder(app).data(url).size(wPx, hPx).scale(Scale.FILL).precision(Precision.INEXACT).build()
+}
+
+/** Size a logo like an <img> with max-width/max-height: natural size, scaled down to fit, never up. In canvas px. */
+fun logoSize(b: Images.Bmp, maxW: Float, maxH: Float): Pair<Float, Float> {
+    val w = b.image.width.toFloat()
+    val h = b.image.height.toFloat()
+    if (w <= 0f || h <= 0f) return 0f to 0f
+    val s = if (b.natural) minOf(1f, maxW / w, maxH / h) else minOf(maxW / w, maxH / h)
+    return w * s to h * s
+}
+
+private class Layer(val id: Int, val url: String, val bmp: ImageBitmap, alpha: Float) {
+    val alpha = Animatable(alpha)
+}
+
+/**
+ * Image that crossfades when url changes (ui.jsx Crossfade).
+ * A new image is decoded first, then laid on top and faded in over 420ms. Layers underneath keep their opacity,
+ * so an interrupted fade never snaps; they are dropped once the top layer is fully shown.
+ * The first image is shown straight away. onReady(url) fires once the new image is on screen. instant = no fade.
+ */
+@Composable
+fun Crossfade(
+    url: String?,
+    modifier: Modifier = Modifier,
+    instant: Boolean = false,
+    onReady: ((String) -> Unit)? = null,
+    colorFilter: ColorFilter? = null,
+) {
+    val ready by rememberUpdatedState(onReady)
+    val scope = rememberCoroutineScope()
+    val state = remember { object { var n = 0; var shown: String? = null; var reportedFirst = false } }
+    val layers = remember {
+        mutableStateListOf<Layer>().also { l ->
+            val b = Images.peekBackdrop(url)
+            if (url != null && b != null) { l += Layer(0, url, b, 1f); state.shown = url }
+        }
+    }
+    LaunchedEffect(url) {
+        if (url == null) { layers.clear(); state.shown = null; return@LaunchedEffect }
+        if (state.shown == url) {
+            if (!state.reportedFirst) { state.reportedFirst = true; ready?.invoke(url) }
+            return@LaunchedEffect
+        }
+        val bmp = Images.backdrop(url) ?: return@LaunchedEffect
+        val first = layers.isEmpty() && state.shown == null
+        state.shown = url
+        state.reportedFirst = true
+        val fade = !instant && !first
+        val l = Layer(++state.n, url, bmp, if (fade) 0f else 1f)
+        while (layers.size > 4) layers.removeAt(0)
+        layers += l
+        ready?.invoke(url)
+        if (!fade) {
+            layers.removeAll { it !== l }
+        } else {
+            scope.launch {
+                l.alpha.animateTo(1f, tween(420, easing = CssEase))
+                if (layers.lastOrNull() === l) layers.removeAll { it !== l }
+            }
+        }
+    }
+    Box(modifier) {
+        for (l in layers) {
+            key(l.id) {
+                Image(
+                    bitmap = l.bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = l.alpha.value },
+                )
+            }
+        }
+    }
+}
+
+/** Loads a logo bitmap for a url (null while loading or when it fails). */
+@Composable
+fun rememberLogo(url: String?): Images.Bmp? {
+    var b by remember(url) { mutableStateOf(Images.peekLogo(url)) }
+    LaunchedEffect(url) {
+        if (url != null && b == null) b = runCatching { Images.logo(url) }.getOrNull()
+    }
+    return b
+}
