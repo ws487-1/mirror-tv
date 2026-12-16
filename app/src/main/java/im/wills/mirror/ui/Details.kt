@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,11 +14,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,9 +31,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import im.wills.mirror.data.Details
+import im.wills.mirror.data.Episode
 import im.wills.mirror.data.Item
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
@@ -43,19 +56,44 @@ fun runtimeText(min: Int): String = when {
 }
 
 private val PAGES = listOf("Overview", "Cast & details", "More like this")
+private const val ML_STEP = 176f
+val STAGE_RECT = Rect(96f, 470f, 1728f, 540f)
+
+// Content entry and exit (round 2): elements rise in from slightly below, one after another, and on Back sink out
+// in reverse order before the backdrop shrinks.
+private const val RISE_MS = 420f
+private const val RISE_STEP = 40f
+private const val RISE_Y = 24f
+private const val SINK_MS = 180f
+private const val SINK_STEP = 20f
+
+fun metaLine(d: Details?, x: Item): List<String> {
+    if (d == null) return listOf(x.year).filter { it.isNotEmpty() }
+    return if (x.type == "tv") listOf(
+        d.item.year + (if (d.lastYear.isNotEmpty() && d.lastYear != d.item.year) " to " + d.lastYear else ""),
+        d.seasonCount.toString() + if (d.seasonCount == 1) " season" else " seasons",
+        d.cert,
+    ).filter { it.isNotEmpty() } else listOf(d.item.year, runtimeText(d.runtime), d.cert).filter { it.isNotEmpty() }
+}
 
 /**
- * Details, Overview page. Opens with the card expanding into this backdrop (the fly, see Nav). Content stays hidden
- * during the expand, then rises in staggered; on Back it sinks out in reverse while the image shrinks back.
+ * The Details page: full backdrop and three pages stacked vertically (Overview, Cast & details, More like this).
+ * Opens with the card expanding into this backdrop (the fly, see Nav).
  */
 @Composable
 fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val type = seed.type
+    val tv = type == "tv"
     var d by remember { mutableStateOf(Tmdb.peekDetails(type, seed.id)) }
     var error by remember { mutableStateOf(false) }
+    var row by remember { mutableIntStateOf(0) }
     var btn by remember { mutableIntStateOf(0) }
+    var castCol by remember { mutableIntStateOf(0) }
+    var moreCol by remember { mutableIntStateOf(0) }
+    var imdb by remember { mutableStateOf<String?>(null) }
+    var firstEp by remember { mutableStateOf<Episode?>(null) }
+    val stageArt = remember { ArtState() }
     val scope = rememberCoroutineScope()
-    val tv = type == "tv"
     val phase = entry.phase
 
     val load: () -> Unit = {
@@ -70,138 +108,303 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         }
     }
     LaunchedEffect(Unit) { if (d == null) load() }
+    LaunchedEffect(d?.imdbId) { imdb = Tmdb.peekImdb(d?.imdbId)?.ifEmpty { null } ?: Tmdb.imdbRating(d?.imdbId) }
+    LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
+        val s = d?.seasons?.firstOrNull() ?: return@LaunchedEffect
+        if (tv) firstEp = runCatching { Tmdb.season(seed.id, s.number).firstOrNull() }.getOrNull()
+    }
 
+    val dd = d
+    val x = dd?.item ?: seed
     val saved = Library.saved.any { it.type == type && it.id == seed.id }
     val nBtns = (if (tv) 2 else 1) + 1
+    val rows = buildList { add("actions"); if (dd != null && dd.cast.isNotEmpty()) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
+    val cur = rows.getOrElse(row) { "actions" }
+    val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
+
+    LaunchedEffect(cur, moreCol, dd) {
+        if (cur == "more" && dd != null) for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
+    }
+
+    entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f) else null }
+
+    fun sourcesFor(e: Episode?): SourcesArgs =
+        SourcesArgs(x.backdrop, x.title, if (e != null) "S${e.season} E${e.n} · ${e.name}" else "", (e?.runtime ?: 0).takeIf { it > 0 } ?: dd?.runtime?.takeIf { it > 0 } ?: 45)
 
     nav.handler(entry.uid) { k ->
-        val dd = d
         if (dd == null) {
             if (k == Key.Back) nav.pop()
             if (k == Key.Ok && error) load()
             return@handler true
         }
-        when (k) {
-            Key.Back -> nav.pop()
-            Key.Up -> if (btn > 0) btn--
-            Key.Down -> if (btn < nBtns - 1) btn++ // deeper pages arrive in milestone 2
-            Key.Ok -> {
-                if (btn == nBtns - 1) Library.toggleSaved(dd.item)
-                // Play (sources) and Episodes arrive in milestone 2
+        if (k == Key.Back) { nav.pop(); return@handler true }
+        if (cur == "actions") {
+            when (k) {
+                // Down from the buttons never opens Episodes; it goes to the next section.
+                Key.Down -> if (btn < nBtns - 1) btn++ else if (row < rows.size - 1) { row++; if (rows[row] == "cast") castCol = 0 }
+                Key.Up -> if (btn > 0) btn--
+                Key.Ok -> when {
+                    tv && btn == 1 -> nav.push(Screen.Episodes(dd.item))
+                    btn == nBtns - 1 -> Library.toggleSaved(dd.item)
+                    else -> nav.push(Screen.Sources(sourcesFor(if (tv) firstEp else null)))
+                }
+                else -> {}
             }
+            return@handler true
+        }
+        when (k) {
+            Key.Up -> row = (row - 1).coerceAtLeast(0)
+            Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
+            Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
+            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(dd.cast.size - 1) else moreCol = (moreCol + 1).coerceAtMost(dd.similar.size - 1)
+            Key.Ok -> if (cur == "cast") {
+                val c = dd.cast[castCol]
+                nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}")
+            } else dd.similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
             else -> {}
         }
         true
     }
 
-    // Screen background: fades from transparent to black under the expanding image, and back on close.
+    // ---------- phases ----------
+    val f = nav.fly
+    // While closing, Details keeps its own backdrop until the moving image takes over.
+    val handedOver = phase == Phase.Closing && f != null && f.uid == entry.uid && f.shown
     val black = remember { Animatable(if (phase == Phase.Opening) 0f else 1f) }
     val shade = remember { Animatable(if (phase == Phase.Open) 1f else 0f) }
-    val clock = remember { Animatable(0f) } // ms since the content started rising (open) or sinking (closing)
+    val clock = remember { Animatable(0f) }
     LaunchedEffect(phase) {
         when (phase) {
             Phase.Opening -> black.animateTo(1f, tween(460, easing = CssEase))
             Phase.Open -> {
                 black.snapTo(1f); shade.snapTo(1f)
-                clock.snapTo(0f); clock.animateTo(400f, tween(400, easing = LinearEasing))
+                clock.snapTo(0f); clock.animateTo(1000f, tween(1000, easing = LinearEasing))
             }
-            Phase.Closing -> {
-                clock.snapTo(0f)
-                launch { black.animateTo(0f, tween(160, easing = CssEase)) }
-                launch { shade.animateTo(0f, tween(300, easing = CssEase)) }
-                clock.animateTo(400f, tween(400, easing = LinearEasing))
-            }
+            Phase.Closing -> { clock.snapTo(0f); clock.animateTo(1000f, tween(1000, easing = LinearEasing)) }
         }
     }
-    // Per element: rise in (open) or sink out (closing). n = 1-based child index, as CSS nth-child.
-    fun Modifier.stagger(openDelay: Int, closeDelay: Int): Modifier = graphicsLayer {
-        val p = when (phase) {
+    LaunchedEffect(handedOver) {
+        if (!handedOver) return@LaunchedEffect
+        launch { black.animateTo(0f, tween(160, easing = CssEase)) }
+        launch { shade.animateTo(0f, tween(300, easing = CssEase)) }
+    }
+    fun progress(n: Int, total: Int): Float {
+        val c = clock.value
+        return when (phase) {
             Phase.Opening -> 0f
-            Phase.Open -> Ease.transform(((clock.value - openDelay) / 180f).coerceIn(0f, 1f))
-            Phase.Closing -> 1f - CssEase.transform(((clock.value - closeDelay) / 200f).coerceIn(0f, 1f))
+            Phase.Open -> Ease.transform(((c - (n - 1) * RISE_STEP) / RISE_MS).coerceIn(0f, 1f))
+            Phase.Closing -> 1f - CssEase.transform(((c - (total - n) * SINK_STEP) / SINK_MS).coerceIn(0f, 1f))
         }
-        alpha = p
-        translationY = (1f - p) * 14.spx
     }
-    fun Modifier.child(n: Int) = stagger((n - 1) * 25, (6 - n).coerceAtLeast(0) * 25)
+    fun Modifier.stagger(n: Int, total: Int): Modifier = graphicsLayer {
+        val p = progress(n, total)
+        alpha = p
+        translationY = (1f - p) * (if (phase == Phase.Closing) 14f else RISE_Y).spx
+    }
 
-    val x = d?.item ?: seed
-    val dd = d
-    val meta: List<String> = if (dd != null) {
-        if (tv) listOf(
-            dd.item.year + (if (dd.lastYear.isNotEmpty() && dd.lastYear != dd.item.year) " to " + dd.lastYear else ""),
-            dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons",
-            dd.cert,
-        ).filter { it.isNotEmpty() } else listOf(dd.item.year, runtimeText(dd.runtime), dd.cert).filter { it.isNotEmpty() }
-    } else listOf(x.year).filter { it.isNotEmpty() }
-    val genres = x.genres.joinToString(" / ")
+    // Deeper pages: the backdrop blurs and darkens.
+    val deep by animateFloatAsState(if (page > 0) 1f else 0f, tween(600, easing = CssEase), label = "deep")
+    val pageY by animateFloatAsState(-page * 1080f, tween(600, easing = Ease), label = "page")
 
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(black.value)) }) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (phase == Phase.Open) 1f else 0f }) {
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                alpha = if (phase == Phase.Opening || handedOver) 0f else 1f
+                val r = deep * ((24f - .5f) / .57735f).spx
+                renderEffect = if (r > .5f) BlurEffect(r, r, TileMode.Clamp) else null
+                val s = 1f + .06f * deep
+                scaleX = s; scaleY = s
+            }
+        ) {
             Crossfade(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), instant = true, onReady = { entry.bgReady = true })
         }
         Box(Modifier.fillMaxSize().detailsShade { shade.value })
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.74f * deep * shade.value)) })
 
-        Column(Modifier.padding(start = 96.px, top = 40.px)) {
-            var n = 0
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pageY.spx }) {
+            // ---------- page 0: overview ----------
+            val parts = ArrayList<@Composable (Modifier) -> Unit>()
             if (dd != null) {
-                n++
                 val logoUrl = img(dd.logo)
                 val lb = rememberLogo(logoUrl)
                 if (logoUrl != null && lb != null) {
-                    val (w, h) = logoSize(lb, 440f, if (tv) 150f else 170f)
-                    Box(Modifier.child(n).padding(top = (if (tv) 72 else 96).px, bottom = (if (tv) 24 else 36).px).size(w.px, h.px)) {
-                        LateLogo(logoUrl, show = phase == Phase.Open, instant = false, maxW = 440f, maxH = if (tv) 150f else 170f, shadowAlpha = .5f)
+                    parts += { m ->
+                        val (w, h) = logoSize(lb, 440f, if (tv) 150f else 170f)
+                        Box(m.padding(top = (if (tv) 72 else 96).px, bottom = (if (tv) 24 else 36).px).size(w.px, h.px)) {
+                            LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = if (tv) 150f else 170f, shadowAlpha = .5f)
+                        }
                     }
                 } else if (logoUrl == null) {
-                    T(
-                        x.title, if (tv) 64f else 76f, weight = 700, lineHeight = 1.05f,
-                        modifier = Modifier.child(n).padding(top = (if (tv) 80 else 110).px, bottom = (if (tv) 24 else 36).px).widthIn(max = 820.px),
-                    )
+                    parts += { m ->
+                        T(x.title, if (tv) 64f else 76f, weight = 700, lineHeight = 1.05f,
+                            modifier = m.padding(top = (if (tv) 80 else 110).px, bottom = (if (tv) 24 else 36).px).widthIn(max = 820.px))
+                    }
                 }
             }
-            n++
-            Row(Modifier.child(n).padding(bottom = 14.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.px)) {
-                T(meta.joinToString(" · "), 26f, color = Ink80)
-                if (saved) Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("·", 20f, color = Ink45)
-                    Spacer(Modifier.width(12.px))
-                    T("In Library", 20f, color = Ink60, letterSpacingEm = .02f)
+            val meta = metaLine(dd, x)
+            val rating = imdb
+            parts += { m ->
+                Row(m.padding(bottom = 14.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.px)) {
+                    T(meta.joinToString(" · "), 26f, color = Ink80)
+                    if (rating != null) Chip("IMDb $rating")
+                    if (saved) Row(verticalAlignment = Alignment.CenterVertically) {
+                        T("·", 20f, color = Ink45)
+                        Spacer(Modifier.width(12.px))
+                        T("In Library", 20f, color = Ink60, letterSpacingEm = .02f)
+                    }
                 }
             }
-            n++
-            if (genres.isNotEmpty()) T(genres, 22f, weight = 500, letterSpacingEm = .01f, modifier = Modifier.child(n).padding(bottom = (if (tv) 18 else 26).px))
-            else Spacer(Modifier.height((if (tv) 18 else 26).px))
-            if (dd != null && dd.tagline.isNotEmpty() && !tv) {
-                n++
-                T(dd.tagline, 32f, weight = 400, lineHeight = 1.3f, modifier = Modifier.child(n).padding(bottom = 14.px).widthIn(max = 860.px))
+            val genres = x.genres.joinToString(" / ")
+            parts += { m ->
+                if (genres.isNotEmpty()) T(genres, 22f, weight = 500, letterSpacingEm = .01f, modifier = m.padding(bottom = (if (tv) 18 else 26).px))
+                else Spacer(m.height((if (tv) 18 else 26).px))
             }
-            n++
-            T(
-                x.overview, if (tv) 24f else 26f, color = Ink80, lineHeight = 1.5f, maxLines = 4,
-                modifier = Modifier.child(n).padding(bottom = (if (tv) 30 else 40).px).widthIn(max = 860.px),
-            )
-            n++
-            Column(Modifier.child(n), verticalArrangement = Arrangement.spacedBy(6.px)) {
-                val labels = buildList {
-                    add("Play") // "Resume Sx Ey" once watch progress is tracked
-                    if (tv) add("Episodes")
-                    add(if (saved) "In Library" else "Save")
+            if (dd != null && dd.tagline.isNotEmpty() && !tv) parts += { m ->
+                T(dd.tagline, 32f, weight = 400, lineHeight = 1.3f, modifier = m.padding(bottom = 14.px).widthIn(max = 860.px))
+            }
+            parts += { m ->
+                T(x.overview, if (tv) 24f else 26f, color = Ink80, lineHeight = 1.5f, maxLines = 4,
+                    modifier = m.padding(bottom = (if (tv) 30 else 40).px).widthIn(max = 860.px))
+            }
+            parts += { m ->
+                Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
+                    val labels = buildList {
+                        add("Play") // "Resume Sx Ey" once watch progress is tracked
+                        if (tv) add("Episodes")
+                        add(if (saved) "In Library" else "Save")
+                    }
+                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv) }
                 }
-                labels.forEachIndexed { i, label -> TextButton(label, on = i == btn, tv = tv) }
+            }
+            val total = parts.size + 1 // + page bar
+            Column(Modifier.padding(start = 96.px, top = 40.px)) {
+                parts.forEachIndexed { i, p -> p(Modifier.stagger(i + 1, total)) }
+            }
+
+            if (dd != null) {
+                val pageMod = Modifier.stagger(1, 1)
+                // ---------- page 1: cast & details ----------
+                Box(Modifier.offset(y = 1080.px).size(1920.px, 1080.px).then(pageMod)) {
+                    val poster = img(dd.item.poster)
+                    if (poster != null) {
+                        AsyncImage(
+                            model = Images.posterRequest(poster, 380.spx.toInt(), 570.spx.toInt()), contentDescription = null,
+                            contentScale = ContentScale.Crop, modifier = Modifier.offset(96.px, 130.px).size(380.px, 570.px).clip(RoundedCornerShape(4.px)),
+                        )
+                    }
+                    Column(Modifier.offset(620.px, 110.px).width(1204.px)) {
+                        T("Cast & details", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
+                        T(x.title, 56f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(vertical = 14.px))
+                        T(meta.joinToString(" · ") + (if (genres.isNotEmpty()) " · $genres" else ""), 24f, color = Ink60)
+                        T("Cast", 24f, weight = 400, modifier = Modifier.padding(top = 54.px, bottom = 12.px))
+                        Rail(
+                            count = dd.cast.size, step = 200f, shift = maxOf(0, castCol - 3), width = 1180f, height = 306f,
+                            modifier = Modifier.offset(x = (-12).px), fadeLeft = .08f, fadeRight = .92f,
+                        ) { i ->
+                            val c = dd.cast[i]
+                            CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = cur == "cast" && i == castCol)
+                        }
+                        T("Details", 24f, weight = 400, modifier = Modifier.padding(top = 2.px, bottom = 24.px))
+                        val facts = listOf(
+                            (if (tv) "Created by" else "Directed by") to dd.directors.joinToString(", "),
+                            "Written by" to dd.writers.joinToString(", "),
+                            "Genres" to genres,
+                            (if (tv) "Episodes run" else "Runtime") to runtimeText(dd.runtime),
+                            "Language" to dd.language,
+                            "Status" to dd.status,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(34.px)) {
+                            facts.chunked(3).forEach { r ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(48.px)) {
+                                    r.forEach { (k, v) ->
+                                        Column(Modifier.width(((1204f - 96f) / 3).px)) {
+                                            T(k, 18f, color = Ink45, modifier = Modifier.padding(bottom = 6.px))
+                                            T(v, 24f, lineHeight = 1.25f) // empty facts stay blank (no dashes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- page 2: more like this ----------
+                Box(Modifier.offset(y = 2160.px).size(1920.px, 1080.px).then(pageMod)) {
+                    dd.similar.getOrNull(moreCol)?.let { s ->
+                        ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, logoMaxW = 309f, logoMaxH = 107f, logoLeft = 29f, logoBottom = 25f, textSize = 45f, textMaxW = 535f)
+                    }
+                    Column(Modifier.offset(96.px, 56.px)) {
+                        T("More like this", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
+                        T(x.title, 44f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(top = 8.px))
+                    }
+                    Rail(
+                        count = dd.similar.size, step = ML_STEP, shift = maxOf(0, moreCol - 4), width = 1824f, height = 250f,
+                        modifier = Modifier.offset(84.px, 160.px), fadeRight = .9f,
+                        window = (moreCol - 12)..(moreCol + 12),
+                    ) { i ->
+                        Box(Modifier.padding(top = 8.px)) {
+                            Poster(dd.similar[i], 144f, 216f, lit = cur == "more" && i == moreCol)
+                        }
+                    }
+                }
             }
         }
 
         // Page bar
         Row(
-            Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 54.px).stagger(110, 0),
+            Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 54.px).graphicsLayer {
+                val c = clock.value
+                val p = when (phase) {
+                    Phase.Opening -> 0f
+                    Phase.Open -> Ease.transform(((c - 200f) / RISE_MS).coerceIn(0f, 1f))
+                    Phase.Closing -> 1f - CssEase.transform((c / SINK_MS).coerceIn(0f, 1f))
+                }
+                alpha = p
+                translationY = (1f - p) * (if (phase == Phase.Closing) 14f else RISE_Y).spx
+            },
             horizontalArrangement = Arrangement.spacedBy(22.px),
         ) {
             PAGES.forEachIndexed { i, p ->
                 if (i > 0) T("·", 20f, color = Ink45)
-                T(p, 20f, color = if (i == 0) Ink else Ink45)
+                T(p, 20f, color = if (i == page) Ink else Ink45)
             }
         }
+    }
+}
+
+/** The rating chip (.chip), now IMDb. */
+@Composable
+fun Chip(text: String) {
+    Box(Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(horizontal = 12.px, vertical = 4.px)) {
+        T(text, 18f, weight = 500, color = Ink80, letterSpacingEm = .02f)
+    }
+}
+
+/** A round cast photo with name and role. Focus: slightly larger, soft glow, name turns white. No dimming. */
+@Composable
+private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: String, focus: Boolean) {
+    val scale by animateFloatAsState(if (focus) 1.07f else 1f, tween(320, easing = Ease), label = "f")
+    val nameColor by animateColorAsState(if (focus) Color.White else Ink60, tween(250, easing = CssEase), label = "n")
+    val hidden = nav.morph?.face == key
+    nav.faceUrls[key] = url
+    Column(Modifier.width(160.px), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(140.px)
+                .trackRect { nav.faceRects[key] = it }
+                .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (hidden) 0f else 1f }
+                .outline(Library.outline.value && focus, 5f, 70f, round = true)
+                .then(if (focus) Modifier.shadow(10.px, CircleShape, ambientColor = Color.White.copy(.25f), spotColor = Color.White.copy(.35f)) else Modifier)
+                .clip(CircleShape)
+                .background(Color(0xFF111111))
+        ) {
+            if (url != null) AsyncImage(
+                model = Images.posterRequest(url, 370.spx.toInt(), 520.spx.toInt()), contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(18.px))
+        Box(Modifier.height(52.px)) { T(name, 21f, weight = 400, lineHeight = 1.25f, maxLines = 2, colorProducer = { nameColor }, modifier = Modifier.width(160.px)) }
+        Box(Modifier.padding(top = 6.px).height(46.px)) { T(role, 18f, color = Ink45, lineHeight = 1.25f, maxLines = 2, modifier = Modifier.width(160.px)) }
     }
 }
 

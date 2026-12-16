@@ -13,6 +13,8 @@ object Library {
 
     /** Saved titles, newest first. Observable from Compose. */
     val saved = mutableStateListOf<Item>()
+    /** Recent searches, newest first (up to 8). */
+    val recent = mutableStateListOf<String>()
 
     // Settings (defaults as in settings.js).
     val sounds = mutableStateOf(true)
@@ -27,6 +29,8 @@ object Library {
             JSONArray(prefs.getString("saved", "[]")).forEachObj { saved += fromJson(it) }
         } catch (_: Exception) {
         }
+        recent.clear()
+        try { val a = JSONArray(prefs.getString("recent", "[]")); for (i in 0 until a.length()) recent += a.optString(i) } catch (_: Exception) {}
         sounds.value = prefs.getBoolean("sounds", true)
         volume.value = prefs.getFloat("volume", 0.5f)
         outline.value = prefs.getBoolean("outline", false)
@@ -47,7 +51,16 @@ object Library {
     /** Clear Library and recent searches. */
     fun clearSaved(ctx: Context) {
         saved.clear()
+        recent.clear()
         prefs.edit().putString("saved", "[]").putString("recent", "[]").apply()
+    }
+
+    fun addRecent(q0: String) {
+        val q = q0.trim()
+        if (q.isEmpty()) return
+        val l = (listOf(q) + recent.filter { !it.equals(q, ignoreCase = true) }).take(8)
+        recent.clear(); recent.addAll(l)
+        prefs.edit().putString("recent", JSONArray(l).toString()).apply()
     }
 
     fun isSaved(type: String, id: Int) = saved.any { it.type == type && it.id == id }

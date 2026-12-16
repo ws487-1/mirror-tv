@@ -17,6 +17,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         Images.app = this
         Library.init(this)
+        Sound.init(this)
     }
 
     // Bounded caches: the box has 2 GB of RAM.

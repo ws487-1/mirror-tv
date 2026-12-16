@@ -201,6 +201,16 @@ const val ART_LOGO_H = 104f
 class ArtState {
     var logo: Images.Bmp? = null
     var text: String? = null
+
+    /** The card as the fly sees it right now. */
+    fun snap(r: Rect, maxW: Float = ART_LOGO_W, maxH: Float = ART_LOGO_H, left: Float = ART_LOGO_LEFT, bottom: Float = ART_LOGO_BOTTOM, textSize: Float = 44f): CardSnap {
+        val lg = logo
+        if (lg != null) {
+            val (w, h) = logoSize(lg, maxW, maxH)
+            return CardSnap(r, lg, Rect(left / r.w, (r.h - bottom - h) / r.h, w / r.w, h / r.h))
+        }
+        return CardSnap(r, text = text, textLeft = left, textBottom = bottom, textSize = textSize)
+    }
 }
 
 /**
@@ -208,7 +218,11 @@ class ArtState {
  * hideLogo: the fly is carrying the logo.
  */
 @Composable
-fun ArtCard(item: Item, rect: Rect, state: ArtState, hideLogo: Boolean) {
+fun ArtCard(
+    item: Item, rect: Rect, state: ArtState, hideLogo: Boolean,
+    radius: Float = 4f, logoMaxW: Float = ART_LOGO_W, logoMaxH: Float = ART_LOGO_H, logoLeft: Float = ART_LOGO_LEFT,
+    logoBottom: Float = ART_LOGO_BOTTOM, textSize: Float = 44f, textMaxW: Float = 520f,
+) {
     val url = img(item.backdrop)
     var ready by remember { mutableStateOf<String?>(null) }
     val cachedAtMount = remember { Tmdb.logoKnown(item) }
@@ -220,7 +234,7 @@ fun ArtCard(item: Item, rect: Rect, state: ArtState, hideLogo: Boolean) {
         logoDone = true
     }
     Box(
-        Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(4.px)).background(Color(0xFF0D0D0D))
+        Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
     ) {
         Crossfade(url, Modifier.fillMaxSize(), onReady = { ready = it })
         Box(Modifier.fillMaxSize().artShade())
@@ -228,14 +242,14 @@ fun ArtCard(item: Item, rect: Rect, state: ArtState, hideLogo: Boolean) {
             Crossfade(img(item.poster), Modifier.align(Alignment.TopEnd).size((rect.h * 2 / 3).px, rect.h.px).graphicsLayer { alpha = .85f })
         }
         val lg = logo
-        Box(Modifier.align(Alignment.BottomStart).padding(start = ART_LOGO_LEFT.px, bottom = ART_LOGO_BOTTOM.px).graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
+        Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
             if (lg != null) {
                 state.text = null
-                LateLogo(img(lg), show = cachedAtMount || ready == url, instant = cachedAtMount, maxW = ART_LOGO_W, maxH = ART_LOGO_H, onShown = { state.logo = it })
+                LateLogo(img(lg), show = cachedAtMount || ready == url, instant = cachedAtMount, maxW = logoMaxW, maxH = logoMaxH, onShown = { state.logo = it })
             } else if (logoDone) {
                 state.logo = null
                 state.text = item.title
-                TitleFallback(item.title)
+                TitleFallback(item.title, size = textSize, maxW = textMaxW)
             } else {
                 state.logo = null; state.text = null
             }
@@ -244,6 +258,6 @@ fun ArtCard(item: Item, rect: Rect, state: ArtState, hideLogo: Boolean) {
 }
 
 @Composable
-fun TitleFallback(title: String, modifier: Modifier = Modifier) {
-    T(title, 44f, weight = 700, color = Color.White, lineHeight = 1.05f, maxLines = 2, shadow = logoShadow, modifier = modifier.widthIn(max = 520.px))
+fun TitleFallback(title: String, modifier: Modifier = Modifier, size: Float = 44f, maxW: Float = 520f) {
+    T(title, size, weight = 700, color = Color.White, lineHeight = 1.05f, maxLines = 2, shadow = logoShadow, modifier = modifier.widthIn(max = maxW.px))
 }

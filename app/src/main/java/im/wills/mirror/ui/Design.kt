@@ -36,6 +36,9 @@ object Canvas {
     /** Backdrop decode size in screen pixels (the full canvas). */
     var screenW = 1920
     var screenH = 1080
+    /** Where the canvas starts on screen, in screen pixels (letterbox offset). */
+    var originX = 0f
+    var originY = 0f
 }
 
 val Number.px: Dp get() = (toFloat() * Canvas.scale).dp
@@ -59,6 +62,9 @@ val SpringEase: Easing = CubicBezierEasing(.3f, 1.45f, .5f, 1f)
 val CssEase: Easing = CubicBezierEasing(.25f, .1f, .25f, 1f)
 /** cubic-bezier(.4,0,.2,1), the fly */
 val FlyEase: Easing = CubicBezierEasing(.4f, 0f, .2f, 1f)
+/** Rails: a quick ease in and out, no bounce (round 2). */
+val RailEase: Easing = CubicBezierEasing(.45f, 0f, .25f, 1f)
+const val RAIL_MS = 260
 
 // DM Sans variable. Browsers set the optical size axis from the font size (font-optical-sizing: auto),
 // so each (weight, size) gets its own variation settings.

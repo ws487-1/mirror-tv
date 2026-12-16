@@ -36,9 +36,16 @@ data class Item(
     val rating: Double,
     val genres: List<String>,
     val genreIds: List<Int>,
+    val popularity: Double = 0.0,
+    /** Search results: a person (profile in poster). */
+    val isPerson: Boolean = false,
 ) {
     val key get() = "$type:$id"
 }
+
+data class CastMember(val id: Int, val name: String, val role: String, val photo: String?)
+data class Season(val id: Int, val number: Int, val name: String)
+data class Episode(val n: Int, val season: Int, val name: String, val still: String?, val overview: String, val runtime: Int)
 
 data class Details(
     val item: Item,
@@ -50,7 +57,22 @@ data class Details(
     val lastYear: String,
     val status: String,
     val language: String,
+    val cast: List<CastMember>,
+    val directors: List<String>,
+    val writers: List<String>,
+    val similar: List<Item>,
+    val seasons: List<Season>,
+    val imdbId: String?,
 )
+
+data class Person(
+    val id: Int, val name: String, val bio: String, val born: String, val died: String, val place: String,
+    val department: String, val profile: String?, val backdrop: String?, val knownFor: List<Item>, val credits: List<Item>,
+)
+
+/** A catalog row (Explore). */
+data class RowDef(val id: String, val title: String, val path: String, val type: String, val params: Map<String, String> = emptyMap(), val group: String = "")
+data class RowPage(val items: List<Item>, val page: Int, val totalPages: Int)
 
 object Tmdb {
     val http: OkHttpClient = OkHttpClient.Builder()
@@ -115,6 +137,7 @@ object Tmdb {
             rating = x.optDouble("vote_average", 0.0).let { if (it.isNaN()) 0.0 else it },
             genres = if (genres != null) ids.mapNotNull { genres[it] }.take(3) else emptyList(),
             genreIds = ids,
+            popularity = x.optDouble("popularity", 0.0).let { if (it.isNaN()) 0.0 else it },
         )
     }
 
@@ -204,12 +227,25 @@ object Tmdb {
 
     suspend fun details(type: String, id: Int): Details {
         detailsCache["$type:$id"]?.let { return it }
-        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates" else "credits,images,recommendations,similar,content_ratings"
+        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids" else "credits,images,recommendations,similar,content_ratings,external_ids"
         val d = get("/$type/$id", mapOf("append_to_response" to append, "include_image_language" to "en,null"))
         val base = normalize(d, type)
         val gs = ArrayList<String>(); val gids = ArrayList<Int>()
         d.optJSONArray("genres")?.forEachObj { gs += it.optString("name"); gids += it.getInt("id") }
-        val out = Details(
+        val credits = d.optJSONObject("credits")
+        val crew = ArrayList<JSONObject>(); credits?.optJSONArray("crew")?.forEachObj { crew += it }
+        val cast = ArrayList<CastMember>()
+        credits?.optJSONArray("cast")?.forEachObj { c -> if (c.optStr("profile_path") != null && cast.size < 12) cast += CastMember(c.getInt("id"), c.optString("name"), c.optString("character"), c.optStr("profile_path")) }
+        val directors = if (type == "movie") crew.filter { it.optString("job") == "Director" }.map { it.optString("name") }.distinct()
+            else ArrayList<String>().also { l -> d.optJSONArray("created_by")?.forEachObj { l += it.optString("name") } }
+        val writers = crew.filter { it.optString("department") == "Writing" }.map { it.optString("name") }.distinct().take(3)
+        val allSeasons = ArrayList<Season>(); val seasons = ArrayList<Season>()
+        d.optJSONArray("seasons")?.forEachObj { x ->
+            val sn = Season(x.optInt("id"), x.optInt("season_number"), x.optString("name"))
+            allSeasons += sn
+            if (sn.number > 0 && x.optInt("episode_count") > 0) seasons += sn
+        }
+        val det = Details(
             item = base.copy(genres = gs, genreIds = gids),
             tagline = d.optStr("tagline") ?: "",
             runtime = if (type == "movie") d.optInt("runtime", 0) else d.optJSONArray("episode_run_time")?.let { if (it.length() > 0) it.optInt(0) else 0 } ?: 0,
@@ -219,9 +255,198 @@ object Tmdb {
             lastYear = year(d.optStr("last_air_date")),
             status = d.optStr("status") ?: "",
             language = d.optJSONArray("spoken_languages")?.optJSONObject(0)?.optStr("english_name") ?: "",
+            cast = cast,
+            directors = directors,
+            writers = writers,
+            similar = pickMoreLike(d, type, genres()),
+            seasons = if (seasons.isNotEmpty()) seasons else allSeasons,
+            imdbId = d.optStr("imdb_id") ?: d.optJSONObject("external_ids")?.optStr("imdb_id"),
         )
+        val out = if (det.similar.size < 8) det.copy(similar = moreLikeFallback(det, type, det.similar)) else det
         detailsCache["$type:$id"] = out
+        if (out.logo != null) logoCache.putIfAbsent("$type:$id", Optional(out.logo))
         return out
+    }
+
+    // More like this: recommendations first, similar only as fallback, artwork required, minimum votes relaxed if
+    // short, scored by source rank, shared genres, votes, popularity and rating; talk/news/reality/soap/kids
+    // penalised on series, animation penalised unless the title is animation. Up to 16.
+    private val BAD_TV = setOf(10767, 10763, 10764, 10766, 10762)
+    private class Cand(val x: JSONObject, var source: String, var rank: Int)
+
+    private fun pickMoreLike(d: JSONObject, type: String, g: Map<Int, String>): List<Item> {
+        val mine = HashSet<Int>(); d.optJSONArray("genres")?.forEachObj { mine += it.getInt("id") }
+        val mineAnim = 16 in mine || 10762 in mine
+        val minVotes = if (type == "movie") 300 else 80
+        val pool = LinkedHashMap<Int, Cand>()
+        fun add(x: JSONObject, source: String, rank: Int) {
+            if (x.optInt("id") == d.optInt("id") || x.optStr("backdrop_path") == null || x.optStr("poster_path") == null) return
+            val prev = pool[x.getInt("id")]
+            if (prev != null) { if (source == "rec" && prev.source != "rec") { prev.source = "rec"; prev.rank = rank }; return }
+            pool[x.getInt("id")] = Cand(x, source, rank)
+        }
+        d.optJSONObject("recommendations")?.optJSONArray("results")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { add(it, "rec", i) } }
+        d.optJSONObject("similar")?.optJSONArray("results")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { add(it, "sim", i) } }
+        fun score(c: Cand): Double {
+            val gi = c.x.optJSONArray("genre_ids")?.ints() ?: emptyList()
+            val shared = gi.count { it in mine }
+            val overlap = if (mine.isNotEmpty()) shared.toDouble() / mine.size else 0.0
+            var s = if (c.source == "rec") 3.2 - minOf(c.rank, 20) * 0.06 else 0.6 - minOf(c.rank, 20) * 0.02
+            s += overlap * 1.6
+            s += kotlin.math.log10(1.0 + c.x.optInt("vote_count", 0)) * 0.35
+            s += kotlin.math.log10(1.0 + c.x.optDouble("popularity", 0.0)) * 0.25
+            s += maxOf(0.0, c.x.optDouble("vote_average", 0.0) - 5) * 0.12
+            if (type == "tv" && gi.any { it in BAD_TV }) s -= 3
+            if (!mineAnim && (16 in gi || 10762 in gi)) s -= 2.5
+            return s
+        }
+        val all = pool.values.toList()
+        fun ok(c: Cand, votes: Int) = c.x.optInt("vote_count", 0) >= votes && c.x.optDouble("vote_average", 0.0) >= 5
+        var chosen = all.filter { ok(it, minVotes) }
+        if (chosen.size < 8) chosen = all.filter { ok(it, Math.round(minVotes / 4f)) }
+        if (chosen.size < 6) chosen = all.filter { it.x.optInt("vote_count", 0) >= 10 }
+        return chosen.sortedByDescending { score(it) }.take(16).map { normalize(it.x, type, g) }
+    }
+
+    /** If the list is short (niche titles), top up with popular titles sharing the main genre. */
+    private suspend fun moreLikeFallback(d: Details, type: String, have: List<Item>): List<Item> {
+        if (have.size >= 8) return have
+        val gid = d.item.genreIds.firstOrNull() ?: return have
+        return try {
+            val r = get("/discover/$type", mapOf("with_genres" to gid.toString(), "sort_by" to "popularity.desc", "vote_count.gte" to (if (type == "movie") "300" else "80")))
+            val seen = HashSet(have.map { it.id } + d.item.id)
+            val anim = 16 in d.item.genreIds
+            val g = genres()
+            val extra = ArrayList<Item>()
+            r.optJSONArray("results")?.forEachObj { x ->
+                val gi = x.optJSONArray("genre_ids")?.ints() ?: emptyList()
+                if (x.optStr("backdrop_path") != null && x.optStr("poster_path") != null && x.getInt("id") !in seen && (anim || 16 !in gi)) extra += normalize(x, type, g)
+            }
+            (have + extra).take(16)
+        } catch (e: Exception) { have }
+    }
+
+    suspend fun season(tvId: Int, n: Int): List<Episode> {
+        val d = get("/tv/$tvId/season/$n")
+        val out = ArrayList<Episode>()
+        d.optJSONArray("episodes")?.forEachObj { e ->
+            out += Episode(e.optInt("episode_number"), e.optInt("season_number"), e.optString("name"), e.optStr("still_path"), e.optStr("overview") ?: "", e.optInt("runtime", 0))
+        }
+        return out
+    }
+
+    // ---------- Catalogs (Explore rows) ----------
+    private val G_MOVIE = listOf("Action" to 28, "Comedy" to 35, "Sci-Fi" to 878, "Thriller" to 53, "Horror" to 27, "Drama" to 18, "Animation" to 16, "Crime" to 80, "Romance" to 10749, "Documentary" to 99, "Adventure" to 12, "Fantasy" to 14)
+    private val G_TV = listOf("Drama" to 18, "Comedy" to 35, "Crime" to 80, "Sci-Fi & Fantasy" to 10765, "Mystery" to 9648, "Animation" to 16, "Action & Adventure" to 10759, "Documentary" to 99, "Reality" to 10764, "Family" to 10751)
+
+    fun catalogRows(section: String): List<RowDef> {
+        val gb = mapOf("region" to "GB")
+        return if (section == "movie") listOf(
+            RowDef("trending", "Trending", "/trending/movie/week", "movie"),
+            RowDef("popular", "Popular", "/movie/popular", "movie", gb),
+            RowDef("top", "Top rated", "/movie/top_rated", "movie", gb),
+            RowDef("now", "In cinemas", "/movie/now_playing", "movie", gb),
+            RowDef("upcoming", "Upcoming", "/movie/upcoming", "movie", gb),
+        ) + G_MOVIE.map { (n, id) -> RowDef("g$id", n, "/discover/movie", "movie", mapOf("with_genres" to "$id", "sort_by" to "popularity.desc", "vote_count.gte" to "50")) }
+        else listOf(
+            RowDef("trending", "Trending", "/trending/tv/week", "tv"),
+            RowDef("popular", "Popular", "/tv/popular", "tv"),
+            RowDef("top", "Top rated", "/tv/top_rated", "tv"),
+            RowDef("air", "On the air", "/tv/on_the_air", "tv"),
+            RowDef("today", "Airing today", "/tv/airing_today", "tv"),
+        ) + G_TV.map { (n, id) -> RowDef("g$id", n, "/discover/tv", "tv", mapOf("with_genres" to "$id", "sort_by" to "popularity.desc", "vote_count.gte" to "30")) }
+    }
+
+    private fun usable(x: JSONObject, type: String?) = x.optStr("poster_path") != null && x.optStr("backdrop_path") != null && (x.optStr("media_type") ?: type) != "person"
+
+    suspend fun rowPage(def: RowDef, page: Int): RowPage {
+        val g = genres()
+        val d = get(def.path, def.params + ("page" to page.toString()))
+        val items = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
+        return RowPage(items, page, minOf(d.optInt("total_pages", 1), 20))
+    }
+
+    // ---------- Search ----------
+    suspend fun search(q: String): List<Item> {
+        val g = genres()
+        val d = get("/search/multi", mapOf("query" to q))
+        val out = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x ->
+            val mt = x.optStr("media_type")
+            if (mt == "person") {
+                val prof = x.optStr("profile_path")
+                if (prof != null) {
+                    var bd: String? = null
+                    x.optJSONArray("known_for")?.forEachObj { k -> if (bd == null) bd = k.optStr("backdrop_path") }
+                    out += Item(x.getInt("id"), "person", x.optString("name"), "", "", prof, bd, 0.0, emptyList(), emptyList(), isPerson = true)
+                }
+            } else if ((mt == "movie" || mt == "tv") && x.optStr("poster_path") != null) out += normalize(x, mt, g)
+        }
+        return out
+    }
+
+    suspend fun trendingAll(): List<Item> {
+        val g = genres()
+        val d = get("/trending/all/week")
+        val out = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x -> if (usable(x, null)) out += normalize(x, x.optStr("media_type"), g) }
+        return out
+    }
+
+    // ---------- People ----------
+    suspend fun person(id: Int): Person {
+        val g = genres()
+        val p = get("/person/$id", mapOf("append_to_response" to "combined_credits"))
+        val name = p.optString("name")
+        val cc = p.optJSONObject("combined_credits")
+        val credits = ArrayList<JSONObject>()
+        cc?.optJSONArray("cast")?.forEachObj { credits += it }
+        cc?.optJSONArray("crew")?.forEachObj { if (it.optString("job") in setOf("Director", "Creator", "Writer", "Screenplay")) credits += it }
+        val seen = HashSet<String>()
+        class C(val item: Item, val role: String, val talk: Boolean, val self: Boolean, val reality: Boolean)
+        val all = ArrayList<C>()
+        for (c in credits) {
+            val t = c.optStr("media_type")
+            if (t != "movie" && t != "tv") continue
+            if (!seen.add(t + ":" + c.getInt("id"))) continue
+            val n = normalize(c, t, g)
+            val ch = c.optStr("character")?.trim()
+            val role = if (ch != null && ch != "Self" && !Regex("^Self\\b").containsMatchIn(ch)) ch else if (ch != null) "Self" else c.optString("job")
+            val ids = n.genreIds
+            val talk = ids.any { it == 10767 || it == 10763 }
+            val self = ch != null && (Regex("^(self|himself|herself|themselves)\\b", RegexOption.IGNORE_CASE).containsMatchIn(ch) || ch.lowercase() == name.lowercase())
+            all += C(n, role, talk, self, 10764 in ids)
+        }
+        val known = all.filter { !it.talk && it.role != "Self" }.sortedByDescending { it.item.popularity }.map { it.item }
+        val withBd = known.filter { it.backdrop != null }
+        return Person(
+            id = p.getInt("id"), name = name, bio = p.optStr("biography") ?: "", born = p.optStr("birthday") ?: "", died = p.optStr("deathday") ?: "",
+            place = p.optStr("place_of_birth") ?: "", department = p.optStr("known_for_department") ?: "", profile = p.optStr("profile_path"),
+            backdrop = withBd.firstOrNull()?.backdrop, knownFor = (if (withBd.isNotEmpty()) withBd else known).take(6),
+            credits = all.filter { !it.talk && !it.self && !it.reality }.map { it.item }.sortedByDescending { it.popularity },
+        )
+    }
+
+    // ---------- IMDb rating (OMDb) ----------
+    private val imdbCache = ConcurrentHashMap<String, String>()
+    fun peekImdb(imdbId: String?) = imdbId?.let { imdbCache[it] }
+
+    /** IMDb rating text such as "7.8", or null. Needs an OMDb key (Config). */
+    suspend fun imdbRating(imdbId: String?): String? {
+        if (imdbId.isNullOrEmpty() || OMDB_KEY.isEmpty()) return null
+        imdbCache[imdbId]?.let { return it.ifEmpty { null } }
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId).addQueryParameter("apikey", OMDB_KEY).build()
+                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    val o = JSONObject(r.body.string())
+                    val v = o.optStr("imdbRating")?.takeIf { it != "N/A" } ?: ""
+                    imdbCache[imdbId] = v
+                    v.ifEmpty { null }
+                }
+            } catch (e: Exception) { null }
+        }
     }
 
     suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
