@@ -198,7 +198,6 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                     }
                     Key.Up -> if (r > 0) rc -= GRID_COLS else zone = "field"
                     Key.Down -> if (r == 0 && rc + GRID_COLS < shown.size) rc += GRID_COLS
-                        else if (empty && recent.isNotEmpty()) { zone = "recent"; rc = 0 }
                     Key.Ok -> openResult(shown.getOrNull(rc))
                     else -> {}
                 }
@@ -279,19 +278,11 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                     }
                 }
             }
-            if (empty && recent.isNotEmpty()) {
-                Column(Modifier.padding(top = 20.px)) {
-                    T("Recent searches", 24f, color = Ink60, modifier = Modifier.padding(bottom = 18.px))
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.px)) {
-                        recent.forEachIndexed { i, r ->
-                            val on = zone == "recent" && i == rc
-                            val scale by animateFloatAsState(if (on) 1.08f else 1f, tween(250, easing = Ease), label = "r")
-                            T(r, 24f, color = if (on) Color.White else Ink60, modifier = Modifier.padding(top = 8.px, bottom = 8.px, end = 20.px)
-                                .graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) })
-                        }
-                    }
-                }
-            }
+        }
+        if (shown.isNotEmpty()) {
+            val midY = 150f + 30f + 26f + 20f + RES_H + RES_GAP_Y / 2
+            PageArrow(712f, midY, left = true, on = page > 0)
+            PageArrow(1872f, midY, left = false, on = page < pages - 1)
         }
     }
 }

@@ -225,7 +225,7 @@ class ArtState {
 fun ArtCard(
     item: Item, rect: Rect, state: ArtState, hideLogo: Boolean,
     radius: Float = 4f, logoMaxW: Float = ART_LOGO_W, logoMaxH: Float = ART_LOGO_H, logoLeft: Float = ART_LOGO_LEFT,
-    logoBottom: Float = ART_LOGO_BOTTOM, textSize: Float = 44f, textMaxW: Float = 520f,
+    logoBottom: Float = ART_LOGO_BOTTOM, textSize: Float = 44f, textMaxW: Float = 520f, showLogo: Boolean = true,
 ) {
     val url = img(item.backdrop)
     var ready by remember { mutableStateOf<String?>(null) }
@@ -246,7 +246,8 @@ fun ArtCard(
             Crossfade(img(item.poster), Modifier.align(Alignment.TopEnd).size((rect.h * 2 / 3).px, rect.h.px).graphicsLayer { alpha = .85f })
         }
         val lg = logo
-        Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
+        if (!showLogo) { state.logo = null; state.text = null }
+        else Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
             if (lg != null) {
                 state.text = null
                 LateLogo(img(lg), show = cachedAtMount || ready == url, instant = cachedAtMount, maxW = logoMaxW, maxH = logoMaxH, onShown = { state.logo = it })
@@ -287,4 +288,25 @@ fun ImdbChip(rating: String, size: Float = 18f) {
         })
         T(rating, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
     }
+}
+
+
+// ---------- page arrows ----------
+
+/**
+ * A small chevron in the screen margin beside a paged row or grid: shows that Left or Right has more to show.
+ * [cx], [cy]: its centre in canvas px. Fades in and out with [on].
+ */
+@Composable
+fun PageArrow(cx: Float, cy: Float, left: Boolean, on: Boolean) {
+    val a by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, androidx.compose.animation.core.tween(250, easing = CssEase), label = "pa")
+    if (a <= 0f) return
+    Box(Modifier.offset((cx - 12f).px, (cy - 20f).px).size(24.px, 40.px).graphicsLayer { alpha = a }.drawBehind {
+        val w = size.width; val h = size.height
+        val x0 = if (left) w * .7f else w * .3f
+        val x1 = if (left) w * .3f else w * .7f
+        val st = 2.5f.spx
+        drawLine(Ink60, Offset(x0, h * .15f), Offset(x1, h * .5f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(Ink60, Offset(x1, h * .5f), Offset(x0, h * .85f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    })
 }

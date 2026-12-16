@@ -1,5 +1,13 @@
 # Changelog
 
+## v7 (round 7: paged rows, Library details, cast photo morph)
+- Rows page instead of sliding with every press: focus walks across what's on screen and the next page slides in at the end. Pages line up with the edges (no half-cut posters) and nothing blurs or fades while moving. Home (11 posters a page, slightly larger), Cast, More like this and the person page all work this way, like Library, Explore and Search.
+- Small arrows in the side margins show when Left or Right has another page (Home, Cast, More like this, person page, Library, Explore, Search). Explore's page marks are replaced by the arrows.
+- Library: the artwork has no logo; the focused title's logo (or its name in white when there is none) sits level with the top of the artwork; the details column is one poster wider, so more of the synopsis shows.
+- Search: the recent searches row under the posters is gone.
+- Cast photos: opening a person no longer flashes an empty frame (the photo's own image travels under the large one, and the large one is loaded while you rest on the face). Coming back, the photo lands at its focused size so nothing jumps, and the glow and outline fade in instead of popping. The outline is no longer clipped at the top, and is now a soft translucent grey everywhere.
+- Details back to a person page: the poster's own image fades in as the artwork shrinks, so it lands as the poster instead of vanishing.
+
 ## v6 (round 6: player, Library, Explore in one screen, fixed layouts)
 - Home: holding an arrow glides smoothly (repeats are paced, the rail no longer restarts its ease each step, and the big artwork waits until you slow down); the clock, date and menu sit one poster gap right of the art with a fixed left edge, so the time no longer jerks when digits change; the date sits just under the time.
 - Explore: one screen (round-4 mockup B): All / Movies / Series, then sections and genres in a sliding row, then 4 x 2 posters with the focused title's artwork, details and overview. The old menu is gone.

@@ -27,6 +27,8 @@ enum class Dir { Open, Close }
 /** A rectangle in canvas px. */
 data class Rect(val x: Float, val y: Float, val w: Float, val h: Float) {
     fun lerp(o: Rect, t: Float) = Rect(x + (o.x - x) * t, y + (o.y - y) * t, w + (o.w - w) * t, h + (o.h - h) * t)
+    /** Grown by [k] about its centre (a focused item drawn at its focus scale). */
+    fun scaled(k: Float) = Rect(x - w * (k - 1) / 2, y - h * (k - 1) / 2, w * k, h * k)
 }
 
 val FULL = Rect(0f, 0f, Canvas.W, Canvas.H)
@@ -53,6 +55,11 @@ class CardSnap(
     val textLeft: Float = ART_LOGO_LEFT,
     val textBottom: Float = ART_LOGO_BOTTOM,
     val textSize: Float = 44f,
+    /** Opening from (or closing into) a poster rather than an artwork card: the poster image, its request size. */
+    val poster: String? = null,
+    val posterW: Float = 0f,
+    val posterH: Float = 0f,
+    val posterTop: Boolean = false,
 ) {
     val hasLogo get() = (logo != null && logoBox != null) || text != null
 }
@@ -85,7 +92,7 @@ sealed class Screen {
     class Player(val args: SourcesArgs) : Screen()
 }
 
-class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean)
+class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)
 
 class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val hero: Hero? = null) {
     var phase by mutableStateOf(phase)
@@ -109,6 +116,8 @@ class FlyState(val uid: Int, val dir: Dir, val bmp: ImageBitmap, val from: Rect,
     val logo = Animatable(if (dir == Dir.Open) 1f else 0f)
     /** Close: the moving image takes over only once the Details content has left. */
     var shown by mutableStateOf(dir == Dir.Open)
+    /** Poster-shaped ends: the poster's own image over the backdrop (1 = all poster), so the hand-off is seamless. */
+    val poster = Animatable(if (dir == Dir.Open) 1f else 0f)
 }
 
 /** Cast photo <-> person portrait morph. */
@@ -173,7 +182,8 @@ class Nav(private val scope: CoroutineScope) {
         val t = top
         if (fly != null || busy || t.leaving || t.phase != Phase.Open || morph != null) return
         stack += Entry(++uid, Screen.Person(id, faceKey))
-        val from = faceKey?.let { faceRects[it] }
+        // the focused photo is drawn 7% larger, so the morph starts (and later lands) at that size
+        val from = faceKey?.let { faceRects[it] }?.scaled(FACE_FOCUS)
         if (from != null) {
             val m = MorphState(Dir.Open, faceUrl, from, PORTRAIT, faceKey)
             morph = m
@@ -198,7 +208,7 @@ class Nav(private val scope: CoroutineScope) {
                 stack += Entry(++uid, Screen.Details(item), Phase.Open)
                 return@launch
             }
-            val e = Entry(++uid, Screen.Details(item), Phase.Opening, Hero(url, bmp, snap.rect, card = card))
+            val e = Entry(++uid, Screen.Details(item), Phase.Opening, Hero(url, bmp, snap.rect, card = card, from = snap))
             stack += e
             val f = FlyState(e.uid, Dir.Open, bmp, snap.rect, FULL, snap)
             fly = f
@@ -207,6 +217,7 @@ class Nav(private val scope: CoroutineScope) {
             launch { f.art.animateTo(0f, tween(SHADE_MS, SHADE_DELAY, CssEase)) }
             launch { f.shade.animateTo(1f, tween(SHADE_MS, SHADE_DELAY, CssEase)) }
             launch { f.logo.animateTo(0f, tween(300, easing = CssEase)) }
+            if (snap.poster != null) launch { f.poster.animateTo(0f, tween(FLY_MS * 2 / 5, easing = CssEase)) }
             delay((SHADE_DELAY + SHADE_MS + 30).toLong())
             e.phase = Phase.Open
             // keep the moving image until Details' own backdrop is painted underneath
@@ -231,7 +242,7 @@ class Nav(private val scope: CoroutineScope) {
             // Refresh the landing rect and logo from the card underneath, in case it changed.
             val under = s[s.size - 2]
             val fresh = if (hero.card) under.cardSnap?.invoke() else null
-            val snap = fresh ?: CardSnap(hero.rect)
+            val snap = fresh ?: hero.from ?: CardSnap(hero.rect)
             val f = FlyState(t.uid, Dir.Close, Images.peekBackdrop(hero.url) ?: hero.bmp, FULL, snap.rect, snap)
             fly = f
             scope.launch {
@@ -243,6 +254,8 @@ class Nav(private val scope: CoroutineScope) {
                 launch { f.art.animateTo(1f, tween(SHADE_MS, easing = CssEase)) }
                 launch { f.shade.animateTo(0f, tween(SHADE_MS, easing = CssEase)) }
                 launch { f.logo.animateTo(1f, tween(300, 200, CssEase)) }
+                // into a poster: the poster's own image fades in over the shrinking backdrop, done just before it lands
+                if (snap.poster != null) launch { f.poster.animateTo(1f, tween(FLY_MS * 55 / 100, FLY_MS * 35 / 100, CssEase)) }
                 // keep the fly until its carried logo has fully faded in, so the hand-off never restarts the fade
                 delay(maxOf(FLY_MS + 20, if (snap.hasLogo) 540 else 0).toLong())
                 stack.remove(t)
@@ -250,7 +263,7 @@ class Nav(private val scope: CoroutineScope) {
                 if (fly === f) fly = null
             }
         } else if (sc is Screen.Person && sc.face != null && morph == null) {
-            val back = faceRects[sc.face]
+            val back = faceRects[sc.face]?.scaled(FACE_FOCUS)
             if (back != null) {
                 val m = MorphState(Dir.Close, faceUrls[sc.face], PORTRAIT, back, sc.face)
                 morph = m
@@ -279,6 +292,7 @@ class Nav(private val scope: CoroutineScope) {
         const val SHADE_DELAY = 180
         const val CLOSE_DELAY = 300
         const val MORPH_MS = 480
+        const val FACE_FOCUS = 1.07f
         val PORTRAIT = Rect(96f, 84f, 440f, 620f)
     }
 }

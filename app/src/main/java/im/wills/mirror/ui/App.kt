@@ -53,7 +53,7 @@ fun MirrorRoot(nav: Nav) {
                             Screen.Home -> HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
                             Screen.Settings -> SettingsScreen(nav, e)
-                            is Screen.Browse -> if (s.section == "explore") ExploreScreen(nav, e) else if (s.section == "saved") LibraryScreen(nav, e) else BrowseScreen(nav, e, s.section)
+                            is Screen.Browse -> if (s.section == "saved") LibraryScreen(nav, e) else ExploreScreen(nav, e)
                             Screen.Search -> SearchScreen(nav, e)
                             Screen.Addons -> AddonsScreen(nav, e)
                             is Screen.Person -> PersonScreen(nav, e, s.id, s.face)
@@ -98,6 +98,12 @@ private fun Fly(f: FlyState) {
             Box(Modifier.fillMaxSize().artShade { f.art.value })
             Box(Modifier.fillMaxSize().detailsShade { f.shade.value })
             val snap = f.snap
+            val pu = snap?.poster
+            if (pu != null) AsyncImage(
+                model = Images.posterRequest(pu, snap.posterW.spx.toInt(), snap.posterH.spx.toInt()), contentDescription = null,
+                contentScale = ContentScale.Crop, alignment = if (snap.posterTop) Alignment.TopCenter else Alignment.Center,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = f.poster.value },
+            )
             val lg = snap?.logo
             val box = snap?.logoBox
             if (lg != null && box != null) {
@@ -146,10 +152,18 @@ private fun Morph(m: MorphState) {
                 }
                 .background(Color(0xFF111111))
         ) {
-            if (m.url != null) AsyncImage(
-                model = Images.posterRequest(m.url, 440.spx.toInt(), 620.spx.toInt()),
-                contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-            )
+            // Two layers: the cast photo's own small image (always already in memory) under the portrait-size one, so
+            // the morph never shows an empty frame while the big image loads.
+            if (m.url != null) {
+                AsyncImage(
+                    model = Images.posterRequest(m.url, 140.spx.toInt(), 140.spx.toInt()),
+                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
+                AsyncImage(
+                    model = Images.posterRequest(m.url, 440.spx.toInt(), 620.spx.toInt()),
+                    contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

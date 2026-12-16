@@ -38,52 +38,31 @@ import im.wills.mirror.data.Library
 import im.wills.mirror.data.img
 
 /**
- * A horizontal rail. Items sit [step] apart; the rail slides by whole steps with a quick ease (no bounce).
- * The soft edge fades only show while the rail is moving (round 2).
+ * A horizontal rail, paged (round 7): focus walks across the posters on screen, and moving past the last (or first)
+ * slides the next page of [per] items in. Pages always line up with the row's edges, so no poster is ever cut in half,
+ * and there is no fade or blur while it moves.
  * pad: the rail box extends this far around the items so grown items aren't clipped.
  */
 @Composable
 fun Rail(
     count: Int,
     step: Float,
-    shift: Int,
+    focus: Int,
+    per: Int,
     width: Float,
     height: Float,
     modifier: Modifier = Modifier,
     pad: Float = 12f,
-    fadeRight: Float = .94f,
-    fadeLeft: Float = .06f,
-    window: IntRange = 0 until count,
+    window: IntRange? = null,
     item: @Composable (Int) -> Unit,
 ) {
+    val shift = (focus.coerceAtLeast(0) / per) * per
     val tx = remember { Animatable(-shift * step) }
-    var moving by remember { mutableStateOf(false) }
-    LaunchedEffect(shift) {
-        // From rest: the quick ease in and out. Already moving (a held key): carry on without easing in again,
-        // so a run of steps is one continuous glide instead of a stutter of restarts.
-        val running = moving
-        moving = true
-        tx.animateTo(-shift * step, if (running) tween(180, easing = RailGlide) else tween(RAIL_MS, easing = RailEase))
-        moving = false
-    }
-    val edge by animateFloatAsState(if (moving) 1f else 0f, tween(if (moving) 120 else 220, easing = CssEase), label = "edge")
-    Box(
-        modifier.size((width + 2 * pad).px, (height + 2 * pad).px)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
-            .drawWithContent {
-                drawContent()
-                if (edge > 0f) {
-                    val e = edge
-                    val l = if (tx.value < -0.5f) 1f - e else 1f
-                    drawRect(
-                        Brush.horizontalGradient(0f to Color.Black.copy(l), fadeLeft to Color.Black, fadeRight to Color.Black, 1f to Color.Black.copy(1f - e)),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            }
-    ) {
+    LaunchedEffect(shift) { tx.animateTo(-shift * step, tween(RAIL_MS + 140, easing = RailEase)) }
+    val w = window ?: ((shift - per)..(shift + 2 * per - 1))
+    Box(modifier.size((width + 2 * pad).px, (height + 2 * pad).px).graphicsLayer { clip = true }) {
         Box(Modifier.offset(pad.px, pad.px).graphicsLayer { translationX = tx.value.spx }) {
-            for (i in window) {
+            for (i in w) {
                 if (i < 0 || i >= count) continue
                 // keyed by index, so sliding the window reuses each poster instead of recomposing every slot
                 key(i) { Box(Modifier.offset(x = (i * step).px)) { item(i) } }
@@ -91,6 +70,9 @@ fun Rail(
         }
     }
 }
+
+/** How many items of [itemW] fit in [width] with [gap] between them. */
+fun perPage(width: Float, itemW: Float, gap: Float) = maxOf(1, ((width + gap) / (itemW + gap) + .001f).toInt())
 
 // Poster images only load near the focus. Once seen they stay loaded, but only the most recent KEEP are remembered.
 private const val KEEP = 60
@@ -100,13 +82,17 @@ private fun keepPoster(url: String) {
     while (seenPosters.size > KEEP) seenPosters.remove(seenPosters.first())
 }
 
-/** White outline (Settings, off by default): 3px, offset from the element. */
-fun Modifier.outline(on: Boolean, offset: Float, radius: Float, round: Boolean = false) = if (!on) this else drawBehind {
+/** Focus outline (Settings, off by default): 3px, offset from the element. A soft translucent grey (round 7) so it
+ * reads as part of Mirror's quiet palette rather than a hard white ring. */
+val OutlineColor = Color(0xFFCFCFCF).copy(alpha = .55f)
+
+fun Modifier.outline(on: Boolean, offset: Float, radius: Float, round: Boolean = false, alpha: Float = 1f) = if (!on) this else drawBehind {
     val o = (offset + 1.5f).spx
     val sw = 3.spx
-    if (round) drawCircle(Color.White.copy(.92f), radius = size.minDimension / 2 + o, style = Stroke(sw))
+    val c = OutlineColor.copy(alpha = OutlineColor.alpha * alpha)
+    if (round) drawCircle(c, radius = size.minDimension / 2 + o, style = Stroke(sw))
     else drawRoundRect(
-        Color.White.copy(.92f), topLeft = androidx.compose.ui.geometry.Offset(-o, -o), size = Size(size.width + 2 * o, size.height + 2 * o),
+        c, topLeft = androidx.compose.ui.geometry.Offset(-o, -o), size = Size(size.width + 2 * o, size.height + 2 * o),
         cornerRadius = CornerRadius(radius.spx + o), style = Stroke(sw),
     )
 }

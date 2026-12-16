@@ -54,7 +54,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         when (k) {
             Key.Left -> col = maxOf(0, c - 1)
             Key.Right -> col = minOf(items.size - 1, c + 1)
-            Key.Ok -> items.getOrNull(c)?.let { nav.open(it, rects[c]?.let { r -> CardSnap(r) }, card = false) }
+            Key.Ok -> items.getOrNull(c)?.let { nav.open(it, rects[c]?.let { r -> CardSnap(r.scaled(1.06f), poster = img(it.poster), posterW = 172f, posterH = 258f, posterTop = true) }, card = false) }
             else -> {}
         }
         true
@@ -72,7 +72,8 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         BlurBackdrop(img(person.backdrop))
         Row(Modifier.offset(96.px, 84.px)) {
             Box(Modifier.size(440.px, 620.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
-                val u = img(person.profile)
+                // the photo the cast list showed, so the morph lands on the very same picture
+                val u = face?.let { nav.faceUrls[it] } ?: img(person.profile)
                 if (u != null) AsyncImage(model = Images.posterRequest(u, 440.spx.toInt(), 620.spx.toInt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 else Box(Modifier.fillMaxSize().padding(18.px), contentAlignment = Alignment.BottomStart) { T(person.name, 22f, weight = 400, color = Ink60) }
             }
@@ -86,11 +87,16 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         }
         if (items.isNotEmpty()) {
             Rail(
-                count = items.size, step = 196f, shift = maxOf(0, c - 5), width = 1728f, height = 258f, pad = 22f,
-                modifier = Modifier.offset((96 - 22).px, (760 - 22).px), window = (c - 16)..(c + 16),
+                count = items.size, step = P_STEP, focus = c, per = 9, width = 1728f, height = 258f, pad = 22f,
+                modifier = Modifier.offset((96 - 22).px, (760 - 22).px),
             ) { i ->
                 Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
             }
+            PageArrow(48f, 760f + 129f, left = true, on = c >= 9)
+            PageArrow(1872f, 760f + 129f, left = false, on = (c / 9 + 1) * 9 < items.size)
         }
     }
 }
+
+/** Nine posters of 172 fill the 1728 between the margins exactly. */
+private const val P_STEP = 172f + (1728f - 9 * 172f) / 8

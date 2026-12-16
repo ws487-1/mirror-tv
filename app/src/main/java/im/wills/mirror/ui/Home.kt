@@ -40,9 +40,12 @@ import kotlin.math.abs
 
 private const val EDGE = 72f
 /** Top of the Home posters. */
-private const val ROW_Y = 830f
-private const val POSTER_W = 132f
-private const val POSTER_STEP = POSTER_W + 26.4f // round 2: gaps 10% wider (24 -> 26.4)
+private const val ROW_Y = 824f
+// Round 7: the row pages, so a page must fill the width exactly: 11 posters with the 26.4 gap across 1776.
+private const val HOME_PER = 11
+private const val POSTER_W = (1920f - 2 * EDGE - (HOME_PER - 1) * 26.4f) / HOME_PER // ≈ 137.5
+private const val POSTER_H = POSTER_W * 1.5f
+private const val POSTER_STEP = POSTER_W + 26.4f
 
 private class MenuEntry(val id: String, val label: String)
 
@@ -219,14 +222,16 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         // The row: endless (it wraps around to the start). It follows the featured title too, so leaving it never jerks it back.
         Box(content.offset(EDGE.px, ROW_Y.px)) {
             Rail(
-                count = pos + 40, step = POSTER_STEP, shift = maxOf(0, pos - 4), width = 1920f - 2 * EDGE, height = 198f,
+                count = pos + 2 * HOME_PER + 1, step = POSTER_STEP, focus = pos, per = HOME_PER, width = 1920f - 2 * EDGE, height = POSTER_H,
                 modifier = Modifier.offset((-12).px, (-12).px),
-                window = (pos - 16)..(pos + 16),
             ) { ci ->
                 val it = list[ci % list.size]
-                Poster(it, POSTER_W, 198f, lit = ci == pos, near = abs(ci - pos) <= 14, litScale = 1.04f, outlined = inRail)
+                Poster(it, POSTER_W, POSTER_H, lit = ci == pos, near = abs(ci - pos) <= 2 * HOME_PER, litScale = 1.04f, outlined = inRail)
             }
         }
+        // the row is endless, so Right always has more; Left has more once past the first page
+        PageArrow(EDGE / 2, ROW_Y + POSTER_H / 2, left = true, on = pos >= HOME_PER && inRail)
+        PageArrow(1920f - EDGE / 2, ROW_Y + POSTER_H / 2, left = false, on = true)
 
     }
 }

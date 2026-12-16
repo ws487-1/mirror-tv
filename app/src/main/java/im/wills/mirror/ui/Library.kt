@@ -47,7 +47,9 @@ private const val L_H = 294f
 private val L_TOP = 1080f - L_EDGE - 2 * L_H - L_GAP // ≈ 390
 private val L_PAGE_W = L_COLS * (L_W + L_GAP) + 120f
 private val L_ART = Rect(1920f - L_EDGE - 512f, L_EDGE, 512f, 288f)
-private const val L_INFO_X = 760f
+private val L_INFO_X = 760f - L_W - L_GAP // one poster column further left than v6, for more synopsis
+
+private const val L_LOGO_H = 92f
 
 private object LibraryState { val tab = mutableIntStateOf(0); val fi = mutableIntStateOf(0) }
 
@@ -138,16 +140,27 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
             return@Box
         }
 
-        // the focused title: details to the left of its artwork
+        // the focused title: its logo (or name) level with the top of the artwork, details under it
         if (item != null) {
-            ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, logoMaxW = 230f, logoMaxH = 84f, logoLeft = 26f, logoBottom = 22f, textSize = 30f, textMaxW = 420f)
-            Column(Modifier.offset(L_INFO_X.px, L_EDGE.px).size((L_ART.x - L_GAP - L_INFO_X).px, L_ART.h.px), verticalArrangement = androidx.compose.foundation.layout.Arrangement.Bottom) {
-                T(item.title, 34f, weight = 400, maxLines = 1, ellipsis = true)
-                Row(Modifier.padding(top = 10.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
+            ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, showLogo = false)
+            var logoPath by remember(item.key) { mutableStateOf(Tmdb.cachedLogo(item)) }
+            var logoDone by remember(item.key) { mutableStateOf(Tmdb.logoKnown(item)) }
+            LaunchedEffect(item.key) {
+                if (!logoDone) { logoPath = runCatching { Tmdb.logo(item.type, item.id) }.getOrNull(); logoDone = true }
+            }
+            val colW = L_ART.x - L_GAP - L_INFO_X
+            Column(Modifier.offset(L_INFO_X.px, L_EDGE.px).width(colW.px)) {
+                Box(Modifier.height(L_LOGO_H.px).width(colW.px)) {
+                    val lp = logoPath
+                    if (lp != null) LateLogo(img(lp), show = true, instant = true, maxW = 520f, maxH = L_LOGO_H, shadowAlpha = 0f)
+                    else if (logoDone) T(item.title, 40f, weight = 400, color = Color.White, lineHeight = 1f, maxLines = 2, ellipsis = true,
+                        modifier = Modifier.offset(y = (-.062f * 40f).px))
+                }
+                Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
                     T(info.joinToString(" · "), 22f, weight = 400, color = Ink80)
                     rating?.let { Spacer(Modifier.width(16.px)); ImdbChip(it, 17f) }
                 }
-                T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 12.px))
+                T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 10.px))
             }
         }
 
@@ -167,5 +180,8 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
                 }
             }
         }
+        val midY = L_TOP + L_H + L_GAP / 2
+        PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
+        PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * L_PER < items.size)
     }
 }

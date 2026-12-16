@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
@@ -57,7 +58,9 @@ fun runtimeText(min: Int): String = when {
     else -> "${min}m"
 }
 
-private const val ML_STEP = 176f
+private const val ML_STEP = 176f // 10 posters of 144 with 32 between fill the 1728 between the 96 margins exactly
+private const val ML_PER = 10
+private const val CAST_PER = 6
 /** Overview: margin from the screen edges, and the fixed box the logo sits in (top left). */
 private const val EDGE_D = 72f
 private const val LOGO_SLOT_W = 560f
@@ -310,12 +313,17 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         T("Cast", 24f, weight = 400, modifier = Modifier.padding(top = 54.px, bottom = 12.px))
                         if (dd.cast.isEmpty()) Box(Modifier.height(330.px).padding(top = 8.px)) {
                             T("Cast information isn't available for this title.", 24f, weight = 300, color = Ink45)
-                        } else Rail(
-                            count = dd.cast.size, step = 200f, shift = maxOf(0, castCol - 3), width = 1180f, height = 306f,
-                            modifier = Modifier.offset(x = (-12).px), fadeLeft = .08f, fadeRight = .92f,
+                        } else Box {
+                            Rail(
+                            count = dd.cast.size, step = 200f, focus = castCol, per = CAST_PER, width = 1180f, height = 282f, pad = 24f,
+                            // room around the photos for the grown, outlined focus (it was clipped at the top)
+                            modifier = Modifier.offset((-24).px, (-12).px),
                         ) { i ->
                             val c = dd.cast[i]
                             CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = cur == "cast" && i == castCol)
+                        }
+                            PageArrow(-42f, 94f, left = true, on = castCol >= CAST_PER)
+                            PageArrow(1180f + 14f, 94f, left = false, on = (castCol / CAST_PER + 1) * CAST_PER < dd.cast.size)
                         }
                         T("Details", 24f, weight = 400, modifier = Modifier.padding(top = 2.px, bottom = 24.px))
                         val facts = listOf(
@@ -353,14 +361,15 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         T(x.title, 44f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(top = 8.px))
                     }
                     Rail(
-                        count = dd.similar.size, step = ML_STEP, shift = maxOf(0, moreCol - 4), width = 1824f, height = 250f,
-                        modifier = Modifier.offset(84.px, 160.px), fadeRight = .9f,
-                        window = (moreCol - 12)..(moreCol + 12),
+                        count = dd.similar.size, step = ML_STEP, focus = moreCol, per = ML_PER, width = 1728f, height = 250f,
+                        modifier = Modifier.offset(84.px, 160.px),
                     ) { i ->
                         Box(Modifier.padding(top = 8.px)) {
                             Poster(dd.similar[i], 144f, 216f, lit = cur == "more" && i == moreCol)
                         }
                     }
+                    PageArrow(48f, 288f, left = true, on = moreCol >= ML_PER)
+                    PageArrow(1872f, 288f, left = false, on = (moreCol / ML_PER + 1) * ML_PER < dd.similar.size)
                 }
             }
         }
@@ -409,13 +418,26 @@ private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: St
     val nameColor by animateColorAsState(if (focus) Color.White else Ink60, tween(250, easing = CssEase), label = "n")
     val hidden = nav.morph?.face == key
     nav.faceUrls[key] = url
+    // The glow and outline fade in (never pop): when focus arrives, and when the photo is handed back by the morph.
+    val ring by animateFloatAsState(if (focus && !hidden) 1f else 0f, tween(if (hidden) 0 else 320, easing = CssEase), label = "ring")
+    // Focus resting on a face: fetch the portrait-size image the morph and the person page use, so opening is instant.
+    if (url != null && focus) LaunchedEffect(url) {
+        kotlinx.coroutines.delay(150)
+        Images.prefetchStill(url, 440.spx.toInt(), 620.spx.toInt(), decode = true)
+    }
     Column(Modifier.width(160.px), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(140.px)
                 .trackRect { nav.faceRects[key] = it }
                 .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (hidden) 0f else 1f }
-                .outline(Library.outline.value && focus, 5f, 70f, round = true)
-                .then(if (focus) Modifier.shadow(10.px, CircleShape, ambientColor = Color.White.copy(.25f), spotColor = Color.White.copy(.35f)) else Modifier)
+                .drawBehind {
+                    if (ring > 0f) drawCircle(
+                        Brush.radialGradient(0f to Color.White.copy(.16f * ring), .72f to Color.White.copy(.06f * ring), 1f to Color.Transparent,
+                            center = center, radius = size.minDimension * .66f),
+                        radius = size.minDimension * .66f,
+                    )
+                }
+                .outline(Library.outline.value && ring > 0f, 5f, 70f, round = true, alpha = ring)
                 .clip(CircleShape)
                 .background(Color(0xFF111111))
         ) {

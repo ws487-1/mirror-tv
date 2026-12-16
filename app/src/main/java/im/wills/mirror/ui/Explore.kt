@@ -227,15 +227,11 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
                 if (d.failed) T("Couldn't load this section. Check the connection.", 24f, color = Ink60) else Spinner(28f)
             }
         }
-        // page marks
-        val pages = maxOf(1, (d.items.size + PER - 1) / PER).coerceAtMost(12)
-        Row(Modifier.offset(GRID_X.px, (GRID_Y + GRID_H + 40).px)) {
-            for (p in 0 until pages) {
-                val w by animateFloatAsState(if (p == page) 34f else 12f, tween(300, easing = Ease), label = "pm")
-                if (p > 0) Spacer(Modifier.width(8.px))
-                Box(Modifier.size(w.px, 3.px).clip(RoundedCornerShape(2.px)).background(if (p == page) Color.White else Ink.copy(.3f)))
-            }
-        }
+        // arrows beside the grid when there is another page that way
+        val midY = GRID_Y + GP_H + GP_GY / 2
+        PageArrow(GRID_X / 2, midY, left = true, on = zone == "grid" && page > 0)
+        PageArrow(GRID_X + 4 * GP_W + 3 * GP_GX + (GRID_ART.x - (GRID_X + 4 * GP_W + 3 * GP_GX)) / 2, midY, left = false,
+            on = zone == "grid" && ((page + 1) * PER < d.items.size || d.pages < d.total))
 
         // the focused title's artwork and details
         if (item != null) {
