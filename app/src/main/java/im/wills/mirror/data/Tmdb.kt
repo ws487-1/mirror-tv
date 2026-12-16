@@ -235,7 +235,11 @@ object Tmdb {
         val credits = d.optJSONObject("credits")
         val crew = ArrayList<JSONObject>(); credits?.optJSONArray("crew")?.forEachObj { crew += it }
         val cast = ArrayList<CastMember>()
-        credits?.optJSONArray("cast")?.forEachObj { c -> if (c.optStr("profile_path") != null && cast.size < 12) cast += CastMember(c.getInt("id"), c.optString("name"), c.optString("character"), c.optStr("profile_path")) }
+        // billed order; people with a photo first, topped up with the rest if there are fewer than 12
+        val all = ArrayList<CastMember>()
+        credits?.optJSONArray("cast")?.forEachObj { c -> all += CastMember(c.getInt("id"), c.optString("name").ifEmpty { c.optString("original_name") }, c.optString("character"), c.optStr("profile_path")) }
+        cast += all.filter { it.photo != null }.take(12)
+        if (cast.size < 12) cast += all.filter { it.photo == null && it.name.isNotEmpty() }.take(12 - cast.size)
         val directors = if (type == "movie") crew.filter { it.optString("job") == "Director" }.map { it.optString("name") }.distinct()
             else ArrayList<String>().also { l -> d.optJSONArray("created_by")?.forEachObj { l += it.optString("name") } }
         val writers = crew.filter { it.optString("department") == "Writing" }.map { it.optString("name") }.distinct().take(3)

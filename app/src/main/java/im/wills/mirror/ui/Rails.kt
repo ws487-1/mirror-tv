@@ -88,7 +88,7 @@ fun Rail(
 }
 
 // Poster images only load near the focus. Once seen they stay loaded, but only the most recent KEEP are remembered.
-private const val KEEP = 90
+private const val KEEP = 60
 private val seenPosters = LinkedHashSet<String>()
 private fun keepPoster(url: String) {
     seenPosters.remove(url); seenPosters.add(url)

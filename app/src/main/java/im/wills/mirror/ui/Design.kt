@@ -110,11 +110,12 @@ fun T(
     maxLines: Int = Int.MAX_VALUE,
     ellipsis: Boolean = false,
     shadow: androidx.compose.ui.graphics.Shadow? = null,
+    align: androidx.compose.ui.text.style.TextAlign? = null,
 ) {
     BasicText(
         text = text,
         modifier = modifier,
-        style = textStyle(sizePx, weight, lineHeight, letterSpacingEm).copy(color = color, shadow = shadow),
+        style = textStyle(sizePx, weight, lineHeight, letterSpacingEm).copy(color = color, shadow = shadow).let { if (align != null) it.copy(textAlign = align) else it },
         color = colorProducer,
         maxLines = maxLines,
         overflow = if (ellipsis || maxLines != Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,

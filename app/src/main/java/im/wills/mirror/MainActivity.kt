@@ -13,6 +13,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import im.wills.mirror.ui.Canvas
 import im.wills.mirror.ui.Key
+import im.wills.mirror.ui.TextEntry
 import im.wills.mirror.ui.GreetPhase
 import im.wills.mirror.ui.Greeting
 import im.wills.mirror.ui.MirrorRoot
@@ -56,6 +57,11 @@ class MainActivity : ComponentActivity() {
 
     // Remote only: arrows, OK and Back. Held OK and Back repeats are ignored. Back never leaves the app except from Home.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // While the TV's own keyboard is up for Search, keys belong to it.
+        if (TextEntry.active) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (event.action == KeyEvent.ACTION_UP) TextEntry.stop(); return true }
+            return super.dispatchKeyEvent(event)
+        }
         val k = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> Key.Up
             KeyEvent.KEYCODE_DPAD_DOWN -> Key.Down

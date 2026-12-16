@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -118,7 +120,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val x = dd?.item ?: seed
     val saved = Library.saved.any { it.type == type && it.id == seed.id }
     val nBtns = (if (tv) 2 else 1) + 1
-    val rows = buildList { add("actions"); if (dd != null && dd.cast.isNotEmpty()) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
+    val rows = buildList { add("actions"); if (dd != null) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
 
@@ -156,10 +158,9 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             Key.Up -> row = (row - 1).coerceAtLeast(0)
             Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
             Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
-            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(dd.cast.size - 1) else moreCol = (moreCol + 1).coerceAtMost(dd.similar.size - 1)
+            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(dd.similar.size - 1)
             Key.Ok -> if (cur == "cast") {
-                val c = dd.cast[castCol]
-                nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}")
+                dd.cast.getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
             } else dd.similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
             else -> {}
         }
@@ -297,7 +298,9 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         T(x.title, 56f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(vertical = 14.px))
                         T(meta.joinToString(" · ") + (if (genres.isNotEmpty()) " · $genres" else ""), 24f, color = Ink60)
                         T("Cast", 24f, weight = 400, modifier = Modifier.padding(top = 54.px, bottom = 12.px))
-                        Rail(
+                        if (dd.cast.isEmpty()) Box(Modifier.height(330.px).padding(top = 8.px)) {
+                            T("Cast information isn't available for this title.", 24f, weight = 300, color = Ink45)
+                        } else Rail(
                             count = dd.cast.size, step = 200f, shift = maxOf(0, castCol - 3), width = 1180f, height = 306f,
                             modifier = Modifier.offset(x = (-12).px), fadeLeft = .08f, fadeRight = .92f,
                         ) { i ->
@@ -313,13 +316,15 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                             "Language" to dd.language,
                             "Status" to dd.status,
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(34.px)) {
+                        if (facts.all { it.second.isBlank() }) T("More details aren't available for this title yet.", 24f, weight = 300, color = Ink45)
+                        else Column(verticalArrangement = Arrangement.spacedBy(34.px)) {
                             facts.chunked(3).forEach { r ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(48.px)) {
                                     r.forEach { (k, v) ->
                                         Column(Modifier.width(((1204f - 96f) / 3).px)) {
                                             T(k, 18f, color = Ink45, modifier = Modifier.padding(bottom = 6.px))
-                                            T(v, 24f, lineHeight = 1.25f) // empty facts stay blank (no dashes)
+                                            if (v.isBlank()) T("Not available", 24f, weight = 300, color = Ink45, lineHeight = 1.25f)
+                                            else T(v, 24f, lineHeight = 1.25f)
                                         }
                                     }
                                 }
@@ -352,7 +357,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
 
         // Page bar
         Row(
-            Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 54.px).graphicsLayer {
+            Modifier.align(Alignment.BottomStart).padding(start = 72.px, bottom = 26.px).graphicsLayer {
                 val c = clock.value
                 val p = when (phase) {
                     Phase.Opening -> 0f
@@ -398,13 +403,18 @@ private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: St
                 .background(Color(0xFF111111))
         ) {
             if (url != null) AsyncImage(
-                model = Images.posterRequest(url, 370.spx.toInt(), 520.spx.toInt()), contentDescription = null,
+                model = Images.posterRequest(url, 140.spx.toInt(), 140.spx.toInt()), contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
         }
         Spacer(Modifier.height(18.px))
-        Box(Modifier.height(52.px)) { T(name, 21f, weight = 400, lineHeight = 1.25f, maxLines = 2, colorProducer = { nameColor }, modifier = Modifier.width(160.px)) }
-        Box(Modifier.padding(top = 6.px).height(46.px)) { T(role, 18f, color = Ink45, lineHeight = 1.25f, maxLines = 2, modifier = Modifier.width(160.px)) }
+        // names and roles wrap to two lines at most, centred under the photo
+        Box(Modifier.width(160.px).heightIn(min = 56.px), contentAlignment = Alignment.TopCenter) {
+            T(name, 21f, weight = 400, lineHeight = 1.25f, maxLines = 2, colorProducer = { nameColor }, align = TextAlign.Center, modifier = Modifier.width(160.px))
+        }
+        Box(Modifier.padding(top = 4.px).width(160.px).heightIn(min = 48.px), contentAlignment = Alignment.TopCenter) {
+            T(role, 18f, color = Ink45, lineHeight = 1.25f, maxLines = 2, align = TextAlign.Center, modifier = Modifier.width(160.px))
+        }
     }
 }
 

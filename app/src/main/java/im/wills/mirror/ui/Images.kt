@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Precision
@@ -40,7 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Decoded images. Files are always TMDB "original"; they are decoded no larger than the screen needs.
+ * Decoded images. Backdrops are TMDB "original" decoded at screen size; posters, stills and faces use small TMDB sizes.
  * Backdrops and logos are kept in small bounded LRU caches so the card, the fly and Details share one bitmap
  * (no second decode, no pop), and neighbours can be warmed ahead of focus.
  */
@@ -52,8 +53,9 @@ object Images {
     /** Bitmap plus whether it was decoded at its natural size (logos, for CSS max-width/max-height sizing). */
     class Bmp(val image: ImageBitmap, val natural: Boolean)
 
-    private val backdrops = LruCache<String, ImageBitmap>(10)
-    private val logos = LruCache<String, Bmp>(40)
+    // Backdrops stay full quality (a 1080p backdrop is ~8 MB in memory), so only a handful are kept.
+    private val backdrops = LruCache<String, ImageBitmap>(6)
+    private val logos = LruCache<String, Bmp>(24)
 
     private const val LOGO_W = 1000
     private const val LOGO_H = 400
@@ -62,7 +64,9 @@ object Images {
     fun peekLogo(url: String?): Bmp? = url?.let { logos.get(it) }
 
     private suspend fun decode(url: String, w: Int, h: Int): ImageBitmap? {
-        val req = ImageRequest.Builder(app).data(url).size(w, h).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        // kept in our own LRU, so Coil's memory cache is left to the posters
+        val req = ImageRequest.Builder(app).data(url).size(w, h).scale(Scale.FILL).precision(Precision.INEXACT)
+            .memoryCachePolicy(CachePolicy.DISABLED).build()
         val r = loader.execute(req)
         return (r as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()
     }
@@ -76,7 +80,9 @@ object Images {
 
     suspend fun logo(url: String): Bmp? {
         logos.get(url)?.let { return it }
-        val req = ImageRequest.Builder(app).data(url).size(LOGO_W, LOGO_H).scale(Scale.FIT).precision(Precision.INEXACT).build()
+        // the web app used w500 logos; their natural size drives the CSS-like max-width/max-height sizing
+        val req = ImageRequest.Builder(app).data(url.replace("/original/", "/w500/")).size(LOGO_W, LOGO_H).scale(Scale.FIT).precision(Precision.INEXACT)
+            .memoryCachePolicy(CachePolicy.DISABLED).build()
         val r = loader.execute(req) as? SuccessResult ?: return null
         val bm = r.image.toBitmap()
         val b = Bmp(bm.asImageBitmap(), natural = bm.width < LOGO_W && bm.height < LOGO_H)
@@ -97,8 +103,20 @@ object Images {
         }
     }
 
+    /**
+     * Posters, stills and faces: the smallest TMDB size at least as wide as the image is drawn on screen
+     * (w154 / w185 for Home posters on a 1080p box, w342 on a 4K one), never "original". Decoded to exactly that size.
+     */
     fun posterRequest(url: String, wPx: Int, hPx: Int) =
-        ImageRequest.Builder(app).data(url).size(wPx, hPx).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        ImageRequest.Builder(app).data(sized(url, wPx)).size(wPx, hPx).scale(Scale.FILL).precision(Precision.EXACT).build()
+
+    private val ladder = intArrayOf(92, 154, 185, 342, 500, 780)
+    fun sized(url: String, wPx: Int): String {
+        if (!url.contains("/original/")) return url
+        val need = (wPx * 1.08f).toInt() // the focused poster grows by 8%
+        val w = ladder.firstOrNull { it >= need } ?: return url.replace("/original/", "/w1280/")
+        return url.replace("/original/", "/w$w/")
+    }
 }
 
 /** Size a logo like an <img> with max-width/max-height: natural size, scaled down to fit, never up. In canvas px. */

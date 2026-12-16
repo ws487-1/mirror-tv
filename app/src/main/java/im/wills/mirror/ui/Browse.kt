@@ -35,8 +35,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private const val B_POSTER_STEP = 144f
-private const val ROW_H = 270f
+private const val B_POSTER_STEP = 132f + 26.4f
+private const val ROW_H = 286f
 
 private class RowData(val items: List<Item>, val page: Int, val totalPages: Int, val failed: Boolean = false)
 
@@ -150,10 +150,11 @@ fun BrowseScreen(nav: Nav, entry: Entry, section: String) {
                 Box(Modifier.offset(y = (ri * ROW_H).px).height(ROW_H.px).graphicsLayer { this.alpha = alpha }) {
                     T(d.group + " / " + d.title, 24f, weight = if (on) 400 else 300, color = if (on) Ink else Ink60, modifier = Modifier.height(36.px))
                     Rail(
-                        count = list.size, step = B_POSTER_STEP, shift = maxOf(0, c - 4), width = 1728f, height = 180f,
-                        modifier = Modifier.offset((-12).px, (36 + 22 - 12).px), window = (c - 16)..(c + 16),
+                        count = list.size, step = B_POSTER_STEP, shift = maxOf(0, c - 4), width = 1728f, height = 198f, pad = 20f,
+                        modifier = Modifier.offset((-20).px, (36 + 22 - 20).px), window = (c - 16)..(c + 16),
                     ) { ci ->
-                        Poster(list[ci], 120f, 180f, lit = on && ci == col, near = abs(ci - c) <= 14 && abs(ri - row) <= 1)
+                        // same size as Home's posters; the rail's margin leaves room for the outline
+                        Poster(list[ci], 132f, 198f, lit = on && ci == col, near = abs(ci - c) <= 14 && abs(ri - row) <= 1, litScale = 1.04f)
                     }
                 }
             }

@@ -20,11 +20,12 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         Sound.init(this)
     }
 
-    // Bounded caches: the box has 2 GB of RAM.
+    // Bounded caches for boxes with 1.5-2 GB of RAM. Memory: mostly posters (backdrops and logos keep their own small LRUs).
+    // Disk: 80 MB at most, so storage never grows past that.
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { Tmdb.http })) }
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
-            .diskCache { DiskCache.Builder().directory(cacheDir.resolve("img")).maxSizeBytes(400L * 1024 * 1024).build() }
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
+            .diskCache { DiskCache.Builder().directory(cacheDir.resolve("img")).maxSizeBytes(80L * 1024 * 1024).build() }
             .build()
 }

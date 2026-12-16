@@ -1,5 +1,12 @@
 # Changelog
 
+## v3 (round 3: images, memory, Search)
+- Posters, stills and cast photos now load the smallest TMDB size that is sharp at the size drawn (w154/w185 on a 1080p box, w342 on a 4K one) instead of "original"; backdrops stay original. Posters about 12 ahead of the focus are fetched before they scroll into view.
+- Memory: backdrops and logos no longer sit in two caches at once (the cause of posters vanishing), fewer backdrops kept, logos at w500 like the web app. Disk cache capped at 80 MB (was 400 MB).
+- Details page: Cast & details is never skipped. Missing cast or details show a short "not available" line. Cast names and roles are centred and wrap to two lines (this also fixes names that were not shown at all, like Rebecca Ferguson). The page names at the bottom moved down and left so they clear the More like this artwork.
+- Explore: posters are the same size as Home's and their outline is no longer clipped.
+- Search: Up from the keyboard focuses the search box; OK opens the TV's own keyboard (and voice). Caret sits before the placeholder. The background no longer changes while typing. Results are pages of 4 x 2 larger posters with no text; Right past the last column turns the page.
+
 ## v2 (round 2: the rest of the app)
 - Home: no poster dimming, item counter removed, posters 10% further apart, outline only while focus is in the row, Down from Settings lands on the first poster, Up from the row no longer jerks it back, featured rotation cycles through every Home title.
 - Rails: quick ease in and out with no bounce; the edge fade only shows while a rail is moving.
