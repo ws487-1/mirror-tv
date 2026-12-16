@@ -1,0 +1,132 @@
+package im.wills.mirror.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.mutableStateListOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** An installed Stremio-style addon. The URL stays on this device only (it can hold personal keys). */
+class Addon(val url: String, val name: String, val types: List<String>, val streams: Boolean, val idPrefixes: List<String>?) {
+    val base get() = url.removeSuffix("/manifest.json").trimEnd('/')
+    fun handles(type: String, id: String) = streams && (types.isEmpty() || type in types) && (idPrefixes == null || idPrefixes.any { id.startsWith(it) })
+}
+
+/** One stream an addon offers for a title. Only [url] streams can be played here (no torrents). */
+class Stream(
+    val addon: String,
+    val name: String,
+    val title: String,
+    val url: String?,
+    val infoHash: String?,
+    val headers: Map<String, String>,
+) {
+    val playable get() = url != null && (url.startsWith("http://") || url.startsWith("https://"))
+}
+
+/**
+ * Stremio addon protocol, the parts Mirror uses: a manifest (name, types, resources, idPrefixes) and
+ * {base}/stream/{type}/{id}.json, where id is the IMDb id for movies and imdb:season:episode for series.
+ */
+object Addons {
+    private lateinit var prefs: SharedPreferences
+    val list = mutableStateListOf<Addon>()
+
+    fun init(ctx: Context) {
+        prefs = ctx.getSharedPreferences("addons", Context.MODE_PRIVATE)
+        try { JSONArray(prefs.getString("list", "[]")).forEachObj { fromJson(it)?.let { a -> list += a } } } catch (_: Exception) {}
+    }
+
+    private fun fromJson(o: JSONObject): Addon? {
+        val url = o.optStr("url") ?: return null
+        val types = o.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+        val prefixes = o.optJSONArray("idPrefixes")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+        return Addon(url, o.optString("name", "Addon"), types, o.optBoolean("streams", true), prefixes)
+    }
+
+    private fun save() {
+        val a = JSONArray()
+        for (x in list) a.put(JSONObject().put("url", x.url).put("name", x.name).put("types", JSONArray(x.types)).put("streams", x.streams)
+            .put("idPrefixes", x.idPrefixes?.let { JSONArray(it) } ?: JSONObject.NULL))
+        prefs.edit().putString("list", a.toString()).apply()
+    }
+
+    /** stremio://host/manifest.json -> https://host/manifest.json; a bare base gets /manifest.json. */
+    fun normalize(raw: String): String {
+        var u = raw.trim()
+        if (u.startsWith("stremio://")) u = "https://" + u.removePrefix("stremio://")
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+        if (!u.endsWith("/manifest.json")) u = u.trimEnd('/') + "/manifest.json"
+        return u
+    }
+
+    private suspend fun fetch(url: String, timeoutMs: Long = 12000): JSONObject = withContext(Dispatchers.IO) {
+        withTimeout(timeoutMs) {
+            Tmdb.http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+                JSONObject(r.body.string())
+            }
+        }
+    }
+
+    /** Adds (or refreshes) an addon from its manifest URL. Returns its name, or throws with a short reason. */
+    suspend fun add(raw: String): String {
+        val url = normalize(raw)
+        val m = fetch(url)
+        val name = m.optStr("name") ?: "Addon"
+        val types = m.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+        var streams = false
+        var prefixes: List<String>? = m.optJSONArray("idPrefixes")?.let { a -> (0 until a.length()).map { a.optString(it) } }
+        m.optJSONArray("resources")?.let { res ->
+            for (i in 0 until res.length()) {
+                val r = res.opt(i)
+                if (r is String && r == "stream") streams = true
+                if (r is JSONObject && r.optString("name") == "stream") {
+                    streams = true
+                    r.optJSONArray("idPrefixes")?.let { a -> prefixes = (0 until a.length()).map { a.optString(it) } }
+                }
+            }
+        }
+        if (!streams) throw IllegalArgumentException("$name doesn't offer streams")
+        val a = Addon(url, name, types, true, prefixes)
+        withContext(Dispatchers.Main) {
+            val i = list.indexOfFirst { it.url == url }
+            if (i >= 0) list[i] = a else list += a
+            save()
+        }
+        return name
+    }
+
+    fun remove(i: Int) {
+        if (i in list.indices) { list.removeAt(i); save() }
+    }
+
+    fun streamId(type: String, imdb: String, season: Int, episode: Int) = if (type == "tv") "$imdb:$season:$episode" else imdb
+
+    /** Streams from one addon for a title (Stremio calls series "series"). */
+    suspend fun streams(a: Addon, type: String, id: String): List<Stream> {
+        val st = if (type == "tv") "series" else "movie"
+        if (!a.handles(st, id)) return emptyList()
+        val o = fetch("${a.base}/stream/$st/$id.json", 20000)
+        val out = ArrayList<Stream>()
+        o.optJSONArray("streams")?.forEachObj { s ->
+            val headers = HashMap<String, String>()
+            s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h ->
+                for (k in h.keys()) headers[k] = h.optString(k)
+            }
+            out += Stream(
+                addon = a.name,
+                name = s.optStr("name") ?: a.name,
+                title = s.optStr("title") ?: s.optStr("description") ?: "",
+                url = s.optStr("url"),
+                infoHash = s.optStr("infoHash"),
+                headers = headers,
+            )
+        }
+        return out
+    }
+}

@@ -57,7 +57,6 @@ fun runtimeText(min: Int): String = when {
     else -> "${min}m"
 }
 
-private val PAGES = listOf("Overview", "Cast & details", "More like this")
 private const val ML_STEP = 176f
 val STAGE_RECT = Rect(96f, 470f, 1728f, 540f)
 
@@ -131,7 +130,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f) else null }
 
     fun sourcesFor(e: Episode?): SourcesArgs =
-        SourcesArgs(x.backdrop, x.title, if (e != null) "S${e.season} E${e.n} · ${e.name}" else "", (e?.runtime ?: 0).takeIf { it > 0 } ?: dd?.runtime?.takeIf { it > 0 } ?: 45)
+        SourcesArgs(
+            img(x.backdrop), x.title, if (e != null) "S${e.season} E${e.n} · ${e.name}" else "", (e?.runtime ?: 0).takeIf { it > 0 } ?: dd?.runtime?.takeIf { it > 0 } ?: 45,
+            logo = img(dd?.logo), type = type, imdb = dd?.imdbId, season = e?.season ?: 0, episode = e?.n ?: 0,
+        )
 
     nav.handler(entry.uid) { k ->
         if (dd == null) {
@@ -355,26 +357,33 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             }
         }
 
-        // Page bar
-        Row(
-            Modifier.align(Alignment.BottomStart).padding(start = 72.px, bottom = 26.px).graphicsLayer {
-                val c = clock.value
-                val p = when (phase) {
-                    Phase.Opening -> 0f
-                    Phase.Open -> Ease.transform(((c - 200f) / RISE_MS).coerceIn(0f, 1f))
-                    Phase.Closing -> 1f - CssEase.transform((c / SINK_MS).coerceIn(0f, 1f))
-                }
-                alpha = p
-                translationY = (1f - p) * (if (phase == Phase.Closing) 14f else RISE_Y).spx
-            },
-            horizontalArrangement = Arrangement.spacedBy(22.px),
-        ) {
-            PAGES.forEachIndexed { i, p ->
-                if (i > 0) T("·", 20f, color = Ink45)
-                T(p, 20f, color = if (i == page) Ink else Ink45)
+        // Pointers: a flat chevron at the bottom centre when there is a page below, at the top centre when there is one above.
+        val reveal: () -> Float = {
+            val c = clock.value
+            when (phase) {
+                Phase.Opening -> 0f
+                Phase.Open -> Ease.transform(((c - 200f) / RISE_MS).coerceIn(0f, 1f))
+                Phase.Closing -> 1f - CssEase.transform((c / SINK_MS).coerceIn(0f, 1f))
             }
         }
+        val upA by animateFloatAsState(if (page > 0) 1f else 0f, tween(400, easing = CssEase), label = "up")
+        val downA by animateFloatAsState(if (page < rows.size - 1 && dd != null) 1f else 0f, tween(400, easing = CssEase), label = "down")
+        Chevron(up = true, modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.px).graphicsLayer { alpha = upA * reveal() })
+        Chevron(up = false, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.px).graphicsLayer { alpha = downA * reveal() })
     }
+}
+
+/** A flat, wide "V" (or upside-down V): the hint that the page continues that way. */
+@Composable
+fun Chevron(up: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.size(44.px, 14.px).drawBehind {
+        val w = size.width; val h = size.height
+        val sw = 3.spx
+        val y0 = if (up) h - sw else sw
+        val y1 = if (up) sw else h - sw
+        val p = androidx.compose.ui.graphics.Path().apply { moveTo(sw, y0); lineTo(w / 2, y1); lineTo(w - sw, y0) }
+        drawPath(p, Ink60, style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    })
 }
 
 /** The rating chip (.chip), now IMDb. */

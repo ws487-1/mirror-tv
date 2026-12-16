@@ -57,7 +57,20 @@ class CardSnap(
     val hasLogo get() = (logo != null && logoBox != null) || text != null
 }
 
-class SourcesArgs(val backdrop: String?, val title: String, val sub: String, val runtime: Int)
+class SourcesArgs(
+    val backdrop: String?, val title: String, val sub: String, val runtime: Int,
+    val logo: String? = null,
+    /** Episodes: the chosen episode's still, drawn under the logo. */
+    val still: String? = null,
+    val type: String = "movie",
+    val imdb: String? = null,
+    val season: Int = 0,
+    val episode: Int = 0,
+    /** Player: the stream picked in Sources (null = the mock player). */
+    val stream: im.wills.mirror.data.Stream? = null,
+) {
+    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub) = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream)
+}
 
 sealed class Screen {
     data object Home : Screen()
@@ -65,6 +78,8 @@ sealed class Screen {
     data object Settings : Screen()
     data class Browse(val section: String) : Screen()
     data object Search : Screen()
+    data object Addons : Screen()
+    class ExploreGrid(val tab: String, val section: Int, val from: Rect?) : Screen()
     data class Person(val id: Int, val face: String?) : Screen()
     data class Episodes(val item: Item) : Screen()
     class Sources(val args: SourcesArgs) : Screen()
@@ -80,7 +95,7 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     /** Fading out over the screen below (Back from screens other than Details, or a replace). */
     var leaving by mutableStateOf(false)
     /** Fades in over the screen below. */
-    val fadeIn = screen !is Screen.Home && !(screen is Screen.Details && hero != null)
+    val fadeIn = screen !is Screen.Home && screen !is Screen.ExploreGrid && !(screen is Screen.Details && hero != null)
     /** The card this screen would expand from / shrink back into, measured on demand. */
     var cardSnap: (() -> CardSnap?)? = null
 }
@@ -265,6 +280,6 @@ class Nav(private val scope: CoroutineScope) {
         const val SHADE_DELAY = 180
         const val CLOSE_DELAY = 300
         const val MORPH_MS = 480
-        val PORTRAIT = Rect(96f, 84f, 370f, 520f)
+        val PORTRAIT = Rect(96f, 84f, 440f, 620f)
     }
 }

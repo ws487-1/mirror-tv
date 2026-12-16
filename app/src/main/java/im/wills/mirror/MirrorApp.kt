@@ -18,6 +18,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         Images.app = this
         Library.init(this)
         Sound.init(this)
+        im.wills.mirror.data.Addons.init(this)
     }
 
     // Bounded caches for boxes with 1.5-2 GB of RAM. Memory: mostly posters (backdrops and logos keep their own small LRUs).

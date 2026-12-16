@@ -1,5 +1,13 @@
 # Changelog
 
+## v4 (round 4: Episodes transition, addons, new Explore)
+- Episodes: the list starts at the top; once you scroll, the focused still rests just under the logo and season count. OK slides the still across under the logo and Sources fades in with the logo kept. Back slides it home. Left/Right switches season with a slide and lands on the same episode number (or the closest).
+- Addons: Settings > Addons serves a small page on your Wi-Fi (address and QR code on screen) where you paste Stremio addon manifest URLs; they are stored on the box only. Sources lists the streams your addons return (IMDb id, or imdb:season:episode), and the player plays direct links with ExoPlayer. Torrent-only streams are shown but can't be played.
+- Details page: the page names are replaced by flat up/down pointers at the top and bottom centre.
+- Person page: bigger portrait, posters pushed lower, up to 7 lines of biography, outline no longer clipped.
+- Explore: new menu with All / Movies / Series along the top and sections and genres down the left; the focused section's first title shows as large artwork. OK fades into a 4 x 2 poster grid where the artwork moves into place beside the grid (lined up with it), with year, runtime, age rating and IMDb score above the overview. Right past the last column turns the page.
+- Age ratings are US ratings.
+
 ## v3 (round 3: images, memory, Search)
 - Posters, stills and cast photos now load the smallest TMDB size that is sharp at the size drawn (w154/w185 on a 1080p box, w342 on a 4K one) instead of "original"; backdrops stay original. Posters about 12 ahead of the focus are fetched before they scroll into view.
 - Memory: backdrops and logos no longer sit in two caches at once (the cause of posters vanishing), fewer backdrops kept, logos at w500 like the web app. Disk cache capped at 80 MB (was 400 MB).

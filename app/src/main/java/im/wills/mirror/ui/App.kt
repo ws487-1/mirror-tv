@@ -53,8 +53,10 @@ fun MirrorRoot(nav: Nav) {
                             Screen.Home -> HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
                             Screen.Settings -> SettingsScreen(nav, e)
-                            is Screen.Browse -> BrowseScreen(nav, e, s.section)
+                            is Screen.Browse -> if (s.section == "explore") ExploreScreen(nav, e) else BrowseScreen(nav, e, s.section)
                             Screen.Search -> SearchScreen(nav, e)
+                            Screen.Addons -> AddonsScreen(nav, e)
+                            is Screen.ExploreGrid -> ExploreGridScreen(nav, e, s)
                             is Screen.Person -> PersonScreen(nav, e, s.id, s.face)
                             is Screen.Episodes -> EpisodesScreen(nav, e, s.item)
                             is Screen.Sources -> SourcesScreen(nav, e, s.args)
@@ -146,7 +148,7 @@ private fun Morph(m: MorphState) {
                 .background(Color(0xFF111111))
         ) {
             if (m.url != null) AsyncImage(
-                model = Images.posterRequest(m.url, 370.spx.toInt(), 520.spx.toInt()),
+                model = Images.posterRequest(m.url, 440.spx.toInt(), 620.spx.toInt()),
                 contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
             )
         }

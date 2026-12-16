@@ -2,6 +2,9 @@ package im.wills.mirror.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +60,12 @@ private const val LW = 640f
 private const val LH = 360f
 private const val GAP = 18f
 private const val GAP_F = 22f
-private const val FT = 524f
+/** Top of the list when the first episode is focused. */
+private const val LIST_TOP = 160f
+/** Once the list scrolls, the focused still's top rests here, just under the logo and season count on the left. */
+private const val ANCHOR = 300f
+/** Where the chosen episode's still lands (under the logo) before Sources fades in. Sources draws it at the same place. */
+val EP_LAND = Rect(96f, 300f, 560f, 315f)
 private const val TEXT_GAP = 40f
 // Row focus spring: slightly bouncy. List glide: critically damped.
 private const val K = 190f
@@ -95,9 +103,9 @@ private class EpAnim {
             top[i] = y
             y += h[i] + GAP + (GAP_F - GAP) * f[i]
         }
-        if (f.isEmpty()) return 0f
+        if (f.isEmpty()) return LIST_TOP
         val c = cur.coerceIn(0, f.size - 1)
-        return FT + LH / 2 - (top[c] + h[c] / 2)
+        return if (LIST_TOP + top[c] <= ANCHOR) LIST_TOP else ANCHOR - top[c]
     }
 
     /** One step; returns true while anything still moves. */
@@ -127,7 +135,8 @@ private fun clamp01(x: Float) = x.coerceIn(0f, 1f)
 
 /**
  * Episodes (concept E3): a vertical list where the focused episode is a large still with its title block beside it.
- * Up/Down = episode, Left/Right = season, OK = Sources, Back = Details.
+ * Up/Down = episode, Left/Right = season (lands on the same episode number, or the closest), OK = the still slides
+ * under the logo and Sources fades in. Back = Details.
  */
 @Composable
 fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
@@ -135,31 +144,68 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
     val eps = remember { mutableStateMapOf<Int, List<Episode>>() }
     var si by remember { mutableIntStateOf(0) }
     var ei by remember { mutableIntStateOf(0) }
+    /** After a season switch: the episode number to land on once that season's list is in. */
+    var wantN by remember { mutableStateOf<Int?>(null) }
+    val scope = rememberCoroutineScope()
+    val swapA = remember { Animatable(1f) }
+    val swapX = remember { Animatable(0f) }
+    val go = remember { Animatable(0f) }
+    var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { d = runCatching { Tmdb.details(seed.type, seed.id) }.getOrNull() }
     val dd = d
     val season = dd?.seasons?.getOrNull(si)
     val sn = season?.number
+    // this season and its neighbours, so a season switch rarely waits
     LaunchedEffect(sn) {
-        if (sn == null || eps[sn] != null) return@LaunchedEffect
-        runCatching { Tmdb.season(seed.id, sn) }.getOrNull()?.let { eps[sn] = it }
+        if (dd == null || sn == null) return@LaunchedEffect
+        for (k in intArrayOf(si, si + 1, si - 1)) {
+            val s2 = dd.seasons.getOrNull(k)?.number ?: continue
+            if (eps[s2] == null) runCatching { Tmdb.season(seed.id, s2) }.getOrNull()?.let { eps[s2] = it }
+        }
     }
     val episodes = sn?.let { eps[it] } ?: emptyList()
-    val cur = ei.coerceIn(0, maxOf(0, episodes.size - 1))
+    val want = wantN
+    val cur = if (want != null && episodes.isNotEmpty()) episodes.indices.minBy { abs(episodes[it].n - want) * 2 + (if (episodes[it].n > want) 1 else 0) }
+        else ei.coerceIn(0, maxOf(0, episodes.size - 1))
+    LaunchedEffect(cur, want, episodes.size) { if (want != null && episodes.isNotEmpty()) { ei = cur; wantN = null } }
     val ep = episodes.getOrNull(cur)
     val x = dd?.item ?: seed
 
+    // Back from Sources (or the player): the still slides back into the list.
+    val isTop = nav.top === entry || (nav.top.leaving && nav.stack.getOrNull(nav.stack.size - 2) === entry)
+    LaunchedEffect(isTop) { if (isTop && go.value > 0f && !leaving) go.animateTo(0f, tween(520, easing = FlyEase)) }
+
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
-        if (dd == null) return@handler true
+        if (dd == null || leaving || go.isRunning) return@handler true
         when (k) {
             Key.Up -> if (cur > 0) ei = cur - 1
             Key.Down -> if (cur < episodes.size - 1) ei = cur + 1
             Key.Left, Key.Right -> {
-                val n = (si + if (k == Key.Left) -1 else 1).coerceIn(0, maxOf(0, dd.seasons.size - 1))
-                if (n != si) { si = n; ei = 0 }
+                val dir = if (k == Key.Left) -1 else 1
+                val n = (si + dir).coerceIn(0, maxOf(0, dd.seasons.size - 1))
+                if (n != si) {
+                    val keepN = ep?.n ?: 1
+                    scope.launch {
+                        launch { swapA.animateTo(0f, tween(130, easing = CssEase)) }
+                        swapX.animateTo(-dir * 60f, tween(130, easing = CssEase))
+                        si = n; wantN = keepN
+                        swapX.snapTo(dir * 60f)
+                        launch { swapA.animateTo(1f, tween(320, easing = Ease)) }
+                        swapX.animateTo(0f, tween(380, easing = Ease))
+                    }
+                }
             }
             Key.Ok -> ep?.let {
-                nav.push(Screen.Sources(SourcesArgs(x.backdrop, x.title, "S${it.season} E${it.n} · ${it.name}", it.runtime.takeIf { r -> r > 0 } ?: dd.runtime.takeIf { r -> r > 0 } ?: 45)))
+                val args = SourcesArgs(
+                    backdrop = img(it.still) ?: img(x.backdrop), title = x.title, sub = "S${it.season} E${it.n} · ${it.name}",
+                    runtime = it.runtime.takeIf { r -> r > 0 } ?: dd.runtime.takeIf { r -> r > 0 } ?: 45,
+                    logo = img(dd.logo), still = img(it.still ?: x.backdrop), type = "tv", imdb = dd.imdbId, season = it.season, episode = it.n,
+                )
+                scope.launch {
+                    go.animateTo(1f, tween(560, easing = FlyEase))
+                    nav.push(Screen.Sources(args))
+                }
             }
         }
         true
@@ -179,6 +225,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             if (!a.step(dt, cur)) break
         }
     }
+    val rest: () -> Float = { 1f - go.value } // everything but the chosen still and the logo fades as it leaves
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // background: the focused episode's still, heavily blurred and darkened
@@ -190,30 +237,33 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)))
 
         // side: logo (or title) and season count
-        Box(Modifier.offset(96.px, 0.px).size(520.px, 1080.px).zIndex(3f)) {
-            val logo = rememberLogo(img(dd?.logo))
-            if (logo != null) {
-                val (w, h) = logoSize(logo, 300f, 100f)
-                LogoImage(logo, Modifier.offset(0.px, (1080 - 850 - h).px).size(w.px, h.px))
-            } else if (dd != null && dd.logo == null) {
-                T(x.title, 60f, weight = 500, letterSpacingEm = -.01f, maxLines = 2, modifier = Modifier.offset(0.px, 150.px).widthIn(max = 520.px))
-            }
-            if (dd != null) T(dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons", 24f, weight = 400, color = Color.White.copy(.55f), modifier = Modifier.offset(0.px, 252.px))
+        Box(Modifier.offset(96.px, 0.px).size(560.px, 1080.px).zIndex(7f)) {
+            EpLogo(dd, x.title)
+            if (dd != null) T(dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons", 24f, weight = 400, color = Color.White.copy(.55f),
+                modifier = Modifier.offset(0.px, 252.px).graphicsLayer { alpha = rest() })
         }
 
         // the list
         Box(Modifier.fillMaxSize().zIndex(2f)) {
-            episodes.forEachIndexed { i, e -> EpRow(i, e, img(e.still ?: x.backdrop), a) }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx }) {
+                episodes.forEachIndexed { i, e -> if (i != cur) EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest) }
+            }
+            // the focused row is drawn last so it can travel over everything
+            ep?.let { e -> Box(Modifier.fillMaxSize().zIndex(8f).graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx * (1f - go.value) }) {
+                EpRow(cur, e, img(e.still ?: x.backdrop), a, go = { go.value }, rest = rest)
+            } }
         }
-        if (dd != null && episodes.isEmpty()) T("Loading episodes", 24f, weight = 400, color = Ink45, modifier = Modifier.offset((SX + 20).px, (FT + 20).px).zIndex(2f))
+        if (dd != null && episodes.isEmpty()) T("Loading episodes", 24f, weight = 400, color = Ink45, modifier = Modifier.offset((SX + 20).px, (ANCHOR + 20).px).zIndex(2f))
 
-        // top and bottom fades
-        Box(Modifier.fillMaxWidth().height(100.px).zIndex(5f).background(Brush.verticalGradient(0f to Color.Black.copy(.85f), 1f to Color.Transparent)))
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(120.px).zIndex(5f).background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(.85f))))
+        // top and bottom fades (the top one hides rows that scroll up behind the season names)
+        Box(Modifier.fillMaxWidth().height(290.px).zIndex(5f).graphicsLayer { alpha = rest() }
+            .background(Brush.verticalGradient(0f to Color.Black.copy(.9f), .5f to Color.Black.copy(.7f), 1f to Color.Transparent)))
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(120.px).zIndex(5f).graphicsLayer { alpha = rest() }
+            .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(.85f))))
 
         // season switcher
         if (dd != null && dd.seasons.isNotEmpty()) {
-            Row(Modifier.offset(SX.px, 90.px).zIndex(6f)) {
+            Row(Modifier.offset(SX.px, 90.px).zIndex(6f).graphicsLayer { alpha = rest() }) {
                 dd.seasons.forEachIndexed { i, s ->
                     val sel = i == si
                     val col by animateColorAsState(if (sel) Color.White else Color.White.copy(.45f), tween(300, easing = CssEase), label = "sc")
@@ -225,8 +275,20 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
     }
 }
 
+/** The show's logo (bottom at y 230, like Sources), or its title when it has none. */
 @Composable
-private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim) {
+fun EpLogo(dd: Details?, title: String) {
+    val logo = rememberLogo(img(dd?.logo))
+    if (logo != null) {
+        val (w, h) = logoSize(logo, 300f, 100f)
+        LogoImage(logo, Modifier.offset(0.px, (230 - h).px).size(w.px, h.px))
+    } else if (dd != null && dd.logo == null) {
+        T(title, 60f, weight = 500, letterSpacingEm = -.01f, maxLines = 2, modifier = Modifier.offset(0.px, 150.px).widthIn(max = 520.px))
+    }
+}
+
+@Composable
+private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Float)?, rest: () -> Float) {
     fun f() = a.f.getOrElse(i) { 0f }
     fun w() = SW + (LW - SW) * f()
     fun h() = a.h.getOrElse(i) { SH }
@@ -237,8 +299,10 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim) {
         Modifier
             .layout { m, _ ->
                 a.frame
-                val p = m.measure(Constraints.fixed(w().spx.roundToInt().coerceAtLeast(1), h().spx.roundToInt().coerceAtLeast(1)))
-                layout(p.width, p.height) { p.place(SX.spx.roundToInt(), y().spx.roundToInt()) }
+                val t = go?.invoke() ?: 0f
+                val r = Rect(SX, y(), w(), h()).lerp(EP_LAND, t)
+                val p = m.measure(Constraints.fixed(r.w.spx.roundToInt().coerceAtLeast(1), r.h.spx.roundToInt().coerceAtLeast(1)))
+                layout(p.width, p.height) { p.place(r.x.spx.roundToInt(), r.y.spx.roundToInt()) }
             }
             .drawBehind {
                 a.frame
@@ -251,6 +315,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim) {
                     )
                 }
             }
+            .graphicsLayer { if (go == null) alpha = rest() }
             .clip(RoundedCornerShape(6.px))
             .background(Color(0xFF111111))
     ) {
@@ -271,7 +336,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim) {
                 val tx = SX + w() + TEXT_GAP
                 layout(p.width, p.height) { p.place(tx.spx.roundToInt(), ((y() + h() / 2).spx - p.height / 2f).roundToInt()) }
             }
-            .graphicsLayer { a.frame; alpha = 1f - clamp01(clamp01(f()) / .45f) },
+            .graphicsLayer { a.frame; alpha = (1f - clamp01(clamp01(f()) / .45f)) * rest() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(e.n.toString(), 26f, weight = 400, color = Color.White.copy(.45f), modifier = Modifier.width(50.px))
@@ -288,7 +353,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim) {
                 val tx = SX + w() + TEXT_GAP - 22 * (1 - lo)
                 layout(p.width, p.height) { p.place(tx.spx.roundToInt(), (y() + 70 * h() / LH).spx.roundToInt()) }
             }
-            .graphicsLayer { a.frame; val lo = clamp01((clamp01(f()) - .35f) / .65f); alpha = lo * lo * (3 - 2 * lo) }
+            .graphicsLayer { a.frame; val lo = clamp01((clamp01(f()) - .35f) / .65f); alpha = lo * lo * (3 - 2 * lo) * rest() }
             .width(460.px),
     ) {
         T("Episode ${e.n}", 22f, weight = 400, color = Color.White.copy(.6f), modifier = Modifier.padding(bottom = 6.px))

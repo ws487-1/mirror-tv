@@ -61,6 +61,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         SetRow("volume", "Volume", (Library.volume.value * 100).roundToInt().toString() + "%", Library.volume.value),
         SetRow("outline", "Outline highlight on posters and cast", if (Library.outline.value) "On" else "Off"),
         SetRow("name", "Your name", Library.name.value),
+        SetRow("addons", "Addons", im.wills.mirror.data.Addons.list.size.let { if (it == 0) "None" else "$it installed" }),
         SetRow("clear", "Clear Library and recent searches", cleared),
         SetRow("update", "Check for updates", upd.ifEmpty { Updater.version }),
         SetRow("credits", "Credits", ""),
@@ -111,6 +112,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 "name" -> { draft = Library.name.value; nk = 0; editing = true }
                 "clear" -> { Library.clearSaved(ctx); cleared = "Cleared" }
                 "update" -> Updater.check(ctx, manual = true)
+                "addons" -> nav.push(Screen.Addons)
                 "volume", "credits" -> {}
                 else -> change(1)
             }

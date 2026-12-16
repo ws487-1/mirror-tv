@@ -41,62 +41,17 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import im.wills.mirror.data.img
+import android.view.SurfaceView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.delay
-
-private class Src(val q: String, val v: String, val size: String, val a: String)
-
-private val SOURCES = listOf(
-    Src("2160p", "HDR10", "24.1 GB", "English · 5.1"),
-    Src("2160p", "Dolby Vision", "18.7 GB", "English · Atmos"),
-    Src("1080p", "HDR10", "9.4 GB", "English · 5.1"),
-    Src("1080p", "SDR", "4.2 GB", "English · 5.1"),
-    Src("720p", "SDR", "1.8 GB", "English · Stereo"),
-    Src("480p", "SDR", "0.9 GB", "English · Stereo"),
-)
-
-/** Sources: a placeholder list. There are no real providers or links anywhere in this app. */
-@Composable
-fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
-    var i by remember { mutableIntStateOf(0) }
-    nav.handler(entry.uid) { k ->
-        when (k) {
-            Key.Back -> nav.pop()
-            Key.Up -> i = (i - 1).coerceAtLeast(0)
-            Key.Down -> i = (i + 1).coerceAtMost(SOURCES.size - 1)
-            Key.Ok -> nav.replace(Screen.Player(SourcesArgs(args.backdrop, args.title, args.sub.ifEmpty { "Source ${i + 1} · ${SOURCES[i].q}" }, args.runtime)))
-            else -> {}
-        }
-        true
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        BlurBackdrop(img(args.backdrop), heavyShade = true)
-        Column(Modifier.offset(96.px, 140.px).width(560.px)) {
-            T("SOURCES", 22f, weight = 400, color = Ink60, letterSpacingEm = .12f)
-            T(args.title, 56f, weight = 700, lineHeight = 1.1f, maxLines = 3, modifier = Modifier.padding(top = 14.px, bottom = 16.px))
-            if (args.sub.isNotEmpty()) T(args.sub, 24f, weight = 400, color = Ink60)
-            T("Placeholder list. This app has no real providers or playback.", 21f, weight = 400, color = Ink45, lineHeight = 1.5f, modifier = Modifier.padding(top = 44.px))
-        }
-        Column(Modifier.offset(760.px, 140.px).width(1064.px), verticalArrangement = Arrangement.spacedBy(10.px)) {
-            SOURCES.forEachIndexed { n, s -> SourceRow(n, s, n == i) }
-        }
-    }
-}
-
-@Composable
-private fun SourceRow(n: Int, s: Src, on: Boolean) {
-    val scale by animateFloatAsState(if (on) 1.03f else 1f, tween(250, easing = Ease), label = "ss")
-    val col by animateColorAsState(if (on) Color.White else Ink80, tween(200, easing = CssEase), label = "sc")
-    val aud by animateColorAsState(if (on) Ink80 else Ink45, tween(200, easing = CssEase), label = "sa")
-    Row(
-        Modifier.fillMaxWidth().height(96.px).graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }.padding(horizontal = 36.px),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        T("Source ${n + 1}", 28f, weight = if (on) 500 else 400, colorProducer = { col }, modifier = Modifier.width(200.px))
-        T("${s.q} · ${s.v} · ${s.size}", 26f, weight = 300, colorProducer = { col }, modifier = Modifier.weight(1f))
-        Box(Modifier.width(220.px), contentAlignment = Alignment.CenterEnd) { T(s.a, 21f, weight = 300, colorProducer = { aud }) }
-    }
-}
 
 private fun clock(sec: Int): String {
     val s = sec.coerceAtLeast(0)
@@ -107,26 +62,58 @@ private fun clock(sec: Int): String {
 private val frameDim = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(.78f, .78f, .78f, 1f) })
 
 /**
- * Player (mock): the backdrop as a paused frame, title, progress bar, times and four buttons. Nothing plays.
+ * Player: plays an addon stream (ExoPlayer), or without one is the mock (the backdrop as a paused frame).
  * Up = progress bar, Down = buttons. Left/Right seeks on the bar or moves between buttons. The controls hide
  * 4 s after the last key while "playing"; any key brings them back.
  */
 @Composable
 fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
-    val total = (if (args.runtime > 0) args.runtime else 110) * 60
-    var pos by remember { mutableIntStateOf((total * .32f).toInt()) }
-    var playing by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val stream = args.stream?.takeIf { it.playable }
+    // A real stream plays through ExoPlayer; without one this stays the mock (the backdrop as a paused frame).
+    val exo = remember { stream?.let { buildPlayer(ctx, it) } }
+    var total by remember { mutableIntStateOf((if (args.runtime > 0) args.runtime else 110) * 60) }
+    var pos by remember { mutableIntStateOf(if (exo != null) 0 else (total * .32f).toInt()) }
+    var playing by remember { mutableStateOf(exo != null) }
+    var buffering by remember { mutableStateOf(exo != null) }
+    var firstFrame by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var shown by remember { mutableStateOf(true) }
     var focus by remember { mutableIntStateOf(1) } // -1 = bar, buttons 0..3
     var bump by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(playing) {
-        while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
+    DisposableEffect(exo) {
+        val l = object : Player.Listener {
+            override fun onRenderedFirstFrame() { firstFrame = true }
+            override fun onPlayerError(e: PlaybackException) { error = "This source couldn't be played (" + e.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ') + ")" }
+        }
+        exo?.addListener(l)
+        view.keepScreenOn = exo != null
+        onDispose { exo?.removeListener(l); exo?.release(); view.keepScreenOn = false }
+    }
+    LaunchedEffect(exo, playing) {
+        if (exo != null) {
+            while (true) {
+                pos = (exo.currentPosition / 1000).toInt()
+                if (exo.duration > 0) total = (exo.duration / 1000).toInt()
+                playing = exo.playWhenReady
+                buffering = exo.playbackState == Player.STATE_BUFFERING
+                delay(500)
+            }
+        } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
     }
     LaunchedEffect(shown, playing, bump) {
         if (shown && playing) { delay(4000); shown = false }
     }
-    fun seek(d: Int) { pos = (pos + d).coerceIn(0, total) }
+    fun seek(d: Int) {
+        pos = (pos + d).coerceIn(0, total)
+        exo?.seekTo(pos * 1000L)
+    }
+    fun toggle() {
+        playing = !playing
+        exo?.playWhenReady = playing
+    }
 
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
@@ -139,9 +126,9 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Key.Right -> if (focus == -1) seek(10) else focus = (focus + 1).coerceAtMost(3)
             Key.Ok -> when (focus) {
                 0 -> seek(-10)
-                1, -1 -> playing = !playing
+                1, -1 -> toggle()
                 2 -> seek(10)
-                3 -> nav.replace(Screen.Sources(args))
+                3 -> nav.replace(Screen.Sources(args.with(null)))
             }
             else -> {}
         }
@@ -151,8 +138,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val osd by animateFloatAsState(if (shown) 1f else 0f, tween(500, easing = Ease), label = "osd")
     val paused by animateFloatAsState(if (!playing && shown) 1f else 0f, tween(500, easing = CssEase), label = "pm")
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Crossfade(img(args.backdrop), Modifier.fillMaxSize(), colorFilter = frameDim)
-        Box(Modifier.fillMaxSize().drawBehind {
+        if (exo != null) AndroidView(factory = { c -> SurfaceView(c).also { exo.setVideoSurfaceView(it) } }, modifier = Modifier.fillMaxSize())
+        if (!firstFrame) Crossfade(args.backdrop, Modifier.fillMaxSize(), colorFilter = frameDim)
+        if (exo != null && (buffering || !firstFrame) && error == null) T("Loading", 22f, weight = 400, color = Ink60, letterSpacingEm = .12f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 84.px, end = 96.px))
+        error?.let { T(it, 26f, weight = 400, color = Ink80, modifier = Modifier.align(Alignment.Center)) }
+        if (!firstFrame) Box(Modifier.fillMaxSize().drawBehind {
             drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
                 center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
         })
@@ -247,4 +237,15 @@ private fun DrawScope.listIcon() {
     for ((i, y) in listOf(6f, 12f, 18f).withIndex()) drawLine(Ink, at(3f, y), at(if (i == 2) 11f else 21f, y), strokeWidth = w, cap = StrokeCap.Round)
     val p = Path().apply { val a = at(15f, 15f); moveTo(a.x, a.y); at(21f, 18f).let { lineTo(it.x, it.y) }; at(15f, 21f).let { lineTo(it.x, it.y) }; close() }
     drawPath(p, Ink, style = stroke())
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun buildPlayer(ctx: android.content.Context, s: im.wills.mirror.data.Stream): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(s.headers)
+        .setUserAgent(s.headers["User-Agent"] ?: "Mirror")
+    val p = ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http)).build()
+    p.setMediaItem(MediaItem.fromUri(s.url!!))
+    p.playWhenReady = true
+    p.prepare()
+    return p
 }

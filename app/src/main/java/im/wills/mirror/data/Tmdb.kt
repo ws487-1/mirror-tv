@@ -203,7 +203,7 @@ object Tmdb {
         try {
             if (type == "movie") {
                 val res = d.optJSONObject("release_dates")?.optJSONArray("results")
-                for (c in listOf("GB", "US")) {
+                for (c in listOf("US")) {
                     val r = res?.findObj { it.optString("iso_3166_1") == c } ?: continue
                     val rd = r.optJSONArray("release_dates")?.findObj { !it.optStr("certification").isNullOrEmpty() }
                     val cert = rd?.optStr("certification")
@@ -211,7 +211,7 @@ object Tmdb {
                 }
             } else {
                 val res = d.optJSONObject("content_ratings")?.optJSONArray("results")
-                for (c in listOf("GB", "US")) {
+                for (c in listOf("US")) {
                     val r = res?.findObj { it.optString("iso_3166_1") == c }
                     val rating = r?.optStr("rating")
                     if (!rating.isNullOrEmpty()) return rating
@@ -344,7 +344,7 @@ object Tmdb {
     private val G_TV = listOf("Drama" to 18, "Comedy" to 35, "Crime" to 80, "Sci-Fi & Fantasy" to 10765, "Mystery" to 9648, "Animation" to 16, "Action & Adventure" to 10759, "Documentary" to 99, "Reality" to 10764, "Family" to 10751)
 
     fun catalogRows(section: String): List<RowDef> {
-        val gb = mapOf("region" to "GB")
+        val gb = mapOf("region" to "US")
         return if (section == "movie") listOf(
             RowDef("trending", "Trending", "/trending/movie/week", "movie"),
             RowDef("popular", "Popular", "/movie/popular", "movie", gb),
@@ -369,6 +369,47 @@ object Tmdb {
         val items = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
         return RowPage(items, page, minOf(d.optInt("total_pages", 1), 20))
+    }
+
+
+    // ---------- Explore (round 4): one list of sections for All / Movies / Series ----------
+    class Section(val name: String, val movie: RowDef?, val tv: RowDef?) {
+        fun defs(tab: String) = when (tab) { "movie" -> listOfNotNull(movie); "tv" -> listOfNotNull(tv); else -> listOfNotNull(movie, tv) }
+    }
+
+    private val EXPLORE_GENRES = listOf(
+        "Action" to (28 to 10759), "Adventure" to (12 to 10759), "Animation" to (16 to 16), "Comedy" to (35 to 35),
+        "Crime" to (80 to 80), "Documentary" to (99 to 99), "Drama" to (18 to 18), "Family" to (10751 to 10751),
+        "Fantasy" to (14 to 10765), "Horror" to (27 to null), "Mystery" to (9648 to 9648), "Romance" to (10749 to null),
+        "Sci-Fi" to (878 to 10765), "Thriller" to (53 to null), "War" to (10752 to 10768), "Western" to (37 to 37),
+    )
+
+    val exploreSections: List<Section> by lazy {
+        val us = mapOf("region" to "US")
+        listOf(
+            Section("Trending", RowDef("trending", "Trending", "/trending/movie/week", "movie"), RowDef("trending", "Trending", "/trending/tv/week", "tv")),
+            Section("Popular", RowDef("popular", "Popular", "/movie/popular", "movie", us), RowDef("popular", "Popular", "/tv/popular", "tv")),
+            Section("Top rated", RowDef("top", "Top rated", "/movie/top_rated", "movie", us), RowDef("top", "Top rated", "/tv/top_rated", "tv")),
+        ) + EXPLORE_GENRES.map { (n, ids) ->
+            Section(
+                n,
+                RowDef("g${ids.first}", n, "/discover/movie", "movie", mapOf("with_genres" to "${ids.first}", "sort_by" to "popularity.desc", "vote_count.gte" to "50")),
+                ids.second?.let { RowDef("g$it", n, "/discover/tv", "tv", mapOf("with_genres" to "$it", "sort_by" to "popularity.desc", "vote_count.gte" to "30")) },
+            )
+        }
+    }
+
+    /** One TMDB page of a section; All interleaves the movie and series pages (by popularity, like Home). */
+    suspend fun explorePage(sec: Section, tab: String, page: Int): RowPage = coroutineScope {
+        val defs = sec.defs(tab)
+        val pages = defs.map { d -> async { runCatching { rowPage(d, page) }.getOrNull() } }.map { it.await() }
+        if (pages.all { it == null }) throw java.io.IOException("explore")
+        val ok = pages.filterNotNull()
+        val out = ArrayList<Item>()
+        val seen = HashSet<String>()
+        val n = ok.maxOf { it.items.size }
+        for (i in 0 until n) for (p in ok) p.items.getOrNull(i)?.let { if (seen.add(it.key)) out += it }
+        RowPage(out, page, ok.maxOf { it.totalPages })
     }
 
     // ---------- Search ----------

@@ -65,31 +65,31 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val person = p
         if (person == null) {
-            Box(Modifier.offset(96.px, 84.px).size(370.px, 520.px).clip(RoundedCornerShape(4.px)).background(Color(0xFF111111)).graphicsLayer { alpha = if (morphing) 0f else 1f })
+            Box(Modifier.offset(96.px, 84.px).size(440.px, 620.px).clip(RoundedCornerShape(4.px)).background(Color(0xFF111111)).graphicsLayer { alpha = if (morphing) 0f else 1f })
             if (error) Loading(true, load)
             return@Box
         }
         BlurBackdrop(img(person.backdrop))
         Row(Modifier.offset(96.px, 84.px)) {
-            Box(Modifier.size(370.px, 520.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
+            Box(Modifier.size(440.px, 620.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
                 val u = img(person.profile)
-                if (u != null) AsyncImage(model = Images.posterRequest(u, 370.spx.toInt(), 520.spx.toInt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (u != null) AsyncImage(model = Images.posterRequest(u, 440.spx.toInt(), 620.spx.toInt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 else Box(Modifier.fillMaxSize().padding(18.px), contentAlignment = Alignment.BottomStart) { T(person.name, 22f, weight = 400, color = Ink60) }
             }
-            Column(Modifier.padding(start = 64.px, top = 6.px).widthIn(max = 1240.px)) {
+            Column(Modifier.padding(start = 64.px, top = 6.px).widthIn(max = 1220.px)) {
                 val years = listOf(person.born.take(4), person.died.take(4)).filter { it.isNotEmpty() }.joinToString(" to ")
                 T(listOf(person.department, years, person.place).filter { it.isNotEmpty() }.joinToString(" · "), 24f, weight = 400, color = Ink60, letterSpacingEm = .02f)
                 T(person.name, 88f, weight = 700, lineHeight = 1.05f, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
-                T(person.bio.ifEmpty { "No biography available." }, 28f, color = Ink80, lineHeight = 1.4f, maxLines = 3, modifier = Modifier.widthIn(max = 1180.px))
+                T(person.bio.ifEmpty { "No biography available." }, 26f, color = Ink80, lineHeight = 1.45f, maxLines = 7, modifier = Modifier.widthIn(max = 1180.px))
                 if (person.knownFor.isNotEmpty()) T("Known for " + person.knownFor.take(3).joinToString(", ") { it.title }, 26f, color = Ink60, modifier = Modifier.padding(top = 22.px))
             }
         }
         if (items.isNotEmpty()) {
             Rail(
-                count = items.size, step = 196f, shift = maxOf(0, c - 5), width = 1728f, height = 258f,
-                modifier = Modifier.offset(84.px, (650 - 12).px), window = (c - 16)..(c + 16),
+                count = items.size, step = 196f, shift = maxOf(0, c - 5), width = 1728f, height = 258f, pad = 22f,
+                modifier = Modifier.offset((96 - 22).px, (760 - 22).px), window = (c - 16)..(c + 16),
             ) { i ->
-                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = i == c, near = abs(i - c) <= 12, topCrop = true) }
+                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
             }
         }
     }
