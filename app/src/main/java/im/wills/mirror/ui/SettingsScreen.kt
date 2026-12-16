@@ -76,6 +76,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 val v = Library.volume.value
                 val k = VOL_STEPS.indices.minBy { abs(VOL_STEPS[it] - v) }
                 Library.set(ctx, "volume", VOL_STEPS[(k + dx).coerceIn(0, VOL_STEPS.size - 1)])
+                im.wills.mirror.Sound.play(force = true)
             }
         }
     }

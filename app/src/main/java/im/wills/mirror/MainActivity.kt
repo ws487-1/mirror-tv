@@ -13,6 +13,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import im.wills.mirror.ui.Canvas
 import im.wills.mirror.ui.Key
+import im.wills.mirror.ui.GreetPhase
+import im.wills.mirror.ui.Greeting
 import im.wills.mirror.ui.MirrorRoot
 import im.wills.mirror.ui.Nav
 import im.wills.mirror.update.Updater
@@ -66,6 +68,9 @@ class MainActivity : ComponentActivity() {
         if (event.action != KeyEvent.ACTION_DOWN) return true
         if (event.repeatCount > 0 && (k == Key.Ok || k == Key.Back)) return true
         val n = nav ?: return true
+        // The launch greeting swallows keys; any key skips it.
+        if (Greeting.phase.value != GreetPhase.Done) { Greeting.skip(); return true }
+        Sound.play()
         if (!n.key(k)) finish()
         return true
     }

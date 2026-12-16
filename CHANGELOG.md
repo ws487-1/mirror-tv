@@ -1,5 +1,14 @@
 # Changelog
 
+## v2 (round 2: the rest of the app)
+- Home: no poster dimming, item counter removed, posters 10% further apart, outline only while focus is in the row, Down from Settings lands on the first poster, Up from the row no longer jerks it back, featured rotation cycles through every Home title.
+- Rails: quick ease in and out with no bounce; the edge fade only shows while a rail is moving.
+- Details page: staggered fly-in, and a fly-out on Back before the image shrinks into the card. IMDb rating chip (OMDb). Cast & details and More like this pages.
+- New screens: Explore (Movies and Series rows), Search (keyboard, results, recent searches), Library (Your list), Person (from a cast photo, with the photo travelling to the portrait), Episodes (vertical list with seasons), Sources (placeholder) and a mock player.
+- Greeting on launch ("Good evening, Will."), any key skips it.
+- Navigation sounds back (Settings > Sounds / Volume).
+- App icon and banner: just the word "Mirror", bolder, with no background.
+
 ## v1 (Milestone 1)
 - Native Kotlin + Jetpack Compose app, package im.wills.mirror, Google TV launcher banner, signed release.
 - TMDB data layer (port of api.js: trending, logos, details, certification) and image loading with bounded caches.

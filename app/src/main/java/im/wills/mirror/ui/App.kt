@@ -21,12 +21,19 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import coil3.compose.AsyncImage
 import kotlin.math.roundToInt
 
 @Composable
 fun MirrorRoot(nav: Nav) {
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(Canvas.W.px, Canvas.H.px).clipToBounds()) {
+        Box(Modifier.size(Canvas.W.px, Canvas.H.px).clipToBounds().onGloballyPositioned { c ->
+            val p = c.positionInRoot()
+            Canvas.originX = p.x
+            Canvas.originY = p.y
+        }) {
             val stack = nav.stack
             val top = stack.lastIndex
             val topE = stack[top]
@@ -36,7 +43,7 @@ fun MirrorRoot(nav: Nav) {
                 key(e.uid) {
                     // A screen stays alive (keeps its focus) but is only drawn when on top or directly underneath.
                     val visible = i >= top - 1 && !(covered && i < top)
-                    val fadeIn = e.screen is Screen.Settings
+                    val fadeIn = e.fadeIn
                     val enter = remember { Animatable(if (fadeIn) 0f else 1f) }
                     LaunchedEffect(Unit) { if (fadeIn) enter.animateTo(1f, tween(450, easing = Ease)) }
                     val leave = remember { Animatable(1f) }
@@ -46,11 +53,19 @@ fun MirrorRoot(nav: Nav) {
                             Screen.Home -> HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
                             Screen.Settings -> SettingsScreen(nav, e)
+                            is Screen.Browse -> BrowseScreen(nav, e, s.section)
+                            Screen.Search -> SearchScreen(nav, e)
+                            is Screen.Person -> PersonScreen(nav, e, s.id, s.face)
+                            is Screen.Episodes -> EpisodesScreen(nav, e, s.item)
+                            is Screen.Sources -> SourcesScreen(nav, e, s.args)
+                            is Screen.Player -> PlayerScreen(nav, e, s.args)
                         }
                     }
                 }
             }
-            nav.fly?.let { f -> key(f.uid, f.dir) { Fly(f) } }
+            nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
+            nav.morph?.let { m -> key(m) { Morph(m) } }
+            Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }
         }
     }
 }
@@ -96,13 +111,44 @@ private fun Fly(f: FlyState) {
                 Box(Modifier.fillMaxSize().layout { m, c ->
                     val w = c.maxWidth; val h = c.maxHeight
                     val p = m.measure(Constraints(maxWidth = w, maxHeight = h))
-                    val x = ART_LOGO_LEFT / CARD_RECT.w * w
-                    val y = h - ART_LOGO_BOTTOM / CARD_RECT.h * h - p.height
+                    val x = snap.textLeft / snap.rect.w * w
+                    val y = h - snap.textBottom / snap.rect.h * h - p.height
                     layout(w, h) { p.place(x.roundToInt(), y.roundToInt()) }
                 }.graphicsLayer { alpha = f.logo.value }) {
-                    TitleFallback(snap.text)
+                    TitleFallback(snap.text, size = snap.textSize)
                 }
             }
+        }
+    }
+}
+
+/** A cast photo travelling to (or back from) the person portrait: circle to rounded rectangle. */
+@Composable
+private fun Morph(m: MorphState) {
+    Box(Modifier.fillMaxSize().zIndex(1200f)) {
+        Box(
+            Modifier
+                .layout { me, _ ->
+                    val r = m.from.lerp(m.to, m.t.value)
+                    val p = me.measure(Constraints.fixed(r.w.spx.roundToInt().coerceAtLeast(1), r.h.spx.roundToInt().coerceAtLeast(1)))
+                    layout(p.width, p.height) { p.place(0, 0) }
+                }
+                .graphicsLayer {
+                    val r = m.from.lerp(m.to, m.t.value)
+                    translationX = r.x.spx
+                    translationY = r.y.spx
+                    // round at the cast end, 4px corners at the portrait end
+                    val k = if (m.dir == Dir.Open) m.t.value else 1f - m.t.value
+                    val circle = minOf(r.w, r.h) / 2
+                    shape = RoundedCornerShape((circle + (4f - circle) * k).spx)
+                    clip = true
+                }
+                .background(Color(0xFF111111))
+        ) {
+            if (m.url != null) AsyncImage(
+                model = Images.posterRequest(m.url, 370.spx.toInt(), 520.spx.toInt()),
+                contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
