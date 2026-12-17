@@ -24,7 +24,12 @@ class Stream(
     val url: String?,
     val infoHash: String?,
     val headers: Map<String, String>,
+    /** File size in bytes: the addon's videoSize hint, else read from its text ("4.2 GB"); null when unknown. */
+    val size: Long? = null,
 ) {
+    /** "4.2 GB" / "850 MB", or "" when unknown. */
+    val sizeText: String get() = size?.let { b -> if (b >= 1_000_000_000L) "%.1f GB".format(b / 1e9) else "${b / 1_000_000} MB" } ?: ""
+
     val playable get() = url != null && (url.startsWith("http://") || url.startsWith("https://"))
 }
 
@@ -115,6 +120,14 @@ object Addons {
         val o = fetch("${a.base}/stream/$st/$id.json", 20000, fresh)
         val out = ArrayList<Stream>()
         o.optJSONArray("streams")?.forEachObj { s ->
+            val hint = s.optJSONObject("behaviorHints")?.optLong("videoSize", 0L)?.takeIf { it > 0 }
+            val text = (s.optStr("title") ?: "") + " " + (s.optStr("description") ?: "") + " " + (s.optStr("name") ?: "")
+            val m = Regex("(\\d+(?:[.,]\\d+)?)\\s?(TB|GB|MB|GiB|MiB)", RegexOption.IGNORE_CASE).find(text)
+            val parsed = m?.let {
+                val v = it.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@let null
+                val mul = when (it.groupValues[2].uppercase()) { "TB" -> 1e12; "GB", "GIB" -> 1e9; else -> 1e6 }
+                (v * mul).toLong()
+            }
             val headers = HashMap<String, String>()
             s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h ->
                 for (k in h.keys()) headers[k] = h.optString(k)
@@ -126,6 +139,7 @@ object Addons {
                 url = s.optStr("url"),
                 infoHash = s.optStr("infoHash"),
                 headers = headers,
+                size = hint ?: parsed,
             )
         }
         return out

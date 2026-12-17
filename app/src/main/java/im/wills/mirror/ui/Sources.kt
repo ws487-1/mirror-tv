@@ -115,6 +115,8 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     // Settings > Play the first source: once every addon has answered (or after 8 s with something playable), play
     // the first playable source without showing the choice. Holding OK on Play or an episode opens the list instead.
     var autoDone by remember { mutableStateOf(false) }
+    /** Nothing playable turned up: the list shows after all, so you can see why. */
+    var autoFailed by remember { mutableStateOf(false) }
     val auto = real && Settings.autoSource.value && !args.manual
     LaunchedEffect(auto, round) {
         if (!auto || autoDone) return@LaunchedEffect
@@ -122,7 +124,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         while (true) {
             val ok = streams.filter { it.playable }
             if (ok.isNotEmpty() && (pending == 0 || System.currentTimeMillis() - t0 > 8000)) { autoDone = true; play(ok[0], ok.drop(1)); break }
-            if (pending == 0 && ok.isEmpty()) break
+            if (pending == 0 && ok.isEmpty()) { autoFailed = true; break }
             kotlinx.coroutines.delay(100)
         }
     }
@@ -156,6 +158,11 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         true
     }
 
+    // Play the first source: the list never shows; this looks exactly like the player starting (black, spinner)
+    if (auto && !autoFailed) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { Spinner(44f) }
+        return
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(args.backdrop, heavyShade = true)
         // left: logo (or title), the episode still, then the episode line
@@ -250,7 +257,7 @@ private fun StreamRow(s: Stream, on: Boolean) {
     SourceRow(
         s.name.lines().joinToString(" ") { it.trim() }.ifEmpty { s.addon },
         lines.take(2).joinToString("  ·  ").ifEmpty { s.addon },
-        if (s.playable) s.addon else "Torrent, can't play here",
+        if (!s.playable) "Torrent, can't play here" else listOf(s.sizeText, s.addon).filter { it.isNotEmpty() }.joinToString("\n"),
         on, s.playable,
     )
 }

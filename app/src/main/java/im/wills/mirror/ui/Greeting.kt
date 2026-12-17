@@ -22,6 +22,7 @@ import im.wills.mirror.data.img
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalTime
@@ -39,7 +40,14 @@ object Greeting {
     val out = mutableStateOf(false)
     var showing = false
     /** Home's elements (hero art, clock, menu, posters) all fade in together on this, after the greeting. */
-    val reveal = androidx.compose.animation.core.Animatable(0f)
+    var reveal = androidx.compose.animation.core.Animatable(0f)
+        private set
+
+    /** A fresh launch (also when Android kept Mirror's process alive after you left it): greet again from the start. */
+    fun reset() {
+        phase.value = GreetPhase.Hold; out.value = false; prepared.value = false; showing = false
+        reveal = androidx.compose.animation.core.Animatable(0f)
+    }
     /** Everything Home shows first is in memory (titles, hero art, its logo, first posters): Home may build. */
     val prepared = mutableStateOf(false)
 
@@ -92,13 +100,33 @@ fun GreetingOverlay() {
         // The greeting's own layer stays opaque on top of everything until the end, so nothing of Home can show
         // early, whatever it is. Home is fully built and drawn underneath (its blurred backdrop is the same as this
         // one); then this layer fades away, and everything on Home fades in together over the backdrop.
+        val t0 = android.os.SystemClock.uptimeMillis()
+        fun log(m: String) = android.util.Log.d("MirrorGreeting", "${android.os.SystemClock.uptimeMillis() - t0} ms: $m")
+        log("words fading")
         textOut.animateTo(1f, tween(380, easing = CssEase))
-        delay(260) // a beat of backdrop alone
+        log("words gone; waiting for Home to be ready")
         withTimeoutOrNull(3000) { snapshotFlow { Greeting.prepared.value }.first { it } }
         Greeting.phase.value = GreetPhase.Reveal
-        delay(250) // Home draws what it just built, under this layer
-        layer.animateTo(0f, tween(600, easing = CssEase))
+        log("Home ready; letting it build and draw under the backdrop")
+        // A beat of backdrop alone, and Home's first heavy frames happen here, hidden: wait until frames come
+        // evenly (six in a row under 34 ms apart), or 1.5 s at most.
+        withTimeoutOrNull(1500) {
+            var last = withFrameNanos { it }
+            var calm = 0
+            while (calm < 6) { val n = withFrameNanos { it }; calm = if (n - last < 34_000_000L) calm + 1 else 0; last = n }
+        }
+        delay(150)
+        log("frames steady; fading in")
+        // The fade steps once per drawn frame rather than by the clock, so a slow frame can never make it jump
+        // straight to the end: it always shows all of its 36 steps (0.6 s at 60 fps).
+        val steps = 36
+        for (i in 1..steps) {
+            withFrameNanos { }
+            val x = i / steps.toFloat()
+            layer.snapTo(1f - CssEase.transform(x))
+        }
         Greeting.reveal.snapTo(1f)
+        log("done")
         Greeting.phase.value = GreetPhase.Done
     }
 

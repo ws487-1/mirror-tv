@@ -308,7 +308,9 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             // Fixed places (round 6): the logo sits in a fixed box 72px from the left and top; the details always start
             // at the same height under that box; the buttons sit 72px from the left and bottom. Nothing moves with the
             // logo's or the synopsis's size.
-            val meta = metaLine(dd, x)
+            // finished movies are marked (never hidden); a series shows its watched episodes on the Episodes page
+            val watched = !tv && dd != null && Library.progressOf(showKey)?.done == true
+            val meta = metaLine(dd, x).let { if (watched) listOf("✓ Watched") + it else it }
             val rating = imdb
             val genres = x.genres.joinToString(" / ")
             val head: @Composable (Modifier) -> Unit = { m ->

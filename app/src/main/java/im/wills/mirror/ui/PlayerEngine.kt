@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import im.wills.mirror.data.Stream
+import im.wills.mirror.data.Settings
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -94,7 +95,14 @@ class ExoEngine(ctx: Context, s: Stream) : Engine {
             .setTargetBufferBytes(64 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false)
             .setBackBuffer(10_000, true).build()
         ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http))
-            .setLoadControl(load).build()
+            .setLoadControl(load).build().also { x ->
+                // Settings > Playback: preferred audio language; subtitles off, or a preferred language
+                val sub = Settings.subLang.value
+                x.trackSelectionParameters = x.trackSelectionParameters.buildUpon()
+                    .setPreferredAudioLanguage(Settings.audioLang.value)
+                    .apply { if (sub == "off") setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true) else setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(sub) }
+                    .build()
+            }
     }
 
     private val listener = object : Player.Listener {
@@ -182,10 +190,13 @@ class VlcEngine(ctx: Context, s: Stream, startMs: Long) : Engine {
     @Volatile private var buf = true
     private var length = 0L
     private var started = false
+    private var subsChecked = false
     private val media = Media(lib, Uri.parse(s.url!!)).apply {
         s.headers["User-Agent"]?.let { addOption(":http-user-agent=$it") }
         (s.headers["Referer"] ?: s.headers["referer"])?.let { addOption(":http-referrer=$it") }
         if (startMs > 0) addOption(":start-time=${startMs / 1000}")
+        addOption(":audio-language=" + Settings.audioLang.value)
+        if (Settings.subLang.value == "off") addOption(":no-sub-autodetect-file") else addOption(":sub-language=" + Settings.subLang.value)
         setHWDecoderEnabled(true, false)
     }
 
@@ -193,7 +204,7 @@ class VlcEngine(ctx: Context, s: Stream, startMs: Long) : Engine {
         mp.setEventListener { e ->
             when (e.type) {
                 MediaPlayer.Event.Buffering -> buf = e.buffering < 100f
-                MediaPlayer.Event.Playing -> buf = false
+                MediaPlayer.Event.Playing -> { buf = false; if (!subsChecked) { subsChecked = true; if (Settings.subLang.value == "off") mp.setSpuTrack(-1) } }
                 MediaPlayer.Event.Vout -> if (e.voutCount > 0) onFirstFrame()
                 MediaPlayer.Event.LengthChanged -> length = e.lengthChanged
                 MediaPlayer.Event.EncounteredError -> onError("VLC couldn't play this source either", false)

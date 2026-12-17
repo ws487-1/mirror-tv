@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         measureCanvas()
+        if (savedInstanceState == null) Greeting.reset()
         if (!im.wills.mirror.data.Settings.greeting.value) Greeting.phase.value = GreetPhase.Done
         setContent {
             val scope = rememberCoroutineScope()
@@ -102,9 +103,9 @@ class MainActivity : ComponentActivity() {
         val now = event.eventTime
         if (event.repeatCount > 0 && now - lastArrow < 90) return true
         if (k != Key.Back) lastArrow = now
-        // Back twice within 400 ms: home
+        // Back twice within 450 ms: home
         if (k == Key.Back) {
-            val quick = now - lastBack < 400
+            val quick = now - lastBack < 450
             lastBack = now
             if (quick && n.stack.size > 1) { Sound.play(); n.home(); return true }
         }

@@ -169,10 +169,47 @@ class Nav(private val scope: CoroutineScope) {
         return handlers[live.uid]?.invoke(kk) ?: true
     }
 
+    /**
+     * Settings > Skip the Details page: a poster plays straight away. Movies play from the start (or resume); a
+     * series plays the episode in progress, the one after the last finished, or its first episode.
+     */
+    fun play(item: Item) {
+        val t = top
+        if (fly != null || busy || t.leaving || t.phase != Phase.Open) return
+        busy = true
+        scope.launch {
+            try {
+                val tm = im.wills.mirror.data.Tmdb
+                val d = tm.details(item.type, item.id)
+                val logo = img(d.logo)
+                val args = if (item.type != "tv") SourcesArgs(img(item.backdrop), d.item.title, "", d.runtime.takeIf { it > 0 } ?: 110, logo = logo, type = "movie", imdb = d.imdbId)
+                else {
+                    val last = im.wills.mirror.data.Library.lastEpisode(d.imdbId ?: d.item.title)
+                    val ep = when {
+                        last != null && !last.done -> tm.season(item.id, last.season).firstOrNull { it.n == last.episode }
+                        last != null -> tm.season(item.id, last.season).firstOrNull { it.n == last.episode + 1 }
+                            ?: d.seasons.firstOrNull { it.number > last.season }?.let { tm.season(item.id, it.number).firstOrNull() }
+                        else -> null
+                    } ?: d.seasons.firstOrNull()?.let { tm.season(item.id, it.number).firstOrNull() }
+                    SourcesArgs(img(ep?.still) ?: img(item.backdrop), d.item.title, if (ep != null) "S${ep.season} E${ep.n} · ${ep.name}" else "",
+                        ep?.runtime?.takeIf { it > 0 } ?: 45, logo = logo, still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0)
+                }
+                busy = false
+                push(Screen.Sources(args))
+            } catch (e: Exception) {
+                busy = false
+                // can't reach TMDB: fall back to the Details page, which has its own retry
+                stack += Entry(++uid, Screen.Details(item), Phase.Open)
+            }
+        }
+    }
+
     /** Back pressed twice quickly: straight home from however deep the chain of titles and people goes. */
     fun home() {
-        if (stack.size < 2 || fly != null || busy) return
-        morph = null
+        // works even mid-animation (the first Back usually starts one, e.g. Details shrinking back into its card):
+        // the moving picture is dropped and the top screen simply fades out over Home
+        if (stack.size < 2) return
+        morph = null; fly = null; busy = false
         val t = top
         val mids = stack.subList(1, stack.size - 1).toList()
         stack.removeAll(mids)
@@ -215,6 +252,7 @@ class Nav(private val scope: CoroutineScope) {
     }
 
     fun open(item: Item, snap: CardSnap?, card: Boolean = true) {
+        if (im.wills.mirror.data.Settings.skipDetails.value && !item.isPerson) { play(item); return }
         val t = top
         TrailerHandoff.opening = item.key // a trailer playing in this title's hero carries on into its Details page
         if (fly != null || busy || t.leaving || (t.screen is Screen.Details && t.phase != Phase.Open)) return

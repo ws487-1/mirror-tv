@@ -51,6 +51,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import im.wills.mirror.data.Details
 import im.wills.mirror.data.Episode
+import im.wills.mirror.data.Library
 import im.wills.mirror.data.Item
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
@@ -298,15 +299,17 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx }) {
                 // Only the rows near focus exist: a season can have well over a thousand episodes (Doraemon), and
                 // composing every row froze the app until Android closed it.
+                Library.progress.intValue
+                val pk = dd?.imdbId ?: x.title
                 for (i in (cur - 5)..(cur + 7)) {
                     if (i == cur || i < 0 || i >= episodes.size) continue
                     val e = episodes[i]
-                    key(i) { EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest) }
+                    key(i) { EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest, prog = Library.progressOf(Library.progressKey(pk, e.season, e.n))) }
                 }
             }
             // the focused row is drawn last so it can travel over everything
             ep?.let { e -> Box(Modifier.fillMaxSize().zIndex(8f).graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx * (1f - go.value) }) {
-                EpRow(cur, e, img(e.still ?: x.backdrop), a, go = { go.value }, rest = rest)
+                EpRow(cur, e, img(e.still ?: x.backdrop), a, go = { go.value }, rest = rest, prog = Library.progressOf(Library.progressKey(dd?.imdbId ?: x.title, e.season, e.n)))
             } }
         }
         if (dd != null && episodes.isEmpty()) T("Loading episodes", 24f, weight = 400, color = Ink45, modifier = Modifier.offset((SX + 20).px, (ANCHOR + 20).px).zIndex(2f))
@@ -365,7 +368,7 @@ fun EpLogo(dd: Details?, title: String) {
 }
 
 @Composable
-private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Float)?, rest: () -> Float) {
+private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Float)?, rest: () -> Float, prog: Library.Progress? = null) {
     fun f() = a.f.getOrElse(i) { 0f }
     fun w() = SW + (LW - SW) * f()
     fun h() = a.h.getOrElse(i) { SH }
@@ -402,6 +405,9 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
         )
         // brightness .9 when small, up to normal when focused
         Box(Modifier.fillMaxSize().graphicsLayer { a.frame; alpha = (1f - clamp01(f())) * .1f }.background(Color.Black))
+        // watch progress: a white line flush along the bottom edge; finished episodes get a Watched mark instead
+        if (prog != null && prog.done) WatchedMark(Modifier.align(Alignment.TopEnd).padding(10.px))
+        else if (prog != null && prog.dur > 0) WatchLine(prog.pos.toFloat() / prog.dur, Modifier.align(Alignment.BottomStart))
     }
 
     // small label: number and title, fades out early as the row grows
@@ -417,6 +423,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(e.n.toString(), 26f, weight = 400, color = Color.White.copy(.45f), modifier = Modifier.width(50.px))
+        if (prog?.done == true) T("Watched  ", 22f, weight = 400, color = Color.White.copy(.45f))
         T(e.name, 30f, weight = 500, color = Color.White.copy(.6f), maxLines = 1, ellipsis = true, modifier = Modifier.widthIn(max = 700.px))
     }
 
@@ -433,7 +440,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
             .graphicsLayer { a.frame; val lo = clamp01((clamp01(f()) - .35f) / .65f); alpha = lo * lo * (3 - 2 * lo) * rest() }
             .width(460.px),
     ) {
-        T("Episode ${e.n}", 22f, weight = 400, color = Color.White.copy(.6f), modifier = Modifier.padding(bottom = 6.px))
+        T("Episode ${e.n}" + (if (prog?.done == true) "  ·  Watched" else ""), 22f, weight = 400, color = Color.White.copy(.6f), modifier = Modifier.padding(bottom = 6.px))
         T(e.name, 38f, weight = 600, color = Color.White, lineHeight = 1.15f, maxLines = 3, ellipsis = true)
         if (e.runtime > 0) T("${e.runtime}m", 22f, weight = 400, color = Color.White.copy(.55f), modifier = Modifier.padding(top = 12.px))
     }

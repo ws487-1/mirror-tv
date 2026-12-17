@@ -371,7 +371,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             if (Settings.playerClock.value) {
                 var now by remember { mutableStateOf(LocalTime.now()) }
                 LaunchedEffect(Unit) { while (true) { delay(5000); now = LocalTime.now() } }
-                T(now.format(hhmm), 44f, weight = 300, letterSpacingEm = -.02f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.px, end = 96.px))
+                T(clockText(now), 44f, weight = 300, letterSpacingEm = -.02f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.px, end = 96.px))
             }
         }
         // Skip intro / Skip recap (IntroDB): bottom right, for the first 8 s of the segment and whenever the controls
@@ -399,7 +399,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Row(Modifier.fillMaxWidth().padding(top = 14.px), horizontalArrangement = Arrangement.SpaceBetween) {
                 T(clock(pos), 22f, weight = 400, color = Ink60)
                 val left = total - pos
-                val ends = LocalTime.now().plusSeconds((left / SPEEDS[speed]).toLong()).format(hhmm)
+                val ends = LocalTime.now().plusSeconds((left / SPEEDS[speed]).toLong()).let { clockText(it) }
                 T("-" + clock(left) + if (Settings.playerClock.value) "   ·   ends at $ends" else "", 22f, weight = 400, color = Ink60)
             }
             Box(Modifier.fillMaxWidth().padding(top = 14.px).height(84.px)) {

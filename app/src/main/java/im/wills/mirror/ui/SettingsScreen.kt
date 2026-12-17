@@ -78,6 +78,9 @@ private fun <T> choice(id: String, label: String, desc: String, pref: Pref<T>, o
     })
 }
 
+private val LANGS = listOf("en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German", "it" to "Italian", "pt" to "Portuguese",
+    "nl" to "Dutch", "pl" to "Polish", "ja" to "Japanese", "ko" to "Korean", "zh" to "Chinese", "hi" to "Hindi", "ar" to "Arabic", "ru" to "Russian", "tr" to "Turkish")
+
 private class Confirm(val title: String, val text: String, val action: String, val run: () -> Unit)
 
 /**
@@ -132,6 +135,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     val sections: List<Pair<String, List<SRow>>> = listOf(
         "Appearance" to listOf(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
+            choice("clock24", "Clock", "On Home and in the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
             run {
                 val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value })
                 val m = Menu("Title logos", listOf(
@@ -154,6 +158,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 }, multi = false)))
             if (Settings.player.value == "external") add(SRow("app", "External app", "The app sources open in. OK to change.",
                 Settings.externalName.value.ifEmpty { "Choose" }, ok = { pickApp() }))
+            add(choice("audioLang", "Audio language", "Picked when a source has more than one.", Settings.audioLang, LANGS))
+            add(choice("subLang", "Subtitles", "Off, or a language to turn on by itself. Change them while watching too.", Settings.subLang, listOf("off" to "Off") + LANGS))
+            add(choice("skipDetails", "Skip the Details page", "OK on a poster plays it. A series plays the episode you're on, or the next one.", Settings.skipDetails, ON_OFF))
             add(choice("autoSource", "Play the first source", "Skip the source list. Hold OK on Play or an episode to choose yourself.", Settings.autoSource, ON_OFF))
             add(choice("skipSegments", "Skip intros and recaps", "Uses IntroDB's community timings, where a title has them.", Settings.skipSegments, listOf("button" to "Show a button", "auto" to "Automatically", "off" to "Off")))
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))

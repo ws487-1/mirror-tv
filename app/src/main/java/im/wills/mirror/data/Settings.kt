@@ -44,6 +44,13 @@ object Settings {
     val externalName = p("externalName", "")
     /** Play the first source straight away (hold OK on Play or an episode to choose yourself). */
     val autoSource = p("autoSource", false)
+    /** OK on a poster plays it (Sources, or the player with autoSource) instead of opening its Details page. */
+    val skipDetails = p("skipDetails", false)
+    /** Preferred audio language (ISO 639-1) and subtitles ("off" or a language). */
+    val audioLang = p("audioLang", "en")
+    val subLang = p("subLang", "off")
+    /** Clock: true = 24-hour (21:40), false = 12-hour (9:40 pm). */
+    val clock24 = p("clock24", true)
     /** Seconds without a picture before trying the next source; 0 = off. */
     val nextAfter = p("nextAfter", 0)
     /** IntroDB intros and recaps: "button" (Skip intro shows), "auto" (skipped by itself), "off". */

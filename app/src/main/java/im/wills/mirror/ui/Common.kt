@@ -24,6 +24,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,7 +83,13 @@ fun Modifier.detailsShade(alpha: () -> Float = { 1f }) = drawBehind {
 
 // ---------- clock ----------
 
-private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
+private val timeFmt24 = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
+private val timeFmt12 = DateTimeFormatter.ofPattern("h:mm", Locale.UK)
+private val ampmFmt = DateTimeFormatter.ofPattern("a", Locale.UK)
+
+/** The time as Settings > Clock says: "21:40", or "9:40 pm". */
+fun clockText(t: java.time.temporal.TemporalAccessor): String =
+    if (im.wills.mirror.data.Settings.clock24.value) timeFmt24.format(t) else timeFmt12.format(t) + " " + ampmFmt.format(t).lowercase()
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
@@ -91,7 +100,13 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f) {
     }
     Column(modifier) {
         // DM Sans at line height 1: the digits' tops sit ~0.062em below the box top; pull them up so they line up
-        T(now.format(timeFmt), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, modifier = Modifier.offset(y = (-.062f * size).px))
+        if (im.wills.mirror.data.Settings.clock24.value)
+            T(now.format(timeFmt24), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, modifier = Modifier.offset(y = (-.062f * size).px))
+        else androidx.compose.foundation.layout.Row(Modifier.offset(y = (-.062f * size).px), verticalAlignment = Alignment.Bottom) {
+            // 12-hour: "9:40" with a small "pm" on its baseline
+            T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f)
+            T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))
+        }
         T(now.format(dateFmt), 24f, color = Ink60, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px))
     }
 }
@@ -320,4 +335,21 @@ fun PageArrow(cx: Float, cy: Float, left: Boolean, on: Boolean) {
         drawLine(Ink60, Offset(x0, h * .15f), Offset(x1, h * .5f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
         drawLine(Ink60, Offset(x1, h * .5f), Offset(x0, h * .85f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
     })
+}
+
+
+/** Watch progress on artwork: a white line flush along the bottom edge, over a faint track. */
+@Composable
+fun WatchLine(frac: Float, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(5.px).background(Color.White.copy(.22f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(frac.coerceIn(0f, 1f)).background(Color.White))
+    }
+}
+
+/** Finished: a small "Watched" tag with a tick. */
+@Composable
+fun WatchedMark(modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(4.px)).background(Color.Black.copy(.62f)).padding(horizontal = 10.px, vertical = 4.px)) {
+        T("✓ Watched", 16f, weight = 500, color = Color.White)
+    }
 }

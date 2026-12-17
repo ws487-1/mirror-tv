@@ -1,5 +1,13 @@
 # Changelog
 
+## v22
+- Greeting: one fixed sequence. Words fade, Home builds hidden under the backdrop, Mirror waits until frames come evenly, then the backdrop fades away one step per frame (it can't jump to the end on a slow frame). Relaunching Mirror while Android kept it in memory greets from the start again. Timings go to the system log (tag MirrorGreeting).
+- Double Back to Home works even while a screen is still animating (it was ignored then, which was nearly always).
+- Play the first source: the source list never shows, Play goes straight to the player's loading spinner (the list appears only if nothing playable is found).
+- Skip the Details page (Settings > Playback): OK on a poster plays it; series play the episode you're on or the next one.
+- File size shown on each source. Watched marks on episodes (and a progress line along the bottom of part-watched ones) and on movies' Details.
+- Audio language (English by default) and subtitles (off by default) in Settings > Playback; 12 or 24-hour clock in Appearance.
+
 ## v21
 - Greeting: the greeting's own backdrop now stays on top until the very end, with Home fully built and drawn underneath, then fades away so everything on Home (hero, clock, menu, posters, arrow) fades in together.
 
