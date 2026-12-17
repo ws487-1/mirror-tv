@@ -1,5 +1,9 @@
 # Changelog
 
+## v20
+- Cache: downloaded update files (about 49 MB each) were never deleted and made up most of the cache. They're now removed at every launch and before each download. A cache guard runs at launch and every hour: images stay capped at 80 MB (least recently used go first), and anything else over 40 MB is trimmed oldest first. Settings > Clear cache now shows and clears the whole cache folder.
+- Greeting: Home is built, invisibly, only once its titles, hero art, logo and first posters are decoded, so the single fade-in can't show the hero ahead of the rest.
+
 ## v19
 - Greeting: after the words fade, only the blurred backdrop shows for a moment, then everything on Home (hero art, clock, menu, posters) fades in together. The hero art, its logo and the first page of posters are loaded during the greeting.
 - Cast pages: no black gap after the portrait lands. A page fetched ahead is complete from its first frame; one that arrives late fades in.

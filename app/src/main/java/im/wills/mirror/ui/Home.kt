@@ -188,6 +188,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         true
     }
 
+    // under the greeting, Home builds only once its first screen is in memory, so it can't appear piece by piece
+    if (greet == GreetPhase.Hold && !Greeting.prepared.value) {
+        Box(Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
     if (list == null || shown == null) {
         Box(Modifier.fillMaxSize().background(Color.Black)) { if (greet == GreetPhase.Done) Loading(error, load) }
         return

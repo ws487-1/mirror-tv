@@ -39,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 
 /**
  * Decoded images. Backdrops are TMDB "original" decoded at screen size; posters, stills and faces use small TMDB sizes.
@@ -153,6 +154,11 @@ object Images {
         for (it in items) img(it.poster)?.let { u -> scope.launch { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }
     }
 
+    /** [warmPosters], waiting until every one is decoded. */
+    suspend fun warmPostersNow(items: List<Item>, w: Float, h: Float) = kotlinx.coroutines.coroutineScope {
+        items.mapNotNull { img(it.poster) }.map { u -> async { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }.forEach { d -> d.await() }
+    }
+
     /** Fetch an episode still ahead of time: decoded into memory when [decode], otherwise only onto the disk. */
     suspend fun prefetchStill(url: String, wPx: Int, hPx: Int, decode: Boolean) {
         val r = posterRequest(url, wPx, hPx).newBuilder()
@@ -162,14 +168,17 @@ object Images {
 
     /** Settings > Clear image cache: every downloaded and decoded image (they download again as needed). */
     @OptIn(coil3.annotation.ExperimentalCoilApi::class)
+    /** Settings > Clear cache: images, and anything else in Mirror's cache folder (old update files, player leftovers). */
     fun clearCache() {
         trim()
         runCatching { loader.diskCache?.clear() }
+        runCatching { app.cacheDir.listFiles()?.forEach { f -> if (f.name != "img") f.deleteRecursively() } }
     }
 
-    /** Size of the image cache on disk, in MB. */
-    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
-    fun cacheMb(): Int = ((loader.diskCache?.size ?: 0L) / (1024 * 1024)).toInt()
+    /** Everything in Mirror's cache folder, in MB (what Android's app info calls cache). */
+    fun cacheMb(): Int = (folderSize(app.cacheDir) / (1024 * 1024)).toInt()
+
+    private fun folderSize(f: java.io.File): Long = if (f.isFile) f.length() else (f.listFiles()?.sumOf { folderSize(it) } ?: 0L)
 
     /** The system is short of memory: let go of decoded images (they reload from the disk cache). */
     fun trim() {

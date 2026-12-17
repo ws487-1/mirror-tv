@@ -40,6 +40,8 @@ object Greeting {
     var showing = false
     /** Home's elements (hero art, clock, menu, posters) all fade in together on this, after the greeting. */
     val reveal = androidx.compose.animation.core.Animatable(0f)
+    /** Everything Home shows first is in memory (titles, hero art, its logo, first posters): Home may build. */
+    val prepared = mutableStateOf(false)
 
     fun skip() { if (showing) out.value = true }
 
@@ -62,8 +64,17 @@ fun GreetingOverlay() {
         bg = img(first?.backdrop)
         bg?.let { u -> withTimeoutOrNull(1500) { runCatching { Images.backdrop(u) } } }
         ready = true
-        // while the words show: Home's hero art, logo and first page of posters, so everything is in memory when it fades in
-        Tmdb.peekHome()?.let { list -> list.firstOrNull()?.let { Images.warm(it) }; Images.warmPosters(list.take(14), POSTER_W, POSTER_H) }
+        // while the words show: Home's titles, hero art, its logo and first page of posters, all decoded into memory.
+        // Home builds only once they are, still invisible, so when it fades in nothing loads or appears on its own.
+        launch {
+            withTimeoutOrNull(4000) {
+                val list = runCatching { Tmdb.home() }.getOrNull() ?: return@withTimeoutOrNull
+                val first = list.firstOrNull()
+                first?.let { f -> runCatching { img(Tmdb.logo(f.type, f.id))?.let { u -> Images.logo(u) } } }
+                Images.warmPostersNow(list.take(14), POSTER_W, POSTER_H)
+            }
+            Greeting.prepared.value = true
+        }
     }
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
@@ -81,10 +92,11 @@ fun GreetingOverlay() {
         textOut.animateTo(1f, tween(380, easing = CssEase))
         layer.animateTo(0f, tween(200, easing = CssEase))
         delay(260)
-        // Home must have its titles before anything fades in (it nearly always has by now)
-        withTimeoutOrNull(3000) { snapshotFlow { Tmdb.peekHome() != null }.first { it } }
+        // Home must be built (under the greeting) before anything fades in; it nearly always is by now
+        withTimeoutOrNull(3000) { snapshotFlow { Greeting.prepared.value }.first { it } }
+        delay(120) // a frame or two for Home to draw what it just built
         Greeting.phase.value = GreetPhase.Reveal
-        Greeting.reveal.animateTo(1f, tween(560, easing = Ease))
+        Greeting.reveal.animateTo(1f, tween(600, easing = CssEase))
         Greeting.phase.value = GreetPhase.Done
     }
 

@@ -42,6 +42,11 @@ class MainActivity : ComponentActivity() {
             MirrorRoot(n)
         }
         // Quietly look for a newer build a few seconds after launch.
+        // the cache guard: now, then every hour while Mirror is open (see Updater.guardCache)
+        val guard = object : Runnable {
+            override fun run() { val app = applicationContext; Thread { Updater.guardCache(app) }.start(); Handler(Looper.getMainLooper()).postDelayed(this, 3600_000L) }
+        }
+        if (!Updater.guardStarted) { Updater.guardStarted = true; guard.run() }
         Handler(Looper.getMainLooper()).postDelayed({ Updater.check(this, manual = false) }, 4000)
     }
 

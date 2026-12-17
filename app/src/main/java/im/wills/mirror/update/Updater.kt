@@ -37,6 +37,31 @@ object Updater {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile private var running = false
 
+    /**
+     * Downloaded update files are only needed until they're installed. Each was ~49 MB and none was ever deleted, so
+     * they piled up in the cache (most of the 400+ MB). On every launch, and before each download, all are removed.
+     */
+    fun cleanUp(ctx: Context) {
+        runCatching { File(ctx.applicationContext.cacheDir, "updates").listFiles()?.forEach { it.delete() } }
+    }
+
+    /**
+     * The cache guard, run at launch and every hour while Mirror is open. Images manage themselves (an 80 MB folder
+     * that drops the least recently used first). Everything else in the cache folder is checked here: update files
+     * are deleted, and if the rest is over 40 MB the oldest files go first until it's under. Nothing in use is touched.
+     */
+    @Volatile var guardStarted = false
+
+    fun guardCache(ctx: Context) {
+        if (running) return // an update may be downloading
+        cleanUp(ctx)
+        runCatching {
+            val other = ctx.applicationContext.cacheDir.walkTopDown().filter { it.isFile && !it.path.contains("/img/") }.sortedBy { it.lastModified() }.toMutableList()
+            var total = other.sumOf { it.length() }
+            while (total > 40L * 1024 * 1024 && other.isNotEmpty()) { val f = other.removeAt(0); total -= f.length(); f.delete() }
+        }
+    }
+
     fun check(ctx: Context, manual: Boolean) {
         if (running) return
         running = true
@@ -64,6 +89,7 @@ object Updater {
                     return@launch
                 }
                 status.value = "Downloading v$code"
+                cleanUp(app)
                 val apk = File(app.cacheDir, "updates").apply { mkdirs() }.let { File(it, "mirror-v$code.apk") }
                 withContext(Dispatchers.IO) { download(info.getString("apkUrl"), apk) { p -> status.value = "Downloading v$code  $p%" } }
                 status.value = "Installing v$code"
