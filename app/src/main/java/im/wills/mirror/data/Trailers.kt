@@ -24,7 +24,11 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Trailers {
     /** What to play: a video file and an audio file to merge, or one stream (HLS or combined) with [audio] null. */
-    class Source(val video: String, val audio: String?, val hls: Boolean, val height: Int, val userAgent: String)
+    class Source(val video: String, val audio: String?, val hls: Boolean, val height: Int, val userAgent: String, val label: String = "")
+
+    /** Settings > About > Trailer test, and what went wrong lately: a short log of each step. */
+    val log = java.util.Collections.synchronizedList(ArrayList<String>())
+    fun note(s: String) { log += s; while (log.size > 60) log.removeAt(0) }
 
     private const val WEB_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
     // the public key the YouTube website itself sends; used when the watch page can't be read
@@ -32,14 +36,15 @@ object Trailers {
 
     private class Client(val name: String, val id: String, val version: String, val ua: String, val extra: Map<String, Any>)
     private val CLIENTS = listOf(
-        Client("VISIONOS", "101", "1.02", WEB_UA, mapOf("deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1", "osName" to "visionOS", "osVersion" to "26.5.23O471")),
+        // the iPhone client first: its files were checked to download in pieces (2026-12-17)
         Client("IOS", "5", "20.10.1", "com.google.ios.youtube/20.10.1 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)",
             mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "17.4.0.21E219")),
+        Client("VISIONOS", "101", "1.02", WEB_UA, mapOf("deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1", "osName" to "visionOS", "osVersion" to "26.5.23O471")),
     )
 
     private val keys = ConcurrentHashMap<String, String>() // title -> YouTube id ("" = none)
-    private val sources = object : LinkedHashMap<String, Pair<Long, Source?>>(16, .75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, Source?>>) = size > 40
+    private val sources = object : LinkedHashMap<String, Pair<Long, List<Source>>>(16, .75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, List<Source>>>) = size > 40
     }
     private val lock = Mutex()
     private var apiKey: String? = null
@@ -64,11 +69,22 @@ object Trailers {
     }
 
     /** The trailer for a title, ready to play (null when there isn't one or it can't be fetched). */
-    suspend fun source(type: String, id: Int, maxHeight: Int): Source? {
-        val key = youtubeKey(type, id) ?: return null
+    suspend fun source(type: String, id: Int, maxHeight: Int): Source? = candidates(type, id, maxHeight).firstOrNull()
+
+    /**
+     * Every way found to play a title's trailer, best first: each YouTube client's separate video + audio files, then
+     * its HLS stream, then a combined file. The player falls back down this list when one fails. Found lists are kept
+     * for 3 hours; a failed lookup only for 5 minutes, so a passing network hiccup doesn't switch trailers off.
+     */
+    suspend fun candidates(type: String, id: Int, maxHeight: Int): List<Source> {
+        val key = youtubeKey(type, id)
+        if (key == null) { note("$type:$id: TMDB lists no YouTube trailer"); return emptyList() }
         val ck = "$key:$maxHeight"
-        synchronized(sources) { sources[ck] }?.let { (at, s) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return s }
-        val s = withContext(Dispatchers.IO) { runCatching { resolve(key, maxHeight) }.getOrNull() }
+        synchronized(sources) { sources[ck] }?.let { (at, s) ->
+            val ttl = if (s.isEmpty()) 5 * 60_000L else 3 * 3600_000L
+            if (System.currentTimeMillis() - at < ttl) return s
+        }
+        val s = withContext(Dispatchers.IO) { runCatching { resolve(key, maxHeight) }.getOrElse { note("lookup failed: ${it.message}"); emptyList() } }
         synchronized(sources) { sources[ck] = System.currentTimeMillis() to s }
         return s
     }
@@ -84,14 +100,21 @@ object Trailers {
         configAt = System.currentTimeMillis()
     }
 
-    private suspend fun resolve(videoId: String, maxHeight: Int): Source? {
+    private suspend fun resolve(videoId: String, maxHeight: Int): List<Source> {
         config()
+        val adaptive = ArrayList<Source>(); val hls = ArrayList<Source>(); val muxed = ArrayList<Source>()
         for (c in CLIENTS) {
-            val res = runCatching { player(videoId, c) }.getOrNull() ?: continue
-            val sd = res.optJSONObject("streamingData") ?: continue
-            pick(sd, maxHeight, c)?.let { return it }
+            val res = runCatching { player(videoId, c) }.getOrElse { note("$videoId ${c.name}: ${it.message}"); null } ?: continue
+            val ps = res.optJSONObject("playabilityStatus")
+            val sd = res.optJSONObject("streamingData")
+            if (sd == null) { note("$videoId ${c.name}: ${ps?.optString("status")} ${ps?.optString("reason") ?: ""}".trim()); continue }
+            pickAdaptive(sd, maxHeight, c)?.let { adaptive += it }
+            sd.optStr("hlsManifestUrl")?.let { hls += Source(it, null, true, 0, c.ua, "${c.name} HLS") }
+            parse(sd.optJSONArray("formats")).maxByOrNull { it.height }?.let { muxed += Source(it.url, null, false, it.height, c.ua, "${c.name} combined ${it.height}p") }
         }
-        return null
+        val all = adaptive + hls + muxed
+        note("$videoId: ${all.size} ways to play" + (all.firstOrNull()?.let { " (best: ${it.label})" } ?: ""))
+        return all
     }
 
     private fun player(videoId: String, c: Client): JSONObject {
@@ -128,17 +151,14 @@ object Trailers {
         return out
     }
 
-    private fun pick(sd: JSONObject, maxHeight: Int, c: Client): Source? {
+    private fun pickAdaptive(sd: JSONObject, maxHeight: Int, c: Client): Source? {
         val adaptive = parse(sd.optJSONArray("adaptiveFormats"))
         val videos = adaptive.filter { !it.audio && !it.hdr && it.height in 1..maxHeight && decodable(it) }
         // tallest first; at the same height H.264, then VP9, then AV1 (lighter for TV boxes), then bitrate
-        val v = videos.sortedWith(compareBy({ -it.height }, { codecRank(it.codec) }, { -it.bitrate })).firstOrNull()
+        val v = videos.sortedWith(compareBy({ -it.height }, { codecRank(it.codec) }, { -it.bitrate })).firstOrNull() ?: return null
         val audios = adaptive.filter { it.audio }
-        val a = audios.filter { it.mime == "audio/mp4" }.maxByOrNull { it.bitrate } ?: audios.maxByOrNull { it.bitrate }
-        if (v != null && a != null) return Source(v.url, a.url, false, v.height, c.ua)
-        sd.optStr("hlsManifestUrl")?.let { return Source(it, null, true, 0, c.ua) }
-        val muxed = parse(sd.optJSONArray("formats")).maxByOrNull { it.height } ?: return null
-        return Source(muxed.url, null, false, muxed.height, c.ua)
+        val a = audios.filter { it.mime == "audio/mp4" }.maxByOrNull { it.bitrate } ?: audios.maxByOrNull { it.bitrate } ?: return null
+        return Source(v.url, a.url, false, v.height, c.ua, "${c.name} ${v.height}p ${v.codec.substringBefore('.')}")
     }
 
     private fun codecRank(c: String) = when {

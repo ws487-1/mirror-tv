@@ -1,5 +1,9 @@
 # Changelog
 
+## v15 (trailer fix)
+- Trailers try every way YouTube offers to play them (the iPhone client's separate files first, then the Vision Pro client's, then HLS, then a combined file) until one shows a picture, and if one breaks part way the next carries on from the same moment. A failed lookup is retried after 5 minutes instead of 3 hours.
+- Settings > About > Trailer test: plays two known trailers in the background and shows every step on screen.
+
 ## v14 (smooth first cast open)
 - Opening a cast member's page the first time no longer stutters: when a cast photo stays focused for a quarter second, Mirror fetches that person's page ahead (details, portrait, background, first posters). If you open it faster than that, the page waits for the photo to finish travelling before it builds.
 

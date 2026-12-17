@@ -33,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Pref
 import im.wills.mirror.data.Settings
@@ -98,6 +100,8 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var ai by remember { mutableIntStateOf(0) }
     var cacheMb by remember { mutableIntStateOf(-1) }
     var menu by remember { mutableStateOf<Menu?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
     // Android's own app picker for External (lists the apps that can really play a video link); its choice is kept
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
@@ -194,6 +198,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         ),
         "About" to listOf(
             SRow("update", "Check for updates", "Mirror also checks by itself when it opens.", upd.ifEmpty { Updater.version }, ok = { Updater.check(ctx, manual = true) }),
+            SRow("trailertest", "Trailer test", "Plays two known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
+                testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
+            }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
                 "Ratings from OMDb. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 and libVLC (LGPL)."),
         ),
@@ -223,6 +230,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             }
             return@handler true
         }
+        if (testing) { if (k == Key.Back || k == Key.Ok) testing = false; return@handler true }
         confirm?.let { c ->
             when (k) {
                 Key.Left -> ci = 0
@@ -309,6 +317,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         }
         if (editing) NameEditor(draft, nk)
         confirm?.let { ConfirmDialog(it, ci) }
+        if (testing) TrailerLog()
         apps?.let { AppPicker(it, ai) }
     }
 }
@@ -353,6 +362,20 @@ private fun DropDown(m: Menu, mi: Int) {
                 if (m.multi) T(if (it.checked()) "On" else "Off", 24f, weight = 400, colorProducer = { c })
                 else if (it.checked()) Box(Modifier.size(10.px).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
             }
+        }
+    }
+}
+
+/** The trailer test's log, newest at the bottom, updated as it runs. */
+@Composable
+private fun TrailerLog() {
+    var lines by remember { mutableStateOf(listOf<String>()) }
+    LaunchedEffect(Unit) { while (true) { lines = synchronized(im.wills.mirror.data.Trailers.log) { im.wills.mirror.data.Trailers.log.toList() }; delay(300) } }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(.92f))) {
+        Column(Modifier.padding(start = 96.px, top = 72.px, end = 96.px)) {
+            T("Trailer test", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
+            T("Take a photo of this screen and send it over. Back closes it.", 26f, color = Ink80, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
+            lines.takeLast(22).forEach { T(it, 20f, color = Ink80, maxLines = 2, lineHeight = 1.3f, modifier = Modifier.padding(top = 4.px)) }
         }
     }
 }

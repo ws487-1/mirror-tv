@@ -34,6 +34,7 @@ import im.wills.mirror.data.Item
 import im.wills.mirror.data.Settings
 import im.wills.mirror.data.Trailers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -88,27 +89,40 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
             return@LaunchedEffect
         }
         delay(startAfter * 1000L)
-        val src = Trailers.source(it.type, it.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080) ?: return@LaunchedEffect
-        val p = buildTrailerPlayer(ctx, src)
-        player = p; playingKey = it.key
-        // first frame: fade in over the artwork
-        val started = suspendCancellableCoroutine { c ->
-            val l = object : Player.Listener {
-                override fun onRenderedFirstFrame() { p.removeListener(this); if (c.isActive) c.resume(true) }
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(false) }
+        val list = Trailers.candidates(it.type, it.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080)
+        // try each way to play it in turn until one shows a picture; if one breaks part way, the next carries on from
+        // the same moment (the last frame stays up while it starts)
+        var ci = 0
+        var resumeAt = 0L
+        var shown = false
+        while (ci < list.size) {
+            val src = list[ci++]
+            val p = buildTrailerPlayer(ctx, src)
+            if (resumeAt > 0) p.seekTo(resumeAt)
+            val old = player
+            player = p; playingKey = it.key
+            val started = withTimeoutOrNull(15_000) { firstFrame(p) } ?: run { Trailers.note("${src.label}: no picture after 15 s"); false }
+            if (old != null && old !== p) old.release()
+            if (!started) {
+                p.release(); if (player === p) { player = null; playingKey = null }
+                continue
             }
-            p.addListener(l)
-            c.invokeOnCancellation { p.removeListener(l) }
+            if (!shown) {
+                shown = true
+                played += it.key
+                report(true)
+                alpha.animateTo(1f, tween(700, easing = CssEase))
+            }
+            val err = awaitEnd(p)
+            if (err == null) break // played to the end
+            Trailers.note("${src.label}: stopped at ${p.currentPosition / 1000}s: $err")
+            resumeAt = p.currentPosition
+            // keep this (frozen) player on screen while the next one starts
         }
-        if (!started) { p.release(); if (player === p) { player = null; playingKey = null }; return@LaunchedEffect }
-        played += it.key
-        report(true)
-        alpha.animateTo(1f, tween(700, easing = CssEase))
-        awaitEnd(p)
-        // the end (or a stream that gave up): fade back to the artwork
-        report(false)
+        // the end (or nothing left to try): fade back to the artwork
+        if (shown) report(false)
         alpha.animateTo(0f, tween(800, easing = CssEase))
-        p.release(); if (player === p) { player = null; playingKey = null }
+        player?.let { p -> p.release(); if (player === p) { player = null; playingKey = null } }
         // if this run is cancelled part way (focus moved on), the player is left for the next run to fade out
     }
     DisposableEffect(Unit) {
@@ -135,13 +149,52 @@ fun VideoSurface(p: ExoPlayer, modifier: Modifier = Modifier) {
     }
 }
 
-private suspend fun awaitEnd(p: ExoPlayer) = suspendCancellableCoroutine { c ->
+/** Waits for the end; null when it played through, else what went wrong. */
+private suspend fun awaitEnd(p: ExoPlayer): String? = suspendCancellableCoroutine { c ->
     val l = object : Player.Listener {
-        override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_ENDED) { p.removeListener(this); if (c.isActive) c.resume(Unit) } }
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(Unit) }
+        override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_ENDED) { p.removeListener(this); if (c.isActive) c.resume(null) } }
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(error.errorCodeName + " " + (error.cause?.message ?: "")) }
     }
     p.addListener(l)
     c.invokeOnCancellation { p.removeListener(l) }
+}
+
+/** True once the first frame is drawn; false (noted in the trailer log) on an error. */
+private suspend fun firstFrame(p: ExoPlayer): Boolean = suspendCancellableCoroutine { c ->
+    val l = object : Player.Listener {
+        override fun onRenderedFirstFrame() { p.removeListener(this); if (c.isActive) c.resume(true) }
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            p.removeListener(this); Trailers.note("start failed: ${error.errorCodeName} ${error.cause?.message ?: ""}"); if (c.isActive) c.resume(false)
+        }
+    }
+    p.addListener(l)
+    c.invokeOnCancellation { p.removeListener(l) }
+}
+
+/**
+ * Settings > About > Trailer test: looks a known trailer up and plays each way found, without a picture and
+ * muted, for up to 20 s each, noting how far each gets. The log shows on screen.
+ */
+suspend fun trailerTest(ctx: android.content.Context) {
+    Trailers.log.clear()
+    Trailers.note("Mirror ${im.wills.mirror.update.Updater.version} · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
+    for ((type, id, name) in listOf(Triple("movie", 693134, "Dune: Part Two"), Triple("tv", 1399, "Game of Thrones"))) {
+        Trailers.note("— $name")
+        val list = Trailers.candidates(type, id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080)
+        for (src in list.take(4)) {
+            val p = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { buildTrailerPlayer(ctx, src).also { it.volume = 0f } }
+            var err: String? = null
+            val l = object : Player.Listener {
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { err = error.errorCodeName + " " + (error.cause?.message ?: "") }
+            }
+            p.addListener(l)
+            var t = 0
+            while (t < 200 && err == null && p.currentPosition < 15_000 && p.playbackState != Player.STATE_ENDED) { delay(100); t++ }
+            Trailers.note("${src.label}: " + (err?.let { "failed at ${p.currentPosition / 1000}s: $it" } ?: "played to ${p.currentPosition / 1000}s"))
+            p.release()
+        }
+    }
+    Trailers.note("Done.")
 }
 
 /** Trailer volume from Settings > Trailers > Sound. */
