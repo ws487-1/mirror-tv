@@ -1,5 +1,8 @@
 # Changelog
 
+## v26
+- Rotten Tomatoes chips use Rotten Tomatoes' own fresh tomato and rotten splat icons.
+
 ## v25
 - Rating chips with brand logos and colours: IMDb yellow badge, TMDB gradient logo, Rotten Tomatoes fresh tomato or rotten splat, Metacritic mark with the colour-coded Metascore.
 
