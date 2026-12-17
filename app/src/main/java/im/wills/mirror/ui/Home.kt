@@ -200,7 +200,8 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
     // Home's elements stay hidden under the greeting and fade in once its text has gone.
     // one shared fade for everything (the greeting drives it); with no greeting, all is simply there
-    val content = Modifier.graphicsLayer { alpha = if (greet == GreetPhase.Done && !Greeting.reveal.isRunning) 1f else Greeting.reveal.value }
+    // (the greeting's layer covers Home until it fades away, so Home itself needs no fade of its own)
+    val content = Modifier
 
     Box(Modifier.fillMaxSize()) {
         BlurBackdrop(img(shown.backdrop))

@@ -89,14 +89,16 @@ fun GreetingOverlay() {
         Greeting.showing = false
         // 1. the words fade; 2. the greeting layer hands over to Home's identical blurred backdrop;
         // 3. a beat of backdrop alone; 4. Home's elements (already loaded underneath) fade in.
+        // The greeting's own layer stays opaque on top of everything until the end, so nothing of Home can show
+        // early, whatever it is. Home is fully built and drawn underneath (its blurred backdrop is the same as this
+        // one); then this layer fades away, and everything on Home fades in together over the backdrop.
         textOut.animateTo(1f, tween(380, easing = CssEase))
-        layer.animateTo(0f, tween(200, easing = CssEase))
-        delay(260)
-        // Home must be built (under the greeting) before anything fades in; it nearly always is by now
+        delay(260) // a beat of backdrop alone
         withTimeoutOrNull(3000) { snapshotFlow { Greeting.prepared.value }.first { it } }
-        delay(120) // a frame or two for Home to draw what it just built
         Greeting.phase.value = GreetPhase.Reveal
-        Greeting.reveal.animateTo(1f, tween(600, easing = CssEase))
+        delay(250) // Home draws what it just built, under this layer
+        layer.animateTo(0f, tween(600, easing = CssEase))
+        Greeting.reveal.snapTo(1f)
         Greeting.phase.value = GreetPhase.Done
     }
 

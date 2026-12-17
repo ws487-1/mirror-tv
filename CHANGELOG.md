@@ -1,5 +1,8 @@
 # Changelog
 
+## v21
+- Greeting: the greeting's own backdrop now stays on top until the very end, with Home fully built and drawn underneath, then fades away so everything on Home (hero, clock, menu, posters, arrow) fades in together.
+
 ## v20
 - Cache: downloaded update files (about 49 MB each) were never deleted and made up most of the cache. They're now removed at every launch and before each download. A cache guard runs at launch and every hour: images stay capped at 80 MB (least recently used go first), and anything else over 40 MB is trimmed oldest first. Settings > Clear cache now shows and clears the whole cache folder.
 - Greeting: Home is built, invisibly, only once its titles, hero art, logo and first posters are decoded, so the single fade-in can't show the hero ahead of the rest.
