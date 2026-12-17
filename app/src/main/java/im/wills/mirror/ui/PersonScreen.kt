@@ -42,7 +42,19 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     var col by remember { mutableIntStateOf(0) }
     val rects = remember { HashMap<Int, Rect>() }
     val scope = rememberCoroutineScope()
-    val load: () -> Unit = { error = false; scope.launch { try { p = Tmdb.person(id) } catch (e: Exception) { error = true } } }
+    val load: () -> Unit = { error = false; scope.launch {
+        try {
+            val first = Tmdb.person(id)
+            p = first
+            // explicit-title check after the page is up; focus stays on the same title
+            val fine = Tmdb.refinePerson(first)
+            if (fine.credits.size != first.credits.size || fine.knownFor.size != first.knownFor.size) {
+                val focused = first.credits.getOrNull(col)?.key
+                p = fine
+                col = fine.credits.indexOfFirst { it.key == focused }.takeIf { it >= 0 } ?: col.coerceAtMost(maxOf(0, fine.credits.size - 1))
+            }
+        } catch (e: Exception) { if (p == null) error = true }
+    } }
     LaunchedEffect(Unit) { load() }
 
     val items = p?.credits ?: emptyList()

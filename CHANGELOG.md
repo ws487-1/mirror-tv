@@ -1,5 +1,8 @@
 # Changelog
 
+## v11 (fix)
+- Cast pages and Details open instantly again. v10 checked every title for explicit content before showing the page; now the page appears at once and explicit titles drop out a moment later, keeping focus where it was. List pages never wait more than 1.2 s for the check.
+
 ## v10 (round 10: trailer timing, drop-downs, content filters, fixes)
 - Fixed: cast members and More like this posters couldn't be opened. A normal press was being read as a hold; the hold now needs 350 ms and those rows treat a hold as a press.
 - Trailers: each place has its own start time (Off, Instant, 1 to 30 s): Home, Explore, Details and the More like this heroes (new). A trailer playing on Home or Explore carries on into the Details background when Details trailers are on. Sound: On, Quieter (50%) or Mute. Fixed trailers stopping after a few seconds (the video is now fetched in 3 MB pieces).

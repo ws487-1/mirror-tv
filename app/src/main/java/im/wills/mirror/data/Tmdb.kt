@@ -290,8 +290,8 @@ object Tmdb {
             seasons = if (seasons.isNotEmpty()) seasons else allSeasons,
             imdbId = d.optStr("imdb_id") ?: d.optJSONObject("external_ids")?.optStr("imdb_id"),
         )
-        val det2 = det.copy(similar = screen(det.similar))
-        val out = if (det2.similar.size < 8) det2.copy(similar = screen(moreLikeFallback(det2, type, det2.similar))) else det2
+        val det2 = det.copy(similar = quickScreen(det.similar))
+        val out = if (det2.similar.size < 8) det2.copy(similar = quickScreen(moreLikeFallback(det2, type, det2.similar))) else det2
         detailsCache["$type:$id"] = out
         if (out.logo != null) logoCache.putIfAbsent("$type:$id", Optional(out.logo))
         return out
@@ -516,9 +516,38 @@ object Tmdb {
         var out = items
         if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
         if (Settings.hideExplicit.value) out = coroutineScope {
-            out.mapIndexed { i, x -> async { x to (if (i < deep) explicit(x) else x.adult) } }.awaitAll().filter { !it.second }.map { it.first }
+            // checks run on in the background past the 1.2 s wait (their answers are kept for next time), so a slow
+            // network never holds a page back
+            val checks = out.mapIndexed { i, x -> if (i < deep && !x.adult && explicitCache[x.key] == null) scope.async { explicit(x) } else null }
+            val waited = kotlinx.coroutines.withTimeoutOrNull(1200) { checks.filterNotNull().awaitAll() }
+            out.filterIndexed { i, x -> !x.adult && explicitCache[x.key] != true && !(waited != null && checks[i]?.await() == true) }
         }
         return out
+    }
+
+    /** The instant part of [screen]: dates, TMDB's adult flag and titles already checked. No network. */
+    fun quickScreen(items: List<Item>, keepUnreleased: Boolean = false): List<Item> {
+        var out = items
+        if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
+        if (Settings.hideExplicit.value) out = out.filter { !it.adult && explicitCache[it.key] != true }
+        return out
+    }
+
+    /** More like this after the full check; runs after Details is on screen. */
+    suspend fun refineSimilar(d: Details): Details {
+        if (!Settings.hideExplicit.value) return d
+        val ok = screen(d.similar).mapTo(HashSet()) { it.key }
+        if (ok.size == d.similar.size) return d
+        val out = d.copy(similar = d.similar.filter { it.key in ok })
+        detailsCache["${d.item.type}:${d.item.id}"] = out
+        return out
+    }
+
+    /** A cast page's titles after the full check (the most popular 80); runs after the page is on screen. */
+    suspend fun refinePerson(p: Person): Person {
+        if (!Settings.hideExplicit.value) return p
+        val ok = screen((p.credits + p.knownFor).distinctBy { it.key }.sortedByDescending { it.popularity }, deep = 80).mapTo(HashSet()) { it.key }
+        return p.copy(credits = p.credits.filter { it.key in ok }, knownFor = p.knownFor.filter { it.key in ok })
     }
 
     /** Settings > Content changed: drop lists built with the old rules. */
@@ -575,7 +604,7 @@ object Tmdb {
             val self = ch != null && (Regex("^(self|himself|herself|themselves)\\b", RegexOption.IGNORE_CASE).containsMatchIn(ch) || ch.lowercase() == name.lowercase())
             all += C(n, role, talk, self, 10764 in ids)
         }
-        val okKeys = screen(all.map { it.item }.sortedByDescending { it.popularity }, deep = 80).mapTo(HashSet()) { it.key }
+        val okKeys = quickScreen(all.map { it.item }).mapTo(HashSet()) { it.key }
         all.retainAll { it.item.key in okKeys }
         val known = all.filter { !it.talk && it.role != "Self" }.sortedByDescending { it.item.popularity }.map { it.item }
         val withBd = known.filter { it.backdrop != null }

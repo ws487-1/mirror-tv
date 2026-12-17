@@ -126,7 +126,14 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 // decode the logo before showing, so the overview never shifts when it appears
                 img(x.logo)?.let { u -> runCatching { Images.logo(u) } }
                 d = x
-            } catch (e: Exception) { error = true }
+                // explicit-title check on More like this after the page is up (it sits below the fold)
+                val fine = Tmdb.refineSimilar(x)
+                if (fine !== x && d === x) {
+                    val focused = x.similar.getOrNull(moreCol)?.key
+                    d = fine
+                    moreCol = fine.similar.indexOfFirst { it.key == focused }.takeIf { it >= 0 } ?: moreCol.coerceAtMost(maxOf(0, fine.similar.size - 1))
+                }
+            } catch (e: Exception) { if (d == null) error = true }
         }
     }
     LaunchedEffect(Unit) { if (d == null) load() }
