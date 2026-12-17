@@ -609,6 +609,8 @@ object Tmdb {
     // ---------- People ----------
     private val personCache = lru<Int, Person>(24)
 
+    fun peekPerson(id: Int): Person? = personCache[id]
+
     suspend fun person(id: Int): Person {
         personCache[id]?.let { return it }
         val built = buildPerson(id)

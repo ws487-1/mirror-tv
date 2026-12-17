@@ -1,5 +1,9 @@
 # Changelog
 
+## v19
+- Greeting: after the words fade, only the blurred backdrop shows for a moment, then everything on Home (hero art, clock, menu, posters) fades in together. The hero art, its logo and the first page of posters are loaded during the greeting.
+- Cast pages: no black gap after the portrait lands. A page fetched ahead is complete from its first frame; one that arrives late fades in.
+
 ## v18
 - Settings is brighter: the blurred artwork behind it (like Explore and Search) instead of black, lighter descriptions and section names, a slightly brighter focus box.
 

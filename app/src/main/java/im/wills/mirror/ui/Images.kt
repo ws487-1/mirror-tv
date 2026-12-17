@@ -147,6 +147,12 @@ object Images {
         p.credits.take(10).forEach { c -> img(c.poster)?.let { u -> runCatching { loader.execute(posterRequest(u, (172 * k).toInt(), (258 * k).toInt())) } } }
     }
 
+    /** Decode a page of posters at the size a row draws them (canvas px), so they're in memory before they show. */
+    fun warmPosters(items: List<Item>, w: Float, h: Float) {
+        val k = Canvas.pxPerUnit
+        for (it in items) img(it.poster)?.let { u -> scope.launch { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }
+    }
+
     /** Fetch an episode still ahead of time: decoded into memory when [decode], otherwise only onto the disk. */
     suspend fun prefetchStill(url: String, wPx: Int, hPx: Int, decode: Boolean) {
         val r = posterRequest(url, wPx, hPx).newBuilder()

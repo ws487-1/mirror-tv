@@ -21,6 +21,8 @@ import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalTime
 
@@ -36,6 +38,8 @@ object Greeting {
     /** The text is fading out (skip pressed or time up). */
     val out = mutableStateOf(false)
     var showing = false
+    /** Home's elements (hero art, clock, menu, posters) all fade in together on this, after the greeting. */
+    val reveal = androidx.compose.animation.core.Animatable(0f)
 
     fun skip() { if (showing) out.value = true }
 
@@ -58,6 +62,8 @@ fun GreetingOverlay() {
         bg = img(first?.backdrop)
         bg?.let { u -> withTimeoutOrNull(1500) { runCatching { Images.backdrop(u) } } }
         ready = true
+        // while the words show: Home's hero art, logo and first page of posters, so everything is in memory when it fades in
+        Tmdb.peekHome()?.let { list -> list.firstOrNull()?.let { Images.warm(it) }; Images.warmPosters(list.take(14), POSTER_W, POSTER_H) }
     }
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
@@ -75,8 +81,10 @@ fun GreetingOverlay() {
         textOut.animateTo(1f, tween(380, easing = CssEase))
         layer.animateTo(0f, tween(200, easing = CssEase))
         delay(260)
+        // Home must have its titles before anything fades in (it nearly always has by now)
+        withTimeoutOrNull(3000) { snapshotFlow { Tmdb.peekHome() != null }.first { it } }
         Greeting.phase.value = GreetPhase.Reveal
-        delay(600)
+        Greeting.reveal.animateTo(1f, tween(560, easing = Ease))
         Greeting.phase.value = GreetPhase.Done
     }
 

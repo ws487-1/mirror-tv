@@ -41,16 +41,18 @@ import kotlin.math.abs
  */
 @Composable
 fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
-    var p by remember { mutableStateOf<Person?>(null) }
+    // fetched ahead when the cast photo was focused: the page is complete from its first frame
+    var p by remember { mutableStateOf(Tmdb.peekPerson(id)) }
+    // fetched late: the page fades in rather than popping
+    val pageA = remember { androidx.compose.animation.core.Animatable(if (p != null) 1f else 0f) }
+    LaunchedEffect(p != null) { if (p != null) pageA.animateTo(1f, androidx.compose.animation.core.tween(300, easing = CssEase)) }
     var error by remember { mutableStateOf(false) }
     var col by remember { mutableIntStateOf(0) }
     val rects = remember { HashMap<Int, Rect>() }
     val scope = rememberCoroutineScope()
     val load: () -> Unit = { error = false; scope.launch {
         try {
-            val first = Tmdb.person(id)
-            // not fetched ahead: let the photo finish travelling before the page builds, so the animation never stutters
-            if (nav.morph != null) withTimeoutOrNull(800) { snapshotFlow { nav.morph == null }.first { it } }
+            val first = p ?: Tmdb.person(id)
             p = first
             // explicit-title check after the page is up; focus stays on the same title
             val fine = Tmdb.refinePerson(first)
@@ -89,7 +91,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
             if (error) Loading(true, load)
             return@Box
         }
-        BlurBackdrop(img(person.backdrop))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA.value }) { BlurBackdrop(img(person.backdrop)) }
         Row(Modifier.offset(96.px, 84.px)) {
             Box(Modifier.size(440.px, 620.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
                 // the photo the cast list showed, so the morph lands on the very same picture
@@ -97,7 +99,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
                 if (u != null) AsyncImage(model = Images.posterRequest(u, 440.spx.toInt(), 620.spx.toInt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 else Box(Modifier.fillMaxSize().padding(18.px), contentAlignment = Alignment.BottomStart) { T(person.name, 22f, weight = 400, color = Ink60) }
             }
-            Column(Modifier.padding(start = 64.px, top = 6.px).widthIn(max = 1220.px)) {
+            Column(Modifier.padding(start = 64.px, top = 6.px).widthIn(max = 1220.px).graphicsLayer { alpha = pageA.value }) {
                 val years = listOf(person.born.take(4), person.died.take(4)).filter { it.isNotEmpty() }.joinToString(" to ")
                 T(listOf(person.department, years, person.place).filter { it.isNotEmpty() }.joinToString(" · "), 24f, weight = 400, color = Ink60, letterSpacingEm = .02f)
                 T(person.name, 88f, weight = 700, lineHeight = 1.05f, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
@@ -108,7 +110,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         if (items.isNotEmpty()) {
             Rail(
                 count = items.size, step = P_STEP, focus = c, per = 9, width = 1728f, height = 258f, pad = 22f,
-                modifier = Modifier.offset((96 - 22).px, (760 - 22).px),
+                modifier = Modifier.offset((96 - 22).px, (760 - 22).px).graphicsLayer { alpha = pageA.value },
             ) { i ->
                 Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
             }

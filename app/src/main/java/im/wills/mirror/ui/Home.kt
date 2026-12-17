@@ -43,8 +43,8 @@ private const val EDGE = 72f
 private const val ROW_Y = 824f
 // Round 7: the row pages, so a page must fill the width exactly: 11 posters with the 26.4 gap across 1776.
 private const val HOME_PER = 11
-private const val POSTER_W = (1920f - 2 * EDGE - (HOME_PER - 1) * 26.4f) / HOME_PER // ≈ 137.5
-private const val POSTER_H = POSTER_W * 1.5f
+internal const val POSTER_W = (1920f - 2 * EDGE - (HOME_PER - 1) * 26.4f) / HOME_PER // ≈ 137.5
+internal const val POSTER_H = POSTER_W * 1.5f
 private const val POSTER_STEP = POSTER_W + 26.4f
 
 private class MenuEntry(val id: String, val label: String)
@@ -194,8 +194,8 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
 
     // Home's elements stay hidden under the greeting and fade in once its text has gone.
-    val reveal by animateFloatAsState(if (greet == GreetPhase.Hold) 0f else 1f, tween(if (greet == GreetPhase.Hold) 0 else 520, easing = Ease), label = "reveal")
-    val content = Modifier.graphicsLayer { alpha = reveal }
+    // one shared fade for everything (the greeting drives it); with no greeting, all is simply there
+    val content = Modifier.graphicsLayer { alpha = if (greet == GreetPhase.Done && !Greeting.reveal.isRunning) 1f else Greeting.reveal.value }
 
     Box(Modifier.fillMaxSize()) {
         BlurBackdrop(img(shown.backdrop))
