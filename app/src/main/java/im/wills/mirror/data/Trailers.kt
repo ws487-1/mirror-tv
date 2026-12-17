@@ -1,0 +1,165 @@
+package im.wills.mirror.data
+
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Trailers (round 9). TMDB names each title's trailer by its YouTube id; Mirror asks YouTube's player API for the
+ * stream files the way the apps on Apple Vision Pro do (the same route Nuvio takes), and plays the separate video
+ * and audio files in Media3 itself, so there is no YouTube player, logo or overlay. The tallest video the box can
+ * decode (up to 4K, or 1080p by setting) without HDR is picked; when there are no separate files, the HLS or
+ * combined file is used instead.
+ *
+ * Written for Mirror; it shares no code with Nuvio.
+ */
+object Trailers {
+    /** What to play: a video file and an audio file to merge, or one stream (HLS or combined) with [audio] null. */
+    class Source(val video: String, val audio: String?, val hls: Boolean, val height: Int, val userAgent: String)
+
+    private const val WEB_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    // the public key the YouTube website itself sends; used when the watch page can't be read
+    private const val PUBLIC_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
+
+    private class Client(val name: String, val id: String, val version: String, val ua: String, val extra: Map<String, Any>)
+    private val CLIENTS = listOf(
+        Client("VISIONOS", "101", "1.02", WEB_UA, mapOf("deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1", "osName" to "visionOS", "osVersion" to "26.5.23O471")),
+        Client("IOS", "5", "20.10.1", "com.google.ios.youtube/20.10.1 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)",
+            mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "17.4.0.21E219")),
+    )
+
+    private val keys = ConcurrentHashMap<String, String>() // title -> YouTube id ("" = none)
+    private val sources = object : LinkedHashMap<String, Pair<Long, Source?>>(16, .75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, Source?>>) = size > 40
+    }
+    private val lock = Mutex()
+    private var apiKey: String? = null
+    private var visitor: String? = null
+    private var configAt = 0L
+
+    /** TMDB's best trailer for a title: official YouTube trailers first, then teasers. */
+    suspend fun youtubeKey(type: String, id: Int): String? {
+        val k = "$type:$id"
+        keys[k]?.let { return it.ifEmpty { null } }
+        val list = runCatching { Tmdb.get("/$type/$id/videos", mapOf("language" to "en-US")) }.getOrNull()?.optJSONArray("results") ?: return null
+        val vids = ArrayList<JSONObject>()
+        list.forEachObj { if (it.optString("site") == "YouTube" && it.optString("key").isNotEmpty()) vids += it }
+        val best = vids.sortedWith(compareBy(
+            { if (it.optString("type") == "Trailer") 0 else if (it.optString("type") == "Teaser") 1 else 2 },
+            { if (it.optBoolean("official")) 0 else 1 },
+            { -(it.optInt("size")) },
+        )).firstOrNull { it.optString("type") in setOf("Trailer", "Teaser") }
+        val key = best?.optString("key") ?: ""
+        keys[k] = key
+        return key.ifEmpty { null }
+    }
+
+    /** The trailer for a title, ready to play (null when there isn't one or it can't be fetched). */
+    suspend fun source(type: String, id: Int, maxHeight: Int): Source? {
+        val key = youtubeKey(type, id) ?: return null
+        val ck = "$key:$maxHeight"
+        synchronized(sources) { sources[ck] }?.let { (at, s) -> if (System.currentTimeMillis() - at < 3 * 3600_000L) return s }
+        val s = withContext(Dispatchers.IO) { runCatching { resolve(key, maxHeight) }.getOrNull() }
+        synchronized(sources) { sources[ck] = System.currentTimeMillis() to s }
+        return s
+    }
+
+    private suspend fun config() = lock.withLock {
+        if (apiKey != null && System.currentTimeMillis() - configAt < 3600_000L) return@withLock
+        val html = runCatching {
+            Tmdb.http.newCall(Request.Builder().url("https://www.youtube.com/?hl=en").header("User-Agent", WEB_UA)
+                .header("Accept-Language", "en-US,en;q=0.9").build()).execute().use { it.body.string() }
+        }.getOrNull() ?: ""
+        apiKey = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(html)?.groupValues?.get(1) ?: PUBLIC_KEY
+        visitor = Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)
+        configAt = System.currentTimeMillis()
+    }
+
+    private suspend fun resolve(videoId: String, maxHeight: Int): Source? {
+        config()
+        for (c in CLIENTS) {
+            val res = runCatching { player(videoId, c) }.getOrNull() ?: continue
+            val sd = res.optJSONObject("streamingData") ?: continue
+            pick(sd, maxHeight, c)?.let { return it }
+        }
+        return null
+    }
+
+    private fun player(videoId: String, c: Client): JSONObject {
+        val ctx = JSONObject().put("clientName", c.name).put("clientVersion", c.version).put("hl", "en").put("gl", "US")
+        c.extra.forEach { (k, v) -> ctx.put(k, v) }
+        val body = JSONObject()
+            .put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
+            .put("context", JSONObject().put("client", ctx))
+            .put("playbackContext", JSONObject().put("contentPlaybackContext", JSONObject().put("html5Preference", "HTML5_PREF_WANTS")))
+        val req = Request.Builder().url("https://www.youtube.com/youtubei/v1/player?key=$apiKey&prettyPrint=false")
+            .header("User-Agent", c.ua).header("Origin", "https://www.youtube.com")
+            .header("X-YouTube-Client-Name", c.id).header("X-YouTube-Client-Version", c.version)
+            .apply { visitor?.let { header("X-Goog-Visitor-Id", it) } }
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        Tmdb.http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw RuntimeException("player ${r.code}")
+            return JSONObject(r.body.string())
+        }
+    }
+
+    private class Fmt(val url: String, val mime: String, val codec: String, val height: Int, val width: Int, val bitrate: Int, val hdr: Boolean, val audio: Boolean, val fps: Int)
+
+    private fun parse(a: JSONArray?): List<Fmt> {
+        val out = ArrayList<Fmt>()
+        a?.forEachObj { f ->
+            val url = f.optStr("url") ?: return@forEachObj // ciphered files need the web player's code: skipped
+            val mt = f.optString("mimeType") // video/mp4; codecs="avc1.640028"
+            val mime = mt.substringBefore(";").trim()
+            val codec = Regex("codecs=\"([^\"]+)\"").find(mt)?.groupValues?.get(1) ?: ""
+            val tc = f.optJSONObject("colorInfo")?.optString("transferCharacteristics") ?: ""
+            val hdr = "HDR" in f.optString("qualityLabel") || tc.contains("SMPTEST2084") || tc.contains("ARIB")
+            out += Fmt(url, mime, codec, f.optInt("height"), f.optInt("width"), f.optInt("bitrate"), hdr, mime.startsWith("audio/"), f.optInt("fps", 30))
+        }
+        return out
+    }
+
+    private fun pick(sd: JSONObject, maxHeight: Int, c: Client): Source? {
+        val adaptive = parse(sd.optJSONArray("adaptiveFormats"))
+        val videos = adaptive.filter { !it.audio && !it.hdr && it.height in 1..maxHeight && decodable(it) }
+        // tallest first; at the same height H.264, then VP9, then AV1 (lighter for TV boxes), then bitrate
+        val v = videos.sortedWith(compareBy({ -it.height }, { codecRank(it.codec) }, { -it.bitrate })).firstOrNull()
+        val audios = adaptive.filter { it.audio }
+        val a = audios.filter { it.mime == "audio/mp4" }.maxByOrNull { it.bitrate } ?: audios.maxByOrNull { it.bitrate }
+        if (v != null && a != null) return Source(v.url, a.url, false, v.height, c.ua)
+        sd.optStr("hlsManifestUrl")?.let { return Source(it, null, true, 0, c.ua) }
+        val muxed = parse(sd.optJSONArray("formats")).maxByOrNull { it.height } ?: return null
+        return Source(muxed.url, null, false, muxed.height, c.ua)
+    }
+
+    private fun codecRank(c: String) = when {
+        c.startsWith("avc1") -> 0
+        c.startsWith("vp9") || c.startsWith("vp09") -> 1
+        c.startsWith("av01") -> 2
+        else -> 3
+    }
+
+    private val decoders by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS) }
+
+    /** The box has a decoder for this codec at this size (so 4K VP9 is only picked where it can play). */
+    private fun decodable(f: Fmt): Boolean {
+        val mime = when {
+            f.codec.startsWith("avc1") -> MediaFormat.MIMETYPE_VIDEO_AVC
+            f.codec.startsWith("vp9") || f.codec.startsWith("vp09") -> MediaFormat.MIMETYPE_VIDEO_VP9
+            f.codec.startsWith("av01") -> MediaFormat.MIMETYPE_VIDEO_AV1
+            else -> return false
+        }
+        val fmt = MediaFormat.createVideoFormat(mime, maxOf(1, f.width), maxOf(1, f.height))
+        fmt.setInteger(MediaFormat.KEY_FRAME_RATE, f.fps)
+        return runCatching { decoders.findDecoderForFormat(fmt) != null }.getOrDefault(false)
+    }
+}

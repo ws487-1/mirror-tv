@@ -51,6 +51,16 @@ object Settings {
     val playerClock = p("playerClock", true)
     val subSize = p("subSize", 1)
 
+    // Trailers
+    val trailersHome = p("trailersHome", true)
+    val trailersExplore = p("trailersExplore", true)
+    val trailersDetails = p("trailersDetails", true)
+    /** Seconds of rest on a title before its trailer starts; 0 = as soon as it's ready. */
+    val trailerDelay = p("trailerDelay", 3)
+    val trailerMuted = p("trailerMuted", false)
+    /** 2160 (4K where the box can decode it) or 1080. */
+    val trailerQuality = p("trailerQuality", 2160)
+
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v9 (round 9: trailers)
+- Trailers on Home (while focus rests on a poster), Explore and the Details background. After the delay set in Settings the trailer fades in over the artwork, the hero's logo fades out, and at the end it fades back to the artwork. If no trailer can play, the artwork simply stays.
+- Source: the trailer TMDB lists for the title (YouTube), played directly by Mirror's own player with no YouTube player, logo or overlay. The tallest non-HDR video the box can decode is picked, up to 4K, or 1080p by setting.
+- Settings > Trailers: on Home, on Explore, on Details; start after (Instant, or 1 to 30 seconds); sound on or muted; quality 4K or 1080p.
+
 ## v8 (round 8: Settings, player polish, speed, Episodes fixes)
 - Episodes: fixed the freeze and crash on very long seasons (Doraemon): only the rows near focus exist, and seasons are parsed off the main thread. Holding Left/Right flicks straight through seasons without stalling; the season names slide faster; the current season loads first, its neighbours after.
 - Settings: redesigned with sections (Appearance, Playback, Sounds, Addons, Data, Profile, About) and new options: greeting on/off, title logos on artwork, Home artwork timing (off, 5 s to 60 s), IMDb ratings on/off, episode details, player (ExoPlayer, libVLC, External, with the external app chosen once and remembered), play the first source, try the next source after 5 s to 1 min, clock in the player, subtitle size, sounds (Normal, Quiet, Off), clear image cache, delete watch progress, Library or all data (each asks first). The outline highlight is now always on.

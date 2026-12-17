@@ -49,6 +49,7 @@ private val ON_OFF = listOf(true to "On", false to "Off")
 private val SHUFFLE = listOf(0 to "Off") + (5..60 step 5).map { it to "$it s" }
 private val NEXT_AFTER = listOf(0 to "Off") + (5..60 step 5).map { it to if (it == 60) "1 min" else "$it s" }
 private val PLAYERS = listOf("exo" to "ExoPlayer", "vlc" to "libVLC", "external" to "External")
+private val TRAILER_DELAY = listOf(0 to "Instant") + (1..30).map { it to "$it s" }
 private val SOUNDS = listOf("normal" to "Normal", "quiet" to "Quiet", "off" to "Off")
 private val SUBS = listOf(0 to "Small", 1 to "Medium", 2 to "Large")
 
@@ -118,6 +119,14 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
             add(choice("subSize", "Subtitle size", "", Settings.subSize, SUBS))
         },
+        "Trailers" to listOf(
+            choice("trailersHome", "On Home", "Plays in the artwork while focus rests on a poster.", Settings.trailersHome, ON_OFF),
+            choice("trailersExplore", "On Explore", "Plays in the artwork beside the posters.", Settings.trailersExplore, ON_OFF),
+            choice("trailersDetails", "On Details", "Plays behind the overview.", Settings.trailersDetails, ON_OFF),
+            choice("trailerDelay", "Start after", "How long focus rests on a title before its trailer starts.", Settings.trailerDelay, TRAILER_DELAY),
+            choice("trailerMuted", "Sound", "", Settings.trailerMuted, listOf(false to "On", true to "Muted")),
+            choice("trailerQuality", "Quality", "4K where the box can play it, otherwise the best it can. 1080p uses less data and memory.", Settings.trailerQuality, listOf(2160 to "4K", 1080 to "1080p")),
+        ),
         "Sounds" to listOf(
             choice("sounds", "Navigation sounds", "Normal is full volume, Quiet is half.", Settings.sounds, SOUNDS) { im.wills.mirror.Sound.play(force = it != "off") },
         ),

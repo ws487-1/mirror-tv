@@ -200,7 +200,13 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     Box(Modifier.fillMaxSize()) {
         BlurBackdrop(img(shown.backdrop))
 
-        Box(content) { ArtCard(shown, CARD_RECT, art, hideLogo = nav.logoHeld(entry)) }
+        // Settings > Trailers on Home: only while focus rests on a poster (never during the artwork slideshow)
+        var trailerOn by remember { mutableStateOf(false) }
+        val trailerActive = im.wills.mirror.data.Settings.trailersHome.value && inRail && greet == GreetPhase.Done && nav.top === entry
+        Box(content) {
+            ArtCard(shown, CARD_RECT, art, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn,
+                video = { TrailerLayer(shown, trailerActive, onPlaying = { trailerOn = it }) })
+        }
 
         // Clock, date and menu: one column beside the art, one poster gap from it. Its left edge is fixed, so a wider
         // digit in the time never shifts it.
