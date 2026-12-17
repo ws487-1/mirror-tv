@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
             else -> return super.dispatchKeyEvent(event)
         }
         val n = nav ?: return true
-        // OK fires on release, or as LongOk once held for 100 ms (open the source list yourself)
+        // OK fires on release, or as LongOk once held for 350 ms (open the source list yourself). 100 ms was shorter
+        // than an ordinary press on most remotes, so ordinary presses were read as holds.
         if (k == Key.Ok) {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount == 0) {
@@ -123,5 +124,5 @@ class MainActivity : ComponentActivity() {
         if ((writes > 0 || k == Key.Back) && n.top.screen !is Screen.Player) Sound.play()
     }
 
-    companion object { const val LONG_OK_MS = 100L }
+    companion object { const val LONG_OK_MS = 350L }
 }

@@ -216,6 +216,7 @@ class Nav(private val scope: CoroutineScope) {
 
     fun open(item: Item, snap: CardSnap?, card: Boolean = true) {
         val t = top
+        TrailerHandoff.opening = item.key // a trailer playing in this title's hero carries on into its Details page
         if (fly != null || busy || t.leaving || (t.screen is Screen.Details && t.phase != Phase.Open)) return
         val url = img(item.backdrop ?: item.poster)
         busy = true

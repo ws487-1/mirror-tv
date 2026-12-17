@@ -230,6 +230,8 @@ fun ArtCard(
     res: String = "original",
     /** Drawn over the artwork, under the logo: the trailer. */
     video: (@Composable () -> Unit)? = null,
+    /** Settings > Title logos for the place this card is in. */
+    logos: Boolean = true,
     /** The trailer is showing: the logo fades out (and back in when it ends). */
     fadeLogo: Boolean = false,
 ) {
@@ -254,7 +256,7 @@ fun ArtCard(
             Crossfade(img(item.poster), Modifier.align(Alignment.TopEnd).size((rect.h * 2 / 3).px, rect.h.px).graphicsLayer { alpha = .85f })
         }
         val lg = logo
-        if (!showLogo || !im.wills.mirror.data.Settings.logos.value) { state.logo = null; state.text = null }
+        if (!showLogo || !logos) { state.logo = null; state.text = null }
         else Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else logoFade }) {
             if (lg != null) {
                 state.text = null

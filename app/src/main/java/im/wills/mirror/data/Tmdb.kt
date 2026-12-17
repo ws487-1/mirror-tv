@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -37,6 +38,10 @@ data class Item(
     val genres: List<String>,
     val genreIds: List<Int>,
     val popularity: Double = 0.0,
+    /** Full release / first-air date (yyyy-mm-dd), "" when TMDB has none. */
+    val release: String = "",
+    /** TMDB's own adult (pornography) flag. */
+    val adult: Boolean = false,
     /** Search results: a person (profile in poster). */
     val isPerson: Boolean = false,
 ) {
@@ -93,7 +98,7 @@ object Tmdb {
     /** Memory is low: drop the JSON kept for revisits (the disk-cached images stay). */
     fun trim() { cache.clear() }
 
-    suspend fun get(path: String, params: Map<String, String> = emptyMap()): JSONObject {
+    suspend fun get(path: String, params: Map<String, String> = emptyMap(), store: Boolean = true): JSONObject {
         val b = (API + path).toHttpUrl().newBuilder()
         if (!isV4) b.addQueryParameter("api_key", TMDB_KEY)
         b.addQueryParameter("language", "en-GB")
@@ -101,6 +106,13 @@ object Tmdb {
         for ((k, v) in params) b.setQueryParameter(k, v)
         val url = b.build()
         val key = url.toString()
+        if (!store) return withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url).apply { if (isV4) header("Authorization", "Bearer $TMDB_KEY") }.build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw RuntimeException("TMDB ${r.code}")
+                JSONObject(r.body.string())
+            }
+        }
         val d = synchronized(cache) { cache.getOrPut(key) {
             scope.async {
                 val req = Request.Builder().url(url).apply { if (isV4) header("Authorization", "Bearer $TMDB_KEY") }.build()
@@ -147,6 +159,8 @@ object Tmdb {
             genres = if (genres != null) ids.mapNotNull { genres[it] }.take(3) else emptyList(),
             genreIds = ids,
             popularity = x.optDouble("popularity", 0.0).let { if (it.isNaN()) 0.0 else it },
+            release = x.optStr("release_date") ?: x.optStr("first_air_date") ?: "",
+            adult = x.optBoolean("adult", false),
         )
     }
 
@@ -179,8 +193,9 @@ object Tmdb {
                 out += it
             }
         }
-        homeCache = out
-        return out
+        val shown = screen(out)
+        homeCache = shown
+        return shown
     }
 
     // Title logo (transparent PNG): English first, then highest vote, no SVG. null when TMDB has none.
@@ -275,7 +290,8 @@ object Tmdb {
             seasons = if (seasons.isNotEmpty()) seasons else allSeasons,
             imdbId = d.optStr("imdb_id") ?: d.optJSONObject("external_ids")?.optStr("imdb_id"),
         )
-        val out = if (det.similar.size < 8) det.copy(similar = moreLikeFallback(det, type, det.similar)) else det
+        val det2 = det.copy(similar = screen(det.similar))
+        val out = if (det2.similar.size < 8) det2.copy(similar = screen(moreLikeFallback(det2, type, det2.similar))) else det2
         detailsCache["$type:$id"] = out
         if (out.logo != null) logoCache.putIfAbsent("$type:$id", Optional(out.logo))
         return out
@@ -383,7 +399,7 @@ object Tmdb {
         val d = get(def.path, def.params + ("page" to page.toString()))
         val items = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
-        return RowPage(items, page, minOf(d.optInt("total_pages", 1), 20))
+        return RowPage(screen(items, keepUnreleased = def.id == "upcoming"), page, minOf(d.optInt("total_pages", 1), 20))
     }
 
 
@@ -453,6 +469,61 @@ object Tmdb {
         return inf
     }
 
+    // ---------- Content filters (Settings > Content) ----------
+    // Explicit = films known for real or near-pornographic sex, not ordinary R / 18 films. A title counts when:
+    //  - TMDB marks it adult (pornography; TMDB already leaves these out of lists, this catches the rest), or
+    //  - its US certification is NC-17 or X, or its UK one is R18, or its French theatrical one is 18, or
+    //  - TMDB tags it "softcore" or "unsimulated sex".
+    // Series only use the adult flag and the two tags (TV ratings don't separate sex from violence).
+    private val explicitCache = lru<String, Boolean>(4000)
+    private val explicitGate = kotlinx.coroutines.sync.Semaphore(8)
+    private val EXPLICIT_TAGS = setOf(155477, 282903)
+
+    suspend fun explicit(it: Item): Boolean {
+        if (it.adult) return true
+        if (it.isPerson) return false
+        explicitCache[it.key]?.let { v -> return v }
+        val d = runCatching {
+            explicitGate.withPermit {
+                if (it.type == "movie") get("/movie/${it.id}", mapOf("append_to_response" to "release_dates,keywords"), store = false)
+                else get("/tv/${it.id}/keywords", store = false)
+            }
+        }.getOrNull() ?: return false
+        var bad = d.optBoolean("adult", false)
+        val kw = d.optJSONObject("keywords")?.optJSONArray("keywords") ?: d.optJSONArray("results")
+        kw?.forEachObj { k -> if (k.optInt("id") in EXPLICIT_TAGS) bad = true }
+        d.optJSONObject("release_dates")?.optJSONArray("results")?.forEachObj { c ->
+            val country = c.optString("iso_3166_1")
+            c.optJSONArray("release_dates")?.forEachObj { r ->
+                val cert = r.optString("certification").trim().uppercase()
+                when {
+                    country == "US" && (cert == "NC-17" || cert == "X") -> bad = true
+                    country == "GB" && cert == "R18" -> bad = true
+                    country == "FR" && cert == "18" && r.optInt("type") == 3 -> bad = true
+                }
+            }
+        }
+        explicitCache[it.key] = bad
+        return bad
+    }
+
+    /** Not out yet: no date, or a date after today. */
+    fun unreleased(it: Item): Boolean = !it.isPerson && (it.release.isEmpty() || it.release > java.time.LocalDate.now().toString())
+
+    /** Applies Settings > Content to a list. keepUnreleased: Explore's Upcoming list. */
+    /** deep: how many items get the full explicit check; the rest only TMDB's adult flag (long filmographies). */
+    suspend fun screen(items: List<Item>, keepUnreleased: Boolean = false, deep: Int = 60): List<Item> {
+        var out = items
+        if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
+        if (Settings.hideExplicit.value) out = coroutineScope {
+            out.mapIndexed { i, x -> async { x to (if (i < deep) explicit(x) else x.adult) } }.awaitAll().filter { !it.second }.map { it.first }
+        }
+        return out
+    }
+
+    /** Settings > Content changed: drop lists built with the old rules. */
+    fun contentChanged() { homeCache = null; detailsCache.clear(); synchronized(cache) { cache.clear() } }
+
     // ---------- Search ----------
     suspend fun search(q: String): List<Item> {
         val g = genres()
@@ -469,7 +540,7 @@ object Tmdb {
                 }
             } else if ((mt == "movie" || mt == "tv") && x.optStr("poster_path") != null) out += normalize(x, mt, g)
         }
-        return out
+        return screen(out)
     }
 
     suspend fun trendingAll(): List<Item> {
@@ -477,7 +548,7 @@ object Tmdb {
         val d = get("/trending/all/week")
         val out = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, null)) out += normalize(x, x.optStr("media_type"), g) }
-        return out
+        return screen(out)
     }
 
     // ---------- People ----------
@@ -504,6 +575,8 @@ object Tmdb {
             val self = ch != null && (Regex("^(self|himself|herself|themselves)\\b", RegexOption.IGNORE_CASE).containsMatchIn(ch) || ch.lowercase() == name.lowercase())
             all += C(n, role, talk, self, 10764 in ids)
         }
+        val okKeys = screen(all.map { it.item }.sortedByDescending { it.popularity }, deep = 80).mapTo(HashSet()) { it.key }
+        all.retainAll { it.item.key in okKeys }
         val known = all.filter { !it.talk && it.role != "Self" }.sortedByDescending { it.item.popularity }.map { it.item }
         val withBd = known.filter { it.backdrop != null }
         return Person(

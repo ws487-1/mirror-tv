@@ -1,5 +1,11 @@
 # Changelog
 
+## v10 (round 10: trailer timing, drop-downs, content filters, fixes)
+- Fixed: cast members and More like this posters couldn't be opened. A normal press was being read as a hold; the hold now needs 350 ms and those rows treat a hold as a press.
+- Trailers: each place has its own start time (Off, Instant, 1 to 30 s): Home, Explore, Details and the More like this heroes (new). A trailer playing on Home or Explore carries on into the Details background when Details trailers are on. Sound: On, Quieter (50%) or Mute. Fixed trailers stopping after a few seconds (the video is now fetched in 3 MB pieces).
+- Settings: Title logos is a drop-down with Home, Explore and Details each on or off; with Details off, Details shows the title as text. Player is a drop-down (ExoPlayer, libVLC, External); External opens Android's own app chooser and remembers the pick.
+- New Content section: Explicit titles (hidden by default; R-rated films still show) and Unreleased titles (shown by default; Explore's Upcoming always shows them). Details marks titles that aren't out yet ("Coming 15 Dec 2027", button "Not out yet").
+
 ## v9 (round 9: trailers)
 - Trailers on Home (while focus rests on a poster), Explore and the Details background. After the delay set in Settings the trailer fades in over the artwork, the hero's logo fades out, and at the end it fades back to the artwork. If no trailer can play, the artwork simply stays.
 - Source: the trailer TMDB lists for the title (YouTube), played directly by Mirror's own player with no YouTube player, logo or overlay. The tallest non-HDR video the box can decode is picked, up to 4K, or 1080p by setting.

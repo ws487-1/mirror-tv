@@ -29,8 +29,6 @@ object Settings {
     private fun <T> p(key: String, d: T) = Pref(key, d).also { all += it }
 
     // Appearance
-    /** Logos drawn over artwork (Home, Explore, Details, the expand animation). Off: artwork only. */
-    val logos = p("logos", true)
     val greeting = p("greeting", true)
     /** Seconds each Home artwork stays before the next; 0 = no shuffle (stays on the first). */
     val shuffle = p("shuffle", 15)
@@ -51,15 +49,25 @@ object Settings {
     val playerClock = p("playerClock", true)
     val subSize = p("subSize", 1)
 
-    // Trailers
-    val trailersHome = p("trailersHome", true)
-    val trailersExplore = p("trailersExplore", true)
-    val trailersDetails = p("trailersDetails", true)
-    /** Seconds of rest on a title before its trailer starts; 0 = as soon as it's ready. */
-    val trailerDelay = p("trailerDelay", 3)
-    val trailerMuted = p("trailerMuted", false)
+    // Trailers: per place, seconds of rest before the trailer starts (-1 = off, 0 = as soon as it's ready)
+    val trailerHome = p("trailerHome", 3)
+    val trailerExplore = p("trailerExplore", 3)
+    val trailerDetails = p("trailerDetails", 3)
+    val trailerMore = p("trailerMore", 3)
+    /** "on", "quiet" (50%) or "mute". */
+    val trailerSound = p("trailerSound", "on")
     /** 2160 (4K where the box can decode it) or 1080. */
     val trailerQuality = p("trailerQuality", 2160)
+
+    // Title logos over artwork, per place (Details falls back to the title as text)
+    val logosHome = p("logosHome", true)
+    val logosExplore = p("logosExplore", true)
+    val logosDetails = p("logosDetails", true)
+
+    /** Hide explicit titles (see Tmdb.explicit for what counts). */
+    val hideExplicit = p("hideExplicit", true)
+    /** Hide titles that aren't out yet (Explore's Upcoming list still shows them). */
+    val hideUnreleased = p("hideUnreleased", false)
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

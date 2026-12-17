@@ -45,69 +45,72 @@ import kotlin.coroutines.resume
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun TrailerLayer(item: Item?, active: Boolean, modifier: Modifier = Modifier, onPlaying: (Boolean) -> Unit = {}) {
+fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifier = Modifier, onPlaying: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val report by rememberUpdatedState(onPlaying)
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var playingKey by remember { mutableStateOf<String?>(null) }
     val alpha = remember { Animatable(0f) }
     val played = remember { HashSet<String>() }
 
-    LaunchedEffect(item?.key, active) {
-        // whatever was playing fades away first
-        player?.let { old -> report(false); alpha.animateTo(0f, tween(350, easing = CssEase)); old.release(); if (player === old) player = null }
+    LaunchedEffect(item?.key, active, startAfter) {
+        // Leaving with a trailer on screen: if it's going on into the Details page of the same title (Settings >
+        // Trailers > On Details), hand the player over so it carries on instead of starting again. Otherwise fade away.
+        player?.let { old ->
+            report(false)
+            val k = playingKey
+            if (!active && k != null && Settings.trailerDetails.value >= 0 && TrailerHandoff.wanted(k)) {
+                player = null; playingKey = null
+                TrailerHandoff.offer(k, old)
+            } else {
+                alpha.animateTo(0f, tween(350, easing = CssEase)); old.release(); if (player === old) player = null
+            }
+        }
         alpha.snapTo(0f)
         val it = item ?: return@LaunchedEffect
-        if (!active || it.key in played) return@LaunchedEffect
-        delay(Settings.trailerDelay.value * 1000L)
-        val src = Trailers.source(it.type, it.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080) ?: return@LaunchedEffect
-        val http = DefaultHttpDataSource.Factory().setUserAgent(src.userAgent).setAllowCrossProtocolRedirects(true)
-        val ms = when {
-            src.hls -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.video))
-            src.audio != null -> MergingMediaSource(
-                ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.video)),
-                ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.audio)),
-            )
-            else -> ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.video))
-        }
-        // small buffers: a trailer runs beside the rest of the app on boxes with 1.5-2 GB of RAM
-        val load = DefaultLoadControl.Builder().setBufferDurationsMs(6_000, 15_000, 1_500, 3_000)
-            .setTargetBufferBytes(32 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()
-        val p = ExoPlayer.Builder(ctx).setLoadControl(load).build()
-        p.volume = if (Settings.trailerMuted.value) 0f else 1f
-        p.setMediaSource(ms)
-        p.prepare()
-        p.playWhenReady = true
-        player = p
-        run {
-            // first frame: fade in over the artwork
-            val started = suspendCancellableCoroutine { c ->
-                val l = object : Player.Listener {
-                    override fun onRenderedFirstFrame() { p.removeListener(this); if (c.isActive) c.resume(true) }
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(false) }
-                }
-                p.addListener(l)
-                c.invokeOnCancellation { p.removeListener(l) }
-            }
-            if (!started) { p.release(); if (player === p) player = null; return@LaunchedEffect }
-            played += it.key
+        if (!active || startAfter < 0 || it.key in played) return@LaunchedEffect
+        // carried on from the hero the title was opened from
+        TrailerHandoff.take(it.key)?.let { p ->
+            player = p; playingKey = it.key; played += it.key
             report(true)
-            alpha.animateTo(1f, tween(700, easing = CssEase))
-            // the end: fade back to the artwork
-            suspendCancellableCoroutine { c ->
-                val l = object : Player.Listener {
-                    override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_ENDED) { p.removeListener(this); if (c.isActive) c.resume(Unit) } }
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(Unit) }
-                }
-                p.addListener(l)
-                c.invokeOnCancellation { p.removeListener(l) }
-            }
+            alpha.animateTo(1f, tween(450, easing = CssEase))
+            if (p.playbackState != Player.STATE_ENDED) awaitEnd(p)
             report(false)
             alpha.animateTo(0f, tween(800, easing = CssEase))
-            p.release(); if (player === p) player = null
+            p.release(); if (player === p) { player = null; playingKey = null }
+            return@LaunchedEffect
         }
+        delay(startAfter * 1000L)
+        val src = Trailers.source(it.type, it.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080) ?: return@LaunchedEffect
+        val p = buildTrailerPlayer(ctx, src)
+        player = p; playingKey = it.key
+        // first frame: fade in over the artwork
+        val started = suspendCancellableCoroutine { c ->
+            val l = object : Player.Listener {
+                override fun onRenderedFirstFrame() { p.removeListener(this); if (c.isActive) c.resume(true) }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(false) }
+            }
+            p.addListener(l)
+            c.invokeOnCancellation { p.removeListener(l) }
+        }
+        if (!started) { p.release(); if (player === p) { player = null; playingKey = null }; return@LaunchedEffect }
+        played += it.key
+        report(true)
+        alpha.animateTo(1f, tween(700, easing = CssEase))
+        awaitEnd(p)
+        // the end (or a stream that gave up): fade back to the artwork
+        report(false)
+        alpha.animateTo(0f, tween(800, easing = CssEase))
+        p.release(); if (player === p) { player = null; playingKey = null }
         // if this run is cancelled part way (focus moved on), the player is left for the next run to fade out
     }
-    DisposableEffect(Unit) { onDispose { player?.release(); player = null; report(false) } }
+    DisposableEffect(Unit) {
+        onDispose {
+            val k = playingKey; val p = player
+            if (p != null && k != null && Settings.trailerDetails.value >= 0 && TrailerHandoff.wanted(k)) TrailerHandoff.offer(k, p) else p?.release()
+            player = null; report(false)
+        }
+    }
 
     val p = player ?: return
     // the 16:9 picture covers the area (cropped at the edges if the shape differs)
@@ -118,4 +121,127 @@ fun TrailerLayer(item: Item?, active: Boolean, modifier: Modifier = Modifier, on
             AndroidView(factory = { c -> TextureView(c).also { p.setVideoTextureView(it) } }, modifier = m)
         }
     }
+}
+
+private suspend fun awaitEnd(p: ExoPlayer) = suspendCancellableCoroutine { c ->
+    val l = object : Player.Listener {
+        override fun onPlaybackStateChanged(s: Int) { if (s == Player.STATE_ENDED) { p.removeListener(this); if (c.isActive) c.resume(Unit) } }
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) { p.removeListener(this); if (c.isActive) c.resume(Unit) }
+    }
+    p.addListener(l)
+    c.invokeOnCancellation { p.removeListener(l) }
+}
+
+/** Trailer volume from Settings > Trailers > Sound. */
+fun trailerVolume() = when (Settings.trailerSound.value) { "mute" -> 0f; "quiet" -> .5f; else -> 1f }
+
+@OptIn(UnstableApi::class)
+private fun buildTrailerPlayer(ctx: android.content.Context, src: Trailers.Source): ExoPlayer {
+    val http = DefaultHttpDataSource.Factory().setUserAgent(src.userAgent).setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
+    // YouTube's file servers cut a single long download off after a few seconds' worth: fetch in short ranges instead
+    val chunked = androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(http.createDataSource()) }
+    val ms = when {
+        src.hls -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.video))
+        src.audio != null -> MergingMediaSource(
+            ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.video)),
+            ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.audio)),
+        )
+        else -> ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.video))
+    }
+    // small buffers: a trailer runs beside the rest of the app on boxes with 1.5-2 GB of RAM
+    val load = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 1_500, 3_000)
+        .setTargetBufferBytes(40 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(true).build()
+    val p = ExoPlayer.Builder(ctx).setLoadControl(load).build()
+    p.volume = trailerVolume()
+    p.setMediaSource(ms)
+    p.prepare()
+    p.playWhenReady = true
+    return p
+}
+
+/**
+ * Hero to Details: the playing trailer is parked here for a moment while the page opens, then taken up by the
+ * Details background, so it carries on instead of restarting. Unclaimed after 2.5 s, it's released.
+ */
+object TrailerHandoff {
+    private var key: String? = null
+    private var player: ExoPlayer? = null
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private val drop = Runnable { player?.release(); player = null; key = null }
+
+    /** Opening the Details page of this title right now (set by Nav when a title opens). */
+    var opening: String? = null
+    fun wanted(k: String) = opening == k
+
+    fun offer(k: String, p: ExoPlayer) {
+        h.removeCallbacks(drop); if (player !== p) player?.release()
+        key = k; player = p
+        h.postDelayed(drop, 2500)
+    }
+
+    fun take(k: String): ExoPlayer? {
+        if (key != k) return null
+        h.removeCallbacks(drop)
+        val p = player; player = null; key = null; opening = null
+        return p
+    }
+}
+
+/**
+ * Reads a file in ranges of a few MB, one after another, rather than one open-ended request. YouTube's video
+ * servers stop an open-ended download early, which is why trailers played for a few seconds and then stalled.
+ */
+@OptIn(UnstableApi::class)
+private class ChunkedDataSource(private val up: androidx.media3.datasource.DataSource, private val chunk: Long = 3L * 1024 * 1024) : androidx.media3.datasource.DataSource {
+    private var spec: androidx.media3.datasource.DataSpec? = null
+    private var pos = 0L
+    private var end = -1L // exclusive; -1 = unknown
+    private var inChunk = 0L
+    private var chunkLen = 0L
+    private var opened = false
+
+    override fun addTransferListener(l: androidx.media3.datasource.TransferListener) = up.addTransferListener(l)
+
+    override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+        spec = dataSpec
+        pos = dataSpec.position
+        val clen = dataSpec.uri.getQueryParameter("clen")?.toLongOrNull()
+        end = when {
+            dataSpec.length != androidx.media3.common.C.LENGTH_UNSET.toLong() -> pos + dataSpec.length
+            clen != null -> clen
+            else -> -1L
+        }
+        openNext()
+        return if (end >= 0) end - dataSpec.position else androidx.media3.common.C.LENGTH_UNSET.toLong()
+    }
+
+    private fun openNext(): Boolean {
+        if (opened) { up.close(); opened = false }
+        if (end in 0..pos) return false
+        val s = spec!!
+        chunkLen = if (end >= 0) minOf(chunk, end - pos) else chunk
+        up.open(s.buildUpon().setPosition(pos).setLength(chunkLen).build())
+        opened = true
+        inChunk = 0
+        return true
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        var n = up.read(buffer, offset, length)
+        if (n == androidx.media3.common.C.RESULT_END_OF_INPUT) {
+            // a short chunk means the file ended (when its size isn't known)
+            if (end < 0 && inChunk < chunkLen) return n
+            if (!openNext()) return n
+            n = up.read(buffer, offset, length)
+            if (n == androidx.media3.common.C.RESULT_END_OF_INPUT) return n
+        }
+        pos += n; inChunk += n
+        return n
+    }
+
+    override fun getUri() = up.uri
+    override fun getResponseHeaders() = up.responseHeaders
+    override fun close() { if (opened) { up.close(); opened = false } }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Pref
 import im.wills.mirror.data.Settings
+import im.wills.mirror.data.Tmdb
 import im.wills.mirror.update.Updater
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -49,7 +50,7 @@ private val ON_OFF = listOf(true to "On", false to "Off")
 private val SHUFFLE = listOf(0 to "Off") + (5..60 step 5).map { it to "$it s" }
 private val NEXT_AFTER = listOf(0 to "Off") + (5..60 step 5).map { it to if (it == 60) "1 min" else "$it s" }
 private val PLAYERS = listOf("exo" to "ExoPlayer", "vlc" to "libVLC", "external" to "External")
-private val TRAILER_DELAY = listOf(0 to "Instant") + (1..30).map { it to "$it s" }
+private val TRAILER_START = listOf(-1 to "Off", 0 to "Instant") + (1..30).map { it to "After $it s" }
 private val SOUNDS = listOf("normal" to "Normal", "quiet" to "Quiet", "off" to "Off")
 private val SUBS = listOf(0 to "Small", 1 to "Medium", 2 to "Large")
 
@@ -58,7 +59,13 @@ private class SRow(
     val id: String, val label: String, val desc: String = "",
     val value: String = "", val choice: Boolean = false,
     val step: ((Int) -> Unit)? = null, val ok: (() -> Unit)? = null,
+    /** OK opens this list under the row (a drop-down). */
+    val menu: Menu? = null,
 )
+
+/** A drop-down: single (pick one, closes) or several on/off switches (stays open until Back). */
+private class Menu(val title: String, val items: List<MenuItem>, val multi: Boolean)
+private class MenuItem(val label: String, val checked: () -> Boolean, val pick: () -> Unit)
 
 private fun <T> choice(id: String, label: String, desc: String, pref: Pref<T>, opts: List<Pair<T, String>>, after: (T) -> Unit = {}): SRow {
     val k = opts.indexOfFirst { it.first == pref.value }.coerceAtLeast(0)
@@ -90,28 +97,56 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var apps by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var ai by remember { mutableIntStateOf(0) }
     var cacheMb by remember { mutableIntStateOf(-1) }
+    var menu by remember { mutableStateOf<Menu?>(null) }
+    var mi by remember { mutableIntStateOf(0) }
+    // Android's own app picker for External (lists the apps that can really play a video link); its choice is kept
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        val cn = r.data?.component
+        if (r.resultCode == android.app.Activity.RESULT_OK && cn != null) {
+            Settings.externalPkg.value = cn.packageName
+            Settings.externalName.value = runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(cn.packageName, 0)).toString() }.getOrDefault(cn.packageName)
+            Settings.player.value = "external"
+        }
+    }
     val upd = Updater.status.value
     LaunchedEffect(done) { if (done.isNotEmpty()) { delay(2200); done = "" } }
     LaunchedEffect(sec) { cacheMb = Images.cacheMb() }
 
     fun pickApp() {
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(android.net.Uri.parse("https://example.com/trailer.mp4"), "video/*")
+        val pick = android.content.Intent(android.content.Intent.ACTION_PICK_ACTIVITY).putExtra(android.content.Intent.EXTRA_INTENT, view)
+            .putExtra(android.content.Intent.EXTRA_TITLE, "Open sources with")
+        // the system picker where the box has one; otherwise Mirror's own list of the same apps
+        if (pick.resolveActivity(ctx.packageManager) != null && runCatching { picker.launch(pick) }.isSuccess) return
         apps = videoApps(ctx); ai = apps!!.indexOfFirst { it.first == Settings.externalPkg.value }.coerceAtLeast(0)
     }
+    fun openMenu(m: Menu) { menu = m; mi = m.items.indexOfFirst { it.checked() }.coerceAtLeast(0) }
     fun mark(id: String, text: String) { done = "$id|$text" }
     fun doneFor(id: String) = done.takeIf { it.startsWith("$id|") }?.substringAfter("|")
 
     val sections: List<Pair<String, List<SRow>>> = listOf(
         "Appearance" to listOf(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
-            choice("logos", "Title logos on artwork", "Logos over the artwork on Home, Explore and Details. Off shows the artwork alone.", Settings.logos, ON_OFF),
+            run {
+                val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value })
+                val m = Menu("Title logos", listOf(
+                    MenuItem("Home", { Settings.logosHome.value }) { Settings.logosHome.value = !Settings.logosHome.value },
+                    MenuItem("Explore", { Settings.logosExplore.value }) { Settings.logosExplore.value = !Settings.logosExplore.value },
+                    MenuItem("Details", { Settings.logosDetails.value }) { Settings.logosDetails.value = !Settings.logosDetails.value },
+                ), multi = true)
+                SRow("logos", "Title logos", "Choose where logos show over artwork. Details without a logo shows the title as text.",
+                    if (on.isEmpty()) "Off" else if (on.size == 3) "Everywhere" else on.joinToString(", "), menu = m)
+            },
             choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
             choice("imdb", "IMDb ratings", "The IMDb score on Details, Explore and Library.", Settings.imdb, ON_OFF),
             choice("epDetails", "Episode details", "Air date, rating and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
         ),
         "Playback" to buildList {
-            add(choice("player", "Player", "ExoPlayer hands over to libVLC by itself when the box can't decode a stream.", Settings.player, PLAYERS) { v ->
-                if (v == "external" && Settings.externalPkg.value.isEmpty()) pickApp()
-            })
+            add(SRow("player", "Player", "ExoPlayer hands over to libVLC by itself when the box can't decode a stream.",
+                PLAYERS.first { it.first == Settings.player.value }.second.let { if (Settings.player.value == "external" && Settings.externalName.value.isNotEmpty()) "$it · ${Settings.externalName.value}" else it },
+                menu = Menu("Player", PLAYERS.map { (id, name) ->
+                    MenuItem(name, { Settings.player.value == id }) { if (id == "external") pickApp() else Settings.player.value = id }
+                }, multi = false)))
             if (Settings.player.value == "external") add(SRow("app", "External app", "The app sources open in. OK to change.",
                 Settings.externalName.value.ifEmpty { "Choose" }, ok = { pickApp() }))
             add(choice("autoSource", "Play the first source", "Skip the source list. Hold OK on Play or an episode to choose yourself.", Settings.autoSource, ON_OFF))
@@ -120,12 +155,16 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("subSize", "Subtitle size", "", Settings.subSize, SUBS))
         },
         "Trailers" to listOf(
-            choice("trailersHome", "On Home", "Plays in the artwork while focus rests on a poster.", Settings.trailersHome, ON_OFF),
-            choice("trailersExplore", "On Explore", "Plays in the artwork beside the posters.", Settings.trailersExplore, ON_OFF),
-            choice("trailersDetails", "On Details", "Plays behind the overview.", Settings.trailersDetails, ON_OFF),
-            choice("trailerDelay", "Start after", "How long focus rests on a title before its trailer starts.", Settings.trailerDelay, TRAILER_DELAY),
-            choice("trailerMuted", "Sound", "", Settings.trailerMuted, listOf(false to "On", true to "Muted")),
+            choice("trailerHome", "On Home", "Plays in the artwork while focus rests on a poster.", Settings.trailerHome, TRAILER_START),
+            choice("trailerExplore", "On Explore", "Plays in the artwork beside the posters.", Settings.trailerExplore, TRAILER_START),
+            choice("trailerDetails", "On Details", "Plays behind the overview. A trailer already playing on Home or Explore carries on here.", Settings.trailerDetails, TRAILER_START),
+            choice("trailerMore", "In More like this", "Plays in the artwork above the posters.", Settings.trailerMore, TRAILER_START),
+            choice("trailerSound", "Sound", "", Settings.trailerSound, listOf("on" to "On", "quiet" to "Quieter", "mute" to "Mute")),
             choice("trailerQuality", "Quality", "4K where the box can play it, otherwise the best it can. 1080p uses less data and memory.", Settings.trailerQuality, listOf(2160 to "4K", 1080 to "1080p")),
+        ),
+        "Content" to listOf(
+            choice("hideExplicit", "Explicit titles", "Hides films known for explicit sex (Nymphomaniac, for example). R-rated films still show.", Settings.hideExplicit, listOf(true to "Hidden", false to "Shown")) { Tmdb.contentChanged() },
+            choice("hideUnreleased", "Unreleased titles", "Titles that aren't out yet. Explore's Upcoming list always shows them.", Settings.hideUnreleased, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
         ),
         "Sounds" to listOf(
             choice("sounds", "Navigation sounds", "Normal is full volume, Quiet is half.", Settings.sounds, SOUNDS) { im.wills.mirror.Sound.play(force = it != "off") },
@@ -194,6 +233,16 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             }
             return@handler true
         }
+        menu?.let { m ->
+            when (k) {
+                Key.Up -> mi = (mi - 1).coerceAtLeast(0)
+                Key.Down -> mi = (mi + 1).coerceAtMost(m.items.size - 1)
+                Key.Back, Key.Left -> menu = null
+                Key.Ok -> { m.items[mi].pick(); if (!m.multi) menu = null else menu = Menu(m.title, m.items, true) }
+                else -> {}
+            }
+            return@handler true
+        }
         apps?.let { l ->
             when (k) {
                 Key.Up -> ai = (ai - 1).coerceAtLeast(0)
@@ -225,7 +274,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             Key.Down -> i = (i + 1).coerceAtMost(rows.size - 1)
             Key.Left -> if (r.choice) r.step?.invoke(-1) else inRows = false
             Key.Right -> if (r.choice) r.step?.invoke(1)
-            Key.Ok -> if (r.choice) r.step?.invoke(1) else r.ok?.invoke()
+            Key.Ok -> if (r.menu != null) openMenu(r.menu) else if (r.choice) r.step?.invoke(1) else r.ok?.invoke()
             else -> {}
         }
         true
@@ -253,7 +302,10 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         }
         // right: the section's settings
         Column(Modifier.offset(640.px, 168.px).width(1184.px)) {
-            rows.forEachIndexed { n, r -> SettingRow(r, inRows && n == i, dim = !inRows) }
+            rows.forEachIndexed { n, r ->
+                SettingRow(r, inRows && n == i && menu == null, dim = !inRows)
+                if (menu != null && n == i) DropDown(menu!!, mi)
+            }
         }
         if (editing) NameEditor(draft, nk)
         confirm?.let { ConfirmDialog(it, ci) }
@@ -284,6 +336,22 @@ private fun SettingRow(r: SRow, on: Boolean, dim: Boolean) {
                 if (r.choice) T("‹", 30f, color = if (on) Ink60 else Color.Transparent, modifier = Modifier.padding(end = 16.px))
                 T(r.value, 28f, weight = 400, colorProducer = { color })
                 if (r.choice) T("›", 30f, color = if (on) Ink60 else Color.Transparent, modifier = Modifier.padding(start = 16.px))
+            }
+        }
+    }
+}
+
+/** The open drop-down, right under its row: a tick (single) or On/Off (switches) beside each choice. */
+@Composable
+private fun DropDown(m: Menu, mi: Int) {
+    Column(Modifier.fillMaxWidth().padding(start = 32.px, bottom = 10.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.05f)).padding(vertical = 8.px)) {
+        m.items.forEachIndexed { n, it ->
+            val on = n == mi
+            val c by animateColorAsState(if (on) Color.White else Ink60, tween(180, easing = CssEase), label = "dd")
+            Row(Modifier.fillMaxWidth().height(64.px).background(Color.White.copy(if (on) .07f else 0f)).padding(horizontal = 28.px), verticalAlignment = Alignment.CenterVertically) {
+                T(it.label, 28f, weight = if (on) 400 else 300, colorProducer = { c }, modifier = Modifier.weight(1f))
+                if (m.multi) T(if (it.checked()) "On" else "Off", 24f, weight = 400, colorProducer = { c })
+                else if (it.checked()) Box(Modifier.size(10.px).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
             }
         }
     }

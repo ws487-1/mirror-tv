@@ -226,9 +226,9 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
         // the focused title's artwork and details
         if (item != null) {
             var trailerOn by remember { mutableStateOf(false) }
-            val trailerActive = im.wills.mirror.data.Settings.trailersExplore.value && zone == "grid" && nav.top === entry
-            ArtCard(item, GRID_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, fadeLogo = trailerOn,
-                video = { TrailerLayer(item, trailerActive, onPlaying = { trailerOn = it }) })
+            val trailerActive = zone == "grid" && nav.top === entry
+            ArtCard(item, GRID_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosExplore.value,
+                video = { TrailerLayer(item, trailerActive, im.wills.mirror.data.Settings.trailerExplore.value, onPlaying = { trailerOn = it }) })
             Column(Modifier.offset(GRID_ART.x.px, (GRID_ART.y + GRID_ART.h + 28).px).width(GRID_ART.w.px)) {
                 androidx.compose.animation.Crossfade(info, Modifier.height(36.px), tween<Float>(200, easing = CssEase), label = "info") { inf ->
                     if (inf != null) Row(Modifier.height(36.px), verticalAlignment = Alignment.CenterVertically) {

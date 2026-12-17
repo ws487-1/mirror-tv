@@ -75,8 +75,22 @@ private const val RISE_Y = 24f
 private const val SINK_MS = 180f
 private const val SINK_STEP = 20f
 
+private val NOT_OUT = setOf("Rumored", "Planned", "In Production", "Post Production")
+
+/** Not out yet: TMDB's date is missing or after today, or its status says it's still being made. */
+fun notOut(d: Details): Boolean = Tmdb.unreleased(d.item) || d.status in NOT_OUT
+
+/** "Coming 18 Dec 2027", or "Coming soon" without a date. */
+fun comingText(d: Details): String {
+    val date = runCatching { java.time.LocalDate.parse(d.item.release) }.getOrNull()
+    return if (date != null && date.isAfter(java.time.LocalDate.now()))
+        "Coming " + date.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.UK))
+    else "Coming soon"
+}
+
 fun metaLine(d: Details?, x: Item): List<String> {
     if (d == null) return listOf(x.year).filter { it.isNotEmpty() }
+    if (notOut(d)) return listOf(comingText(d), if (x.type == "tv") "" else runtimeText(d.runtime), d.cert).filter { it.isNotEmpty() }
     return if (x.type == "tv") listOf(
         d.item.year + (if (d.lastYear.isNotEmpty() && d.lastYear != d.item.year) " to " + d.lastYear else ""),
         d.seasonCount.toString() + if (d.seasonCount == 1) " season" else " seasons",
@@ -161,7 +175,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     nav.handler(entry.uid) { k ->
         if (dd == null) {
             if (k == Key.Back) nav.pop()
-            if (k == Key.Ok && error) load()
+            if ((k == Key.Ok || k == Key.LongOk) && error) load()
             return@handler true
         }
         if (k == Key.Back) { nav.pop(); return@handler true }
@@ -188,7 +202,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
             Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
             Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(dd.similar.size - 1)
-            Key.Ok -> if (cur == "cast") {
+            // a held OK counts as OK here (only Play treats a hold differently)
+            Key.Ok, Key.LongOk -> if (cur == "cast") {
                 dd.cast.getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
             } else dd.similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
             else -> {}
@@ -248,7 +263,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         ) {
             Crossfade(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), instant = true, onReady = { entry.bgReady = true })
             // Settings > Trailers on Details: behind the overview, back to the artwork when it ends
-            TrailerLayer(dd?.item, im.wills.mirror.data.Settings.trailersDetails.value && dd != null && cur == "actions" && phase == Phase.Open && nav.top === entry)
+            TrailerLayer(dd?.item, dd != null && cur == "actions" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value)
         }
         Box(Modifier.fillMaxSize().detailsShade { shade.value })
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.74f * deep * shade.value)) })
@@ -264,7 +279,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             val head: @Composable (Modifier) -> Unit = { m ->
                 Box(m.size(LOGO_SLOT_W.px, LOGO_SLOT_H.px)) {
                     if (dd != null) {
-                        val logoUrl = img(dd.logo)
+                        // Settings > Title logos > Details off: the title as text instead
+                        val logoUrl = if (im.wills.mirror.data.Settings.logosDetails.value) img(dd.logo) else null
                         val lb = rememberLogo(logoUrl)
                         if (logoUrl != null && lb != null) {
                             LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = LOGO_SLOT_H, shadowAlpha = .5f)
@@ -301,7 +317,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             val buttons: @Composable (Modifier) -> Unit = { m ->
                 Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
                     val labels = buildList {
-                        add(if (resumeLabel != null) "Resume" else "Play")
+                        add(if (resumeLabel != null) "Resume" else if (dd != null && notOut(dd)) "Not out yet" else "Play")
                         if (tv) add("Episodes")
                         add(if (saved) "In Library" else "Save")
                     }
@@ -376,7 +392,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 // ---------- page 2: more like this ----------
                 Box(Modifier.offset(y = 2160.px).size(1920.px, 1080.px).then(pageMod)) {
                     dd.similar.getOrNull(moreCol)?.let { s ->
-                        ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, logoMaxW = 309f, logoMaxH = 107f, logoLeft = 29f, logoBottom = 25f, textSize = 45f, textMaxW = 535f)
+                        var moreTrailer by remember { mutableStateOf(false) }
+                        ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, logoMaxW = 309f, logoMaxH = 107f, logoLeft = 29f, logoBottom = 25f, textSize = 45f, textMaxW = 535f,
+                            logos = im.wills.mirror.data.Settings.logosDetails.value, fadeLogo = moreTrailer,
+                            video = { TrailerLayer(s, cur == "more" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerMore.value, onPlaying = { moreTrailer = it }) })
                     }
                     Column(Modifier.offset(96.px, 56.px)) {
                         T("More like this", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
