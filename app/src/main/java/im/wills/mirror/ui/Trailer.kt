@@ -7,6 +7,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +69,12 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
         player?.let { old ->
             report(false)
             val k = playingKey
+            if (!active && k != null && TrailerFullHandoff.wanted == k) {
+                // Details > Trailer: the full-screen trailer takes this player over and plays on without a break
+                player = null; playingKey = null; ghost = old
+                TrailerFullHandoff.offer(old); report(false)
+                return@LaunchedEffect
+            }
             if (!active && k != null && Settings.trailerDetails.value >= 0 && TrailerHandoff.wanted(k)) {
                 player = null; playingKey = null
                 ghost = old
@@ -247,6 +258,95 @@ private fun buildTrailerPlayer(ctx: android.content.Context, src: Trailers.Sourc
     p.playWhenReady = true
     return p
 }
+
+/** Details > Trailer: the background trailer handed on to the full-screen trailer page. */
+object TrailerFullHandoff {
+    /** Key of the title whose trailer page is opening. */
+    var wanted: String? = null
+    var player by mutableStateOf<ExoPlayer?>(null)
+    fun offer(p: ExoPlayer) { player = p }
+    fun take(): ExoPlayer? = player.also { player = null; wanted = null }
+}
+
+/**
+ * The trailer full screen, with sound. Carries on from the Details background when that was playing, otherwise
+ * starts it (links usually fetched already, when the Trailer button got focus). OK pauses and plays, Left and Right
+ * skip 10 s, Back returns to Details.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
+    val ctx = LocalContext.current
+    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var pos by remember { mutableStateOf(0L) }
+    var dur by remember { mutableStateOf(0L) }
+    var paused by remember { mutableStateOf(false) }
+    var lastKey by remember { mutableStateOf(android.os.SystemClock.uptimeMillis()) }
+    LaunchedEffect(Unit) {
+        // the background player arrives a moment after this page starts (when Details stops being on top)
+        var p: ExoPlayer? = null
+        repeat(20) { if (p == null) { p = TrailerFullHandoff.take() ?: run { delay(25); null } } }
+        if (p == null) {
+            TrailerFullHandoff.wanted = null
+            val list = Trailers.candidates(item.type, item.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080)
+            for (src in list) {
+                val np = buildTrailerPlayer(ctx, src)
+                np.volume = 0f
+                player = np
+                if (withTimeoutOrNull(15_000) { firstFrame(np) } == true) { p = np; break }
+                np.release(); player = null
+            }
+            if (p == null) { failed = true; return@LaunchedEffect }
+        }
+        val pl = p!!
+        player = pl
+        if (pl.playbackState == Player.STATE_ENDED) pl.seekTo(0)
+        pl.playWhenReady = true
+        fadeVolume(pl, pl.volume, 1f, 300)
+    }
+    LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
+        while (true) { pos = p.currentPosition; dur = p.duration.coerceAtLeast(0); if (p.playbackState == Player.STATE_ENDED) { nav.pop(); break }; delay(250) }
+    }
+    DisposableEffect(Unit) { onDispose { player?.release(); player = null } }
+    nav.handler(entry.uid) { k ->
+        lastKey = android.os.SystemClock.uptimeMillis()
+        val p = player
+        when (k) {
+            Key.Back -> nav.pop()
+            Key.Ok, Key.LongOk -> if (p != null) { paused = !paused; p.playWhenReady = !paused }
+            Key.Left -> p?.seekTo((p.currentPosition - 10_000).coerceAtLeast(0))
+            Key.Right -> p?.seekTo(p.currentPosition + 10_000)
+            else -> {}
+        }
+        true
+    }
+    // the bar shows for 3 s after a key, and while paused
+    var barOn by remember { mutableStateOf(false) }
+    LaunchedEffect(lastKey, paused) { barOn = true; if (!paused) { delay(3000); barOn = false } }
+    val barA by androidx.compose.animation.core.animateFloatAsState(if (barOn) 1f else 0f, tween(300, easing = CssEase), label = "bar")
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        player?.let { VideoSurface(it) }
+        if (failed) T("This trailer can't be played right now.", 30f, color = Ink60, modifier = Modifier.align(Alignment.Center))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = barA }) {
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(260.px).background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(0f to androidx.compose.ui.graphics.Color.Transparent, 1f to androidx.compose.ui.graphics.Color.Black.copy(.7f))))
+            androidx.compose.foundation.layout.Column(Modifier.align(Alignment.BottomStart).padding(start = 96.px, end = 96.px, bottom = 72.px)) {
+                T(item.title + " · Trailer", 32f, weight = 400)
+                androidx.compose.foundation.layout.Row(Modifier.padding(top = 18.px), verticalAlignment = Alignment.CenterVertically) {
+                    T(fmtTime(pos), 22f, color = Ink80)
+                    Box(Modifier.padding(horizontal = 20.px).weight(1f).height(5.px).background(androidx.compose.ui.graphics.Color.White.copy(.22f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f).background(androidx.compose.ui.graphics.Color.White))
+                    }
+                    T(fmtTime(dur), 22f, color = Ink80)
+                }
+            }
+        }
+    }
+}
+
+private fun fmtTime(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
 
 /**
  * Hero to Details: the playing trailer is parked here for a moment while the page opens, then taken up by the

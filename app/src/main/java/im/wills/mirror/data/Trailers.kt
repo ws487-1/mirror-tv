@@ -52,6 +52,12 @@ object Trailers {
     private var configAt = 0L
 
     /** TMDB's best trailer for a title: official YouTube trailers first, then teasers. */
+    /** Drops a title's fetched stream links (Details closed): they're only good for a few hours anyway. */
+    fun forget(type: String, id: Int) {
+        val k = keys["$type:$id"]?.ifEmpty { null } ?: return
+        synchronized(sources) { sources.keys.removeAll { it.startsWith("$k:") } }
+    }
+
     suspend fun youtubeKey(type: String, id: Int): String? {
         val k = "$type:$id"
         keys[k]?.let { return it.ifEmpty { null } }

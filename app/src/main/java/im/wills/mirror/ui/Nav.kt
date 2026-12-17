@@ -97,6 +97,8 @@ sealed class Screen {
     data class Episodes(val item: Item) : Screen()
     class Sources(val args: SourcesArgs) : Screen()
     class Player(val args: SourcesArgs) : Screen()
+    /** A title's trailer full screen (Details > Trailer). */
+    data class TrailerFull(val item: Item) : Screen()
 }
 
 class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)

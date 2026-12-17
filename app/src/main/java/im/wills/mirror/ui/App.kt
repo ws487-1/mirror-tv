@@ -63,6 +63,7 @@ fun MirrorRoot(nav: Nav) {
                             is Screen.Episodes -> EpisodesScreen(nav, e, s.item)
                             is Screen.Sources -> SourcesScreen(nav, e, s.args)
                             is Screen.Player -> PlayerScreen(nav, e, s.args)
+                            is Screen.TrailerFull -> TrailerScreen(nav, e, s.item)
                         }
                     }
                 }
@@ -70,7 +71,7 @@ fun MirrorRoot(nav: Nav) {
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }
-            Box(Modifier.fillMaxSize().zIndex(6000f)) { ScreensaverLayer(playing = topE.screen is Screen.Player) }
+            Box(Modifier.fillMaxSize().zIndex(6000f)) { ScreensaverLayer(playing = topE.screen is Screen.Player || topE.screen is Screen.TrailerFull) }
         }
     }
 }

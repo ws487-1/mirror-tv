@@ -1,5 +1,9 @@
 # Changelog
 
+## v28
+- Details: Trailer button. Its links are fetched when it gets focus and dropped when Details closes. OK plays the trailer full screen with sound; a trailer already playing in the background carries straight on. OK pauses, Left/Right skip 10 s, Back returns.
+- Details: after 10 s without a key while the background trailer plays, the page fades away so the trailer plays in full view; any key brings it back.
+
 ## v27
 - Screensaver: drop shadow and a soft dark corner behind the clock and date (only when the clock is on); fades away on any key; logo 20% smaller; never starts while a trailer plays.
 - Details: the background trailer pauses on Cast & details / More like this (sound fades over 0.1 s) and resumes when you go back up.

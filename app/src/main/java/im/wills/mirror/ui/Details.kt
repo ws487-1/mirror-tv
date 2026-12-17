@@ -120,6 +120,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     var moreCol by remember { mutableIntStateOf(0) }
     var ratings by remember { mutableStateOf<im.wills.mirror.data.Ratings?>(null) }
     var firstEp by remember { mutableStateOf<Episode?>(null) }
+    var noTrailer by remember { mutableStateOf(false) }
+    var bgTrailer by remember { mutableStateOf(false) }
+    var immersive by remember { mutableStateOf(false) }
+    var idleKey by remember { mutableIntStateOf(0) }
     val stageArt = remember { ArtState() }
     val scope = rememberCoroutineScope()
     val phase = entry.phase
@@ -153,6 +157,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         delay(250)
         Images.prefetchPerson(c.id, img(c.photo))
     }
+    val cur0 = rows0(d).getOrElse(row) { "actions" }
+    // the trailer's stream links are fetched as soon as the Trailer button gets focus, and forgotten when Details closes
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { im.wills.mirror.data.Trailers.forget(seed.type, seed.id) } }
+    LaunchedEffect(btn == 1 && cur0 == "actions", d != null) {
+        if (btn == 1 && cur0 == "actions" && d != null) noTrailer = im.wills.mirror.data.Trailers.candidates(seed.type, seed.id, if (im.wills.mirror.data.Settings.trailerQuality.value >= 2160) 2160 else 1080).isEmpty()
+    }
     LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating) }
     LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
         val s = d?.seasons?.firstOrNull() ?: return@LaunchedEffect
@@ -180,7 +190,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         Library.resumeAt(showKey) > 0 -> ""
         else -> null
     }
-    val nBtns = (if (tv) 2 else 1) + 1
+    val nBtns = (if (tv) 3 else 2) + 1 // Play, Trailer, (Episodes), Save
     val rows = rows0(dd)
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
@@ -208,6 +218,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         )
 
     nav.handler(entry.uid) { k ->
+        idleKey++
+        if (immersive && bgTrailer) { immersive = false; return@handler true }
         if (dd == null) {
             if (k == Key.Back) nav.pop()
             if ((k == Key.Ok || k == Key.LongOk) && error) load()
@@ -220,7 +232,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 Key.Down -> if (btn < nBtns - 1) btn++ else if (row < rows.size - 1) { row++; if (rows[row] == "cast") castCol = 0 }
                 Key.Up -> if (btn > 0) btn--
                 Key.Ok, Key.LongOk -> when {
-                    tv && btn == 1 -> nav.push(Screen.Episodes(dd.item))
+                    btn == 1 -> if (!noTrailer) { TrailerFullHandoff.wanted = dd.item.key; nav.push(Screen.TrailerFull(dd.item)) }
+                    tv && btn == 2 -> nav.push(Screen.Episodes(dd.item))
                     btn == nBtns - 1 -> Library.toggleSaved(dd.item)
                     else -> {
                         // holding OK on Play always opens the source list (for "Play the first source")
@@ -298,8 +311,17 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         ) {
             Crossfade(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), instant = true, onReady = { entry.bgReady = true })
             // Settings > Trailers on Details: behind the overview, back to the artwork when it ends
-            TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions")
+            TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions",
+                onPlaying = { bgTrailer = it })
         }
+        // Will (round 12): 10 s with no key while the background trailer plays, everything else fades away and the
+        // trailer plays in full view; any key brings the page back (that key does nothing else)
+        LaunchedEffect(bgTrailer, idleKey, cur) {
+            immersive = false
+            if (bgTrailer && cur == "actions") { delay(10_000); immersive = true }
+        }
+        val pageA by animateFloatAsState(if (immersive && bgTrailer) 0f else 1f, tween(if (immersive) 1200 else 400, easing = CssEase), label = "imm")
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA }) {
         Box(Modifier.fillMaxSize().detailsShade { shade.value })
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.74f * deep * shade.value)) })
 
@@ -355,6 +377,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
                     val labels = buildList {
                         add(if (resumeLabel != null) "Resume" else if (dd != null && notOut(dd)) "Not out yet" else "Play")
+                        add(if (noTrailer) "No trailer" else "Trailer")
                         if (tv) add("Episodes")
                         add(if (saved) "In Library" else "Save")
                     }
@@ -471,6 +494,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         val downA by animateFloatAsState(if (page < rows.size - 1 && dd != null) 1f else 0f, tween(400, easing = CssEase), label = "down")
         Chevron(up = true, modifier = Modifier.align(Alignment.TopCenter).padding(top = 11.px).graphicsLayer { alpha = upA * reveal() })
         Chevron(up = false, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 11.px).graphicsLayer { alpha = downA * reveal() })
+        }
     }
 }
 
