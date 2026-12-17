@@ -207,16 +207,26 @@ class Nav(private val scope: CoroutineScope) {
     }
 
     /** Back pressed twice quickly: straight home from however deep the chain of titles and people goes. */
+    /** Black curtain over everything for the double-Back fade to Home (0 = clear). */
+    val curtain = androidx.compose.animation.core.Animatable(0f)
+    private var homing = false
+
     fun home() {
-        // works even mid-animation (the first Back usually starts one, e.g. Details shrinking back into its card):
-        // the moving picture is dropped and the top screen simply fades out over Home
-        if (stack.size < 2) return
-        morph = null; fly = null; busy = false
-        val t = top
-        val mids = stack.subList(1, stack.size - 1).toList()
-        stack.removeAll(mids)
-        mids.forEach { handlers.remove(it.uid) }
-        if (!t.leaving) fadeOut(t)
+        // Will (round 12): a soft fade rather than a cut. The screen fades to black, the stack drops to Home under the
+        // curtain (whatever animation was running is dropped there, unseen), and Home fades up.
+        if (stack.size < 2 || homing) return
+        homing = true
+        scope.launch {
+            try {
+                curtain.animateTo(1f, androidx.compose.animation.core.tween(220, easing = CssEase))
+                morph = null; fly = null; busy = false
+                val drop = stack.subList(1, stack.size).toList()
+                stack.removeAll(drop)
+                drop.forEach { handlers.remove(it.uid) }
+                delay(60)
+                curtain.animateTo(0f, androidx.compose.animation.core.tween(380, easing = CssEase))
+            } finally { homing = false }
+        }
     }
 
     fun push(screen: Screen) {

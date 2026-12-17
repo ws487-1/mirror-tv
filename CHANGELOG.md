@@ -1,5 +1,8 @@
 # Changelog
 
+## v29
+- Double Back to Home: a soft fade through black instead of a cut.
+
 ## v28
 - Details: Trailer button. Its links are fetched when it gets focus and dropped when Details closes. OK plays the trailer full screen with sound; a trailer already playing in the background carries straight on. OK pauses, Left/Right skip 10 s, Back returns.
 - Details: after 10 s without a key while the background trailer plays, the page fades away so the trailer plays in full view; any key brings it back.
