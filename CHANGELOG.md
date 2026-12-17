@@ -1,5 +1,10 @@
 # Changelog
 
+## v16 (smooth Details, watch rules, skip intro)
+- Details opens smoothly the first time: titles are fetched ahead when focus rests on them anywhere (Home, Explore, Library, Search, cast pages, More like this); if you open one faster than that, the page waits for the expanding picture to finish before it builds; the cast and More like this pages are built only after the opening settles.
+- Watch progress has new rules: a title counts as started after 2 minutes really played (1 minute for videos under 30 minutes), so a quick look leaves no trace; it counts as finished when the credits begin (IntroDB) or else at 90% of a movie, or 2 minutes before the end of an episode. A finished episode makes Play on the series move on to the next episode. Fixed: Resume never showed for movies.
+- IntroDB: Skip intro / Skip recap button in the player where IntroDB has timings (Settings > Playback > Skip intros and recaps: Show a button, Automatically, Off).
+
 ## v15 (trailer fix)
 - Trailers try every way YouTube offers to play them (the iPhone client's separate files first, then the Vision Pro client's, then HLS, then a combined file) until one shows a picture, and if one breaks part way the next carries on from the same moment. A failed lookup is retried after 5 minutes instead of 3 hours.
 - Settings > About > Trailer test: plays two known trailers in the background and shows every step on screen.

@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
 import im.wills.mirror.data.Library
+import im.wills.mirror.data.WatchRules
 import im.wills.mirror.data.Settings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -106,8 +107,15 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val view = androidx.compose.ui.platform.LocalView.current
     val main = remember { Handler(Looper.getMainLooper()) }
     val stream = args.stream?.takeIf { it.playable }
-    val resumeKey = remember { (args.imdb ?: args.title) + if (args.season != null) ":${args.season}:${args.episode}" else "" }
+    val resumeKey = remember { Library.progressKey(args.imdb ?: args.title, args.season, args.episode) }
     val resumeAt = remember { if (stream != null) Library.resumeAt(resumeKey) else 0 }
+    val isEpisode = args.season > 0
+    // seconds really played (not seeked) before this session and in it; see WatchRules
+    val playedBefore = remember { Library.progressOf(resumeKey)?.played ?: 0 }
+    var playedNow by remember { mutableFloatStateOf(0f) }
+    // IntroDB timings for this movie or episode (intro, recap, credits)
+    var segs by remember { mutableStateOf<im.wills.mirror.data.IntroDb.Segments?>(null) }
+    LaunchedEffect(Unit) { if (stream != null) segs = im.wills.mirror.data.IntroDb.segments(args.imdb, args.season, args.episode) }
 
     var engine by remember {
         mutableStateOf<Engine?>(stream?.let { if (Settings.player.value == "vlc") VlcEngine(ctx, it, resumeAt * 1000L) else ExoEngine(ctx, it) })
@@ -147,11 +155,20 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))))
         return true
     }
-    // remember the episode for "Resume" on the Details page
-    LaunchedEffect(Unit) {
-        val show = args.imdb
-        if (stream != null && show != null && args.season > 0)
-            Library.saveLastEpisode(show, Library.LastEp(args.season, args.episode, args.sub, args.still, args.runtime))
+    /**
+     * Saves watch progress, but only once the title counts as started (WatchRules), so opening something and leaving
+     * within seconds leaves no trace. Past the credits (or the end) it's marked finished: no resume point, and a
+     * series moves on to its next episode on the Details page.
+     */
+    fun record(p: Int, d: Int, ended: Boolean) {
+        if (stream == null || d <= 0) return
+        val played = playedBefore + playedNow.toInt()
+        val prev = Library.progressOf(resumeKey)
+        if (prev == null && !WatchRules.started(played, d)) return
+        val done = ended || p >= WatchRules.finishAt(d, isEpisode, segs?.outro?.start)
+        Library.saveProgress(resumeKey, Library.Progress(if (done) 0 else p, d, played, System.currentTimeMillis(), done))
+        val show = args.imdb ?: args.title
+        if (isEpisode) Library.saveLastEpisode(show, Library.LastEp(args.season, args.episode, args.sub, args.still, args.runtime, done))
     }
     LaunchedEffect(engine) {
         val wait = Settings.nextAfter.value
@@ -179,7 +196,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         onDispose {
             e?.let { x ->
                 val p = (x.positionMs() / 1000).toInt(); val t = (x.durationMs() / 1000).toInt()
-                if (t > 0 && p > 30) Library.saveResume(resumeKey, if (p > t * .95f) 0 else p)
+                record(p, t, t > 0 && p >= t - 2)
                 x.release()
             }
             view.keepScreenOn = false
@@ -191,17 +208,28 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         val e = engine
         if (e != null) {
             var n = 0
+            var lastMs = e.positionMs()
+            val skipped = HashSet<String>()
             while (true) {
-                pos = (e.positionMs() / 1000).toInt()
+                val nowMs = e.positionMs()
+                // really played: moving forward at about normal speed, not a seek
+                val dt = nowMs - lastMs
+                if (dt in 1..1500 && !e.buffering()) playedNow += dt / 1000f
+                lastMs = nowMs
+                pos = (nowMs / 1000).toInt()
+                // Settings > Skip intros: Automatic
+                if (Settings.skipSegments.value == "auto") activeSegment(segs, pos)?.let { (name, sg) ->
+                    if (skipped.add(name)) { e.seekTo((sg.end * 1000).toLong()); say(if (name == "recap") "Skipped the recap" else "Skipped the intro") }
+                }
                 val d = (e.durationMs() / 1000).toInt()
                 if (d > 0) total = d
                 buffering = e.buffering()
                 aspect = e.aspect()
                 if (!resumed && d > 0) {
                     resumed = true
-                    if (resumeAt > 30 && resumeAt < d * .95f) { e.seekTo(resumeAt * 1000L); pos = resumeAt; say("Resumed at ${clock(resumeAt)}") }
+                    if (resumeAt > 30 && resumeAt < WatchRules.finishAt(d, isEpisode, segs?.outro?.start)) { e.seekTo(resumeAt * 1000L); pos = resumeAt; say("Resumed at ${clock(resumeAt)}") }
                 }
-                if (++n % 60 == 0 && pos > 30) Library.saveResume(resumeKey, pos) // every 15 s
+                if (++n % 60 == 0) record(pos, d, false) // every 15 s
                 delay(250)
             }
         } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
@@ -257,6 +285,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
         if (k == Key.Back) { if (shown && error == null) shown = false else leave(); return@handler true }
         if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null))); return@handler true }
+        val seg = if (Settings.skipSegments.value == "button") activeSegment(segs, pos) else null
+        if (!shown && k == Key.Ok && seg != null) {
+            engine?.seekTo((seg.second.end * 1000).toLong()); pos = seg.second.end.toInt()
+            return@handler true
+        }
         if (!shown) {
             shown = true
             when (k) {
@@ -340,6 +373,15 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 LaunchedEffect(Unit) { while (true) { delay(5000); now = LocalTime.now() } }
                 T(now.format(hhmm), 44f, weight = 300, letterSpacingEm = -.02f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.px, end = 96.px))
             }
+        }
+        // Skip intro / Skip recap (IntroDB): bottom right, for the first 8 s of the segment and whenever the controls
+        // are up; OK skips while the controls are hidden
+        val segNow = if (Settings.skipSegments.value == "button") activeSegment(segs, pos) else null
+        val segShow = segNow != null && (pos - segNow.second.start < 8 || shown)
+        val segA by androidx.compose.animation.core.animateFloatAsState(if (segShow) 1f else 0f, tween(300, easing = CssEase), label = "seg")
+        if (segA > 0f) Box(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = if (shown) 300.px else 96.px).graphicsLayer { alpha = segA }
+            .clip(RoundedCornerShape(30.px)).background(Color.White.copy(.92f)).padding(horizontal = 34.px, vertical = 14.px)) {
+            T(if (segNow?.first == "recap") "Skip recap" else "Skip intro", 26f, weight = 400, color = Color.Black)
         }
         // notes (resumed, switched to VLC) show briefly on their own, controls or not
         note?.let { T(it, 24f, weight = 400, color = Ink80, shadow = Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx), modifier = Modifier.offset(96.px, 112.px)) }
@@ -484,4 +526,9 @@ private fun DrawScope.skipIcon(fwd: Boolean) {
     }
 }
 
-
+/** The intro or recap being played now (IntroDB), with a couple of seconds' margin at its end. */
+private fun activeSegment(s: im.wills.mirror.data.IntroDb.Segments?, pos: Int): Pair<String, im.wills.mirror.data.IntroDb.Segment>? {
+    if (s == null) return null
+    for ((n, sg) in listOf("recap" to s.recap, "intro" to s.intro)) if (sg != null && pos >= sg.start && pos < sg.end - 2) return n to sg
+    return null
+}

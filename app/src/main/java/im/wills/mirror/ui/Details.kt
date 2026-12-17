@@ -51,6 +51,9 @@ import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 
 fun runtimeText(min: Int): String = when {
@@ -128,6 +131,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 val x = Tmdb.details(type, seed.id)
                 // decode the logo before showing, so the overview never shifts when it appears
                 img(x.logo)?.let { u -> runCatching { Images.logo(u) } }
+                // not fetched ahead: let the expanding picture finish before the page builds, so it never stutters
+                if (nav.fly?.uid == entry.uid) withTimeoutOrNull(1500) { snapshotFlow { nav.fly?.uid != entry.uid }.first { it } }
                 d = x
                 // explicit-title check on More like this after the page is up (it sits below the fold)
                 val fine = Tmdb.refineSimilar(x)
@@ -161,9 +166,17 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     Library.progress.intValue
     val showKey = dd?.imdbId ?: x.title
     val lastEp = if (tv && dd != null) Library.lastEpisode(showKey) else null
+    // a finished episode: Play moves on to the next one (same season, else the next season's first)
+    var upNext by remember { mutableStateOf<Episode?>(null) }
+    LaunchedEffect(lastEp?.season, lastEp?.episode, lastEp?.done, dd?.seasons?.size) {
+        val l = lastEp?.takeIf { it.done } ?: run { upNext = null; return@LaunchedEffect }
+        val here = runCatching { Tmdb.season(seed.id, l.season) }.getOrNull()
+        upNext = here?.firstOrNull { it.n == l.episode + 1 }
+            ?: dd?.seasons?.firstOrNull { it.number > l.season }?.let { ns -> runCatching { Tmdb.season(seed.id, ns.number).firstOrNull() }.getOrNull() }
+    }
     val resumeLabel: String? = when {
         dd == null -> null
-        tv -> lastEp?.let { "S${it.season} E${it.episode}" }
+        tv -> lastEp?.takeIf { !it.done }?.let { "S${it.season} E${it.episode}" }
         Library.resumeAt(showKey) > 0 -> ""
         else -> null
     }
@@ -173,7 +186,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
 
     LaunchedEffect(cur, moreCol, dd) {
-        if (cur == "more" && dd != null) for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
+        if (cur == "more" && dd != null) {
+            for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
+            delay(150)
+            dd.similar.getOrNull(moreCol)?.let { Images.prefetch(it) }
+        }
     }
 
     entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f) else null }
@@ -207,7 +224,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                     btn == nBtns - 1 -> Library.toggleSaved(dd.item)
                     else -> {
                         // holding OK on Play always opens the source list (for "Play the first source")
-                        val a = lastEp?.let { sourcesForLast(it) } ?: sourcesFor(if (tv) firstEp else null)
+                        val a = lastEp?.takeIf { !it.done }?.let { sourcesForLast(it) } ?: sourcesFor(if (tv) (upNext ?: firstEp) else null)
                         nav.push(Screen.Sources(if (k == Key.LongOk) a.manual() else a))
                     }
                 }
@@ -339,7 +356,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         if (tv) add("Episodes")
                         add(if (saved) "In Library" else "Save")
                     }
-                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv, extra = if (i == 0) resumeLabel?.ifEmpty { null } else null) }
+                    val nextLabel = upNext?.let { "S${it.season} E${it.n}" }
+                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv, extra = if (i == 0) (resumeLabel?.ifEmpty { null } ?: nextLabel) else null) }
                 }
             }
             val total = info.size + 3 // logo, info parts, buttons, pointers
@@ -351,7 +369,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 buttons(Modifier.align(Alignment.BottomStart).padding(start = EDGE_D.px, bottom = EDGE_D.px).stagger(info.size + 2, total))
             }
 
-            if (dd != null) {
+            // the two lower pages (cast, More like this) are built only once the opening has settled, or as soon as you
+            // head down, so nothing heavy is composed while the picture expands
+            var lower by remember { mutableStateOf(false) }
+            LaunchedEffect(phase, dd != null) { if (phase == Phase.Open && dd != null) { delay(700); lower = true } }
+            if (row > 0) lower = true
+            if (dd != null && lower) {
                 val pageMod = Modifier.stagger(1, 1)
                 // ---------- page 1: cast & details ----------
                 Box(Modifier.offset(y = 1080.px).size(1920.px, 1080.px).then(pageMod)) {

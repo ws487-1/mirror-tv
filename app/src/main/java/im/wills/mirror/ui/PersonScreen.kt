@@ -29,6 +29,7 @@ import im.wills.mirror.data.Person
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
@@ -64,6 +65,8 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
 
     val items = p?.credits ?: emptyList()
     val c = col.coerceIn(0, maxOf(0, items.size - 1))
+    // a poster focused for a moment: fetch its Details page ahead, so opening it is smooth
+    LaunchedEffect(items.getOrNull(c)?.key) { val it = items.getOrNull(c) ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
 
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }

@@ -210,6 +210,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     var baseBg by remember { mutableStateOf<String?>(null) }
     if (baseBg == null) baseBg = trending.firstOrNull { it.backdrop != null }?.backdrop
     val focused = if (zone == "results") shown.getOrNull(rc) else null
+    // a result focused for a moment: fetch its Details page ahead, so opening it is smooth
+    LaunchedEffect(focused?.key) { val it = focused?.takeIf { f -> !f.isPerson } ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
     val bg = focused?.backdrop ?: baseBg
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(img(bg))

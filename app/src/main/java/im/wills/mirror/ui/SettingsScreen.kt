@@ -154,6 +154,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             if (Settings.player.value == "external") add(SRow("app", "External app", "The app sources open in. OK to change.",
                 Settings.externalName.value.ifEmpty { "Choose" }, ok = { pickApp() }))
             add(choice("autoSource", "Play the first source", "Skip the source list. Hold OK on Play or an episode to choose yourself.", Settings.autoSource, ON_OFF))
+            add(choice("skipSegments", "Skip intros and recaps", "Uses IntroDB's community timings, where a title has them.", Settings.skipSegments, listOf("button" to "Show a button", "auto" to "Automatically", "off" to "Off")))
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
             add(choice("subSize", "Subtitle size", "", Settings.subSize, SUBS))

@@ -37,15 +37,15 @@ object Library {
     val progress = androidx.compose.runtime.mutableIntStateOf(0)
 
     /** A series' last-played episode: season, episode and what's needed to open its sources again. */
-    class LastEp(val season: Int, val episode: Int, val name: String, val still: String?, val runtime: Int)
+    class LastEp(val season: Int, val episode: Int, val name: String, val still: String?, val runtime: Int, val done: Boolean = false)
     fun lastEpisode(show: String): LastEp? = runCatching {
         val o = JSONObject(prefs.getString("lastEp", "{}")!!).optJSONObject(show) ?: return null
-        LastEp(o.getInt("s"), o.getInt("e"), o.optString("n"), o.optString("still").ifEmpty { null }, o.optInt("rt"))
+        LastEp(o.getInt("s"), o.getInt("e"), o.optString("n"), o.optString("still").ifEmpty { null }, o.optInt("rt"), o.optBoolean("f"))
     }.getOrNull()
     fun saveLastEpisode(show: String, e: LastEp) {
         val o = runCatching { JSONObject(prefs.getString("lastEp", "{}")!!) }.getOrDefault(JSONObject())
         o.remove(show)
-        o.put(show, JSONObject().put("s", e.season).put("e", e.episode).put("n", e.name).put("still", e.still ?: "").put("rt", e.runtime))
+        o.put(show, JSONObject().put("s", e.season).put("e", e.episode).put("n", e.name).put("still", e.still ?: "").put("rt", e.runtime).put("f", e.done))
         while (o.length() > 200) o.remove(o.keys().next())
         prefs.edit().putString("lastEp", o.toString()).apply()
         progress.intValue++
@@ -53,7 +53,7 @@ object Library {
 
     /** Settings > Data: forget all watch progress. */
     fun clearWatched() {
-        prefs.edit().remove("resume").remove("lastEp").apply()
+        prefs.edit().remove("resume").remove("progress").remove("lastEp").apply()
         progress.intValue++
     }
 
@@ -64,15 +64,33 @@ object Library {
         Settings.reload()
     }
 
-    /** Where playback stopped, in seconds, per title or episode (the last 200). */
-    fun resumeAt(key: String): Int = runCatching { JSONObject(prefs.getString("resume", "{}")!!).optInt(key, 0) }.getOrDefault(0)
-    fun saveResume(key: String, sec: Int) {
-        val o = runCatching { JSONObject(prefs.getString("resume", "{}")!!) }.getOrDefault(JSONObject())
+    /** The progress key of a movie ([season] 0) or an episode. */
+    fun progressKey(id: String, season: Int, episode: Int) = if (season > 0) "$id:$season:$episode" else id
+
+    /**
+     * Watch progress per movie or episode (the last 400): where it stopped, its length, seconds really played, when,
+     * and whether it's finished (see WatchRules). Only started titles are kept.
+     */
+    class Progress(val pos: Int, val dur: Int, val played: Int, val at: Long, val done: Boolean)
+
+    fun progressOf(key: String): Progress? = runCatching {
+        val o = JSONObject(prefs.getString("progress", "{}")!!).optJSONObject(key) ?: return@runCatching null
+        Progress(o.optInt("p"), o.optInt("d"), o.optInt("w"), o.optLong("t"), o.optBoolean("f"))
+    }.getOrNull()
+
+    fun saveProgress(key: String, p: Progress) {
+        val o = runCatching { JSONObject(prefs.getString("progress", "{}")!!) }.getOrDefault(JSONObject())
         o.remove(key)
-        if (sec > 0) o.put(key, sec)
+        o.put(key, JSONObject().put("p", p.pos).put("d", p.dur).put("w", p.played).put("t", p.at).put("f", p.done))
         while (o.length() > 400) o.remove(o.keys().next())
-        prefs.edit().putString("resume", o.toString()).apply()
+        prefs.edit().putString("progress", o.toString()).apply()
         progress.intValue++
+    }
+
+    /** Where to resume, in seconds (0: from the start, or finished). Older builds' resume points are still read. */
+    fun resumeAt(key: String): Int {
+        progressOf(key)?.let { return if (it.done) 0 else it.pos }
+        return runCatching { JSONObject(prefs.getString("resume", "{}")!!).optInt(key, 0) }.getOrDefault(0)
     }
 
     fun set(ctx: Context, key: String, v: Any) {

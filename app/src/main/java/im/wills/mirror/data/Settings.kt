@@ -46,6 +46,8 @@ object Settings {
     val autoSource = p("autoSource", false)
     /** Seconds without a picture before trying the next source; 0 = off. */
     val nextAfter = p("nextAfter", 0)
+    /** IntroDB intros and recaps: "button" (Skip intro shows), "auto" (skipped by itself), "off". */
+    val skipSegments = p("skipSegments", "button")
     val playerClock = p("playerClock", true)
     val subSize = p("subSize", 1)
 
