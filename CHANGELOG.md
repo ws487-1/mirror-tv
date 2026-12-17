@@ -1,5 +1,8 @@
 # Changelog
 
+## v18
+- Settings is brighter: the blurred artwork behind it (like Explore and Search) instead of black, lighter descriptions and section names, a slightly brighter focus box.
+
 ## v17
 - Trailers: when a 4K trailer fails to start or breaks part way, Mirror falls back to the same trailer at 1080p (carrying on from the same moment).
 

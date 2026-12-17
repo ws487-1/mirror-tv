@@ -39,6 +39,7 @@ import im.wills.mirror.data.Library
 import im.wills.mirror.data.Pref
 import im.wills.mirror.data.Settings
 import im.wills.mirror.data.Tmdb
+import im.wills.mirror.data.img
 import im.wills.mirror.update.Updater
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -290,6 +291,8 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // the same blurred artwork as Explore and Search (Home's first title), instead of plain black
+        BlurBackdrop(img(Tmdb.peekHome()?.firstOrNull()?.backdrop))
         // left: title and sections
         Column(Modifier.offset(96.px, 72.px).width(420.px)) {
             T("Settings", 64f, weight = 200, lineHeight = 1.2f, letterSpacingEm = -.01f)
@@ -297,7 +300,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 sections.forEachIndexed { n, (name, _) ->
                     val on = n == sec
                     val foc = on && !inRows
-                    val c by animateColorAsState(if (foc) Color.White else if (on) Ink80 else Ink45, tween(220, easing = CssEase), label = "sc")
+                    val c by animateColorAsState(if (foc) Color.White else if (on) Ink80 else Ink60, tween(220, easing = CssEase), label = "sc")
                     val sc by animateFloatAsState(if (foc) 1.06f else 1f, tween(250, easing = Ease), label = "ss")
                     Row(Modifier.height(72.px), verticalAlignment = Alignment.CenterVertically) {
                         // a short bar marks the open section
@@ -327,19 +330,19 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
 private fun SettingRow(r: SRow, on: Boolean, dim: Boolean) {
     val color by animateColorAsState(if (on) Color.White else if (dim) Ink60 else Ink80, tween(200, easing = CssEase), label = "c")
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = CssEase), label = "bg")
-    Box(Modifier.fillMaxWidth().padding(bottom = 6.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.07f * bg))
+    Box(Modifier.fillMaxWidth().padding(bottom = 6.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.10f * bg))
         .padding(horizontal = 32.px, vertical = 20.px)) {
         if (r.id == "credits") {
             Column {
                 T(r.label, 30f, weight = if (on) 400 else 300, colorProducer = { color })
-                T(r.desc, 20f, color = Ink45, lineHeight = 1.45f, modifier = Modifier.padding(top = 8.px))
+                T(r.desc, 20f, color = Ink60, lineHeight = 1.45f, modifier = Modifier.padding(top = 8.px))
             }
             return@Box
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 T(r.label, 30f, weight = if (on) 400 else 300, colorProducer = { color })
-                if (r.desc.isNotEmpty()) T(r.desc, 20f, color = Ink45, lineHeight = 1.35f, maxLines = 2, modifier = Modifier.padding(top = 6.px).width(760.px))
+                if (r.desc.isNotEmpty()) T(r.desc, 20f, color = Ink60, lineHeight = 1.35f, maxLines = 2, modifier = Modifier.padding(top = 6.px).width(760.px))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // a choice shows small arrows either side of its value while focused
