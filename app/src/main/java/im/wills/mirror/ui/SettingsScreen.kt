@@ -365,9 +365,9 @@ private fun SettingRow(r: SRow, on: Boolean, dim: Boolean) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // a choice shows small arrows either side of its value while focused
-                if (r.choice) T("‹", 30f, color = if (on) Ink60 else Color.Transparent, modifier = Modifier.padding(end = 16.px))
+                if (r.choice) NavChevron(ChevronDir.Left, Modifier.padding(end = 8.px).graphicsLayer { alpha = if (on) 1f else 0f })
                 T(r.value, 28f, weight = 400, colorProducer = { color })
-                if (r.choice) T("›", 30f, color = if (on) Ink60 else Color.Transparent, modifier = Modifier.padding(start = 16.px))
+                if (r.choice) NavChevron(ChevronDir.Right, Modifier.padding(start = 8.px).graphicsLayer { alpha = if (on) 1f else 0f })
             }
         }
     }

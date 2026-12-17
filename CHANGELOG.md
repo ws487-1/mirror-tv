@@ -1,5 +1,8 @@
 # Changelog
 
+## v24
+- One navigation chevron everywhere (page arrows, Details up/down, Settings choices): 20% smaller, wider 120° angle.
+
 ## v23
 - Art screensaver (Settings: start after, time per picture, Trending or My Library, clock, titles).
 - Explore: word rows moved up; neighbouring lists preload; the blur keeps the last artwork; Home's menu preloads Explore; other lists are dropped on leaving.

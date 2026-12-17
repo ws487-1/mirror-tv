@@ -358,13 +358,31 @@ fun RatingChips(r: im.wills.mirror.data.Ratings, size: Float = 18f, lead: Float 
 fun PageArrow(cx: Float, cy: Float, left: Boolean, on: Boolean) {
     val a by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, androidx.compose.animation.core.tween(250, easing = CssEase), label = "pa")
     if (a <= 0f) return
-    Box(Modifier.offset((cx - 12f).px, (cy - 20f).px).size(24.px, 40.px).graphicsLayer { alpha = a }.drawBehind {
-        val w = size.width; val h = size.height
-        val x0 = if (left) w * .7f else w * .3f
-        val x1 = if (left) w * .3f else w * .7f
-        val st = 2.5f.spx
-        drawLine(Ink60, Offset(x0, h * .15f), Offset(x1, h * .5f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-        drawLine(Ink60, Offset(x1, h * .5f), Offset(x0, h * .85f), st, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    NavChevron(if (left) ChevronDir.Left else ChevronDir.Right, Modifier.offset((cx - CHEVRON_BOX / 2).px, (cy - CHEVRON_BOX / 2).px).graphicsLayer { alpha = a })
+}
+
+enum class ChevronDir { Left, Right, Up, Down }
+
+/** The one navigation chevron used everywhere (Will, round 11): arms 20.4 px, 120° inside angle, 2.5 px round stroke. */
+const val CHEVRON_ARM = 20.4f
+const val CHEVRON_BOX = 36f
+
+@Composable
+fun NavChevron(dir: ChevronDir, modifier: Modifier = Modifier) {
+    Box(modifier.size(CHEVRON_BOX.px).drawBehind {
+        val k = size.width / CHEVRON_BOX
+        val along = CHEVRON_ARM * .5f * k // cos 60°: depth of the V
+        val across = CHEVRON_ARM * .8660254f * k // sin 60°: half its span
+        val c = Offset(size.width / 2, size.height / 2)
+        // tip and the two ends, centred in the box
+        val (tip, e1, e2) = when (dir) {
+            ChevronDir.Right -> Triple(Offset(c.x + along / 2, c.y), Offset(c.x - along / 2, c.y - across), Offset(c.x - along / 2, c.y + across))
+            ChevronDir.Left -> Triple(Offset(c.x - along / 2, c.y), Offset(c.x + along / 2, c.y - across), Offset(c.x + along / 2, c.y + across))
+            ChevronDir.Down -> Triple(Offset(c.x, c.y + along / 2), Offset(c.x - across, c.y - along / 2), Offset(c.x + across, c.y - along / 2))
+            ChevronDir.Up -> Triple(Offset(c.x, c.y - along / 2), Offset(c.x - across, c.y + along / 2), Offset(c.x + across, c.y + along / 2))
+        }
+        val p = androidx.compose.ui.graphics.Path().apply { moveTo(e1.x, e1.y); lineTo(tip.x, tip.y); lineTo(e2.x, e2.y) }
+        drawPath(p, Ink60, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f.spx, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
     })
 }
 

@@ -469,23 +469,14 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         }
         val upA by animateFloatAsState(if (page > 0) 1f else 0f, tween(400, easing = CssEase), label = "up")
         val downA by animateFloatAsState(if (page < rows.size - 1 && dd != null) 1f else 0f, tween(400, easing = CssEase), label = "down")
-        Chevron(up = true, modifier = Modifier.align(Alignment.TopCenter).padding(top = 22.px).graphicsLayer { alpha = upA * reveal() })
-        Chevron(up = false, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 22.px).graphicsLayer { alpha = downA * reveal() })
+        Chevron(up = true, modifier = Modifier.align(Alignment.TopCenter).padding(top = 11.px).graphicsLayer { alpha = upA * reveal() })
+        Chevron(up = false, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 11.px).graphicsLayer { alpha = downA * reveal() })
     }
 }
 
 /** A flat, wide "V" (or upside-down V): the hint that the page continues that way. */
 @Composable
-fun Chevron(up: Boolean, modifier: Modifier = Modifier) {
-    Box(modifier.size(44.px, 14.px).drawBehind {
-        val w = size.width; val h = size.height
-        val sw = 3.spx
-        val y0 = if (up) h - sw else sw
-        val y1 = if (up) sw else h - sw
-        val p = androidx.compose.ui.graphics.Path().apply { moveTo(sw, y0); lineTo(w / 2, y1); lineTo(w - sw, y0) }
-        drawPath(p, Ink60, style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-    })
-}
+fun Chevron(up: Boolean, modifier: Modifier = Modifier) = NavChevron(if (up) ChevronDir.Up else ChevronDir.Down, modifier)
 
 /** The rating chip (.chip), now IMDb. */
 @Composable
