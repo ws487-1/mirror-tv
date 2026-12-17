@@ -157,7 +157,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         "Trailers" to listOf(
             choice("trailerHome", "On Home", "Plays in the artwork while focus rests on a poster.", Settings.trailerHome, TRAILER_START),
             choice("trailerExplore", "On Explore", "Plays in the artwork beside the posters.", Settings.trailerExplore, TRAILER_START),
-            choice("trailerDetails", "On Details", "Plays behind the overview. A trailer already playing on Home or Explore carries on here.", Settings.trailerDetails, TRAILER_START),
+            choice("trailerDetails", "On Details", "Plays behind the overview. A trailer already playing on Home, Explore or More like this carries on here, growing into the page as it opens.", Settings.trailerDetails, TRAILER_START),
             choice("trailerMore", "In More like this", "Plays in the artwork above the posters.", Settings.trailerMore, TRAILER_START),
             choice("trailerSound", "Sound", "", Settings.trailerSound, listOf("on" to "On", "quiet" to "Quieter", "mute" to "Mute")),
             choice("trailerQuality", "Quality", "4K where the box can play it, otherwise the best it can. 1080p uses less data and memory.", Settings.trailerQuality, listOf(2160 to "4K", 1080 to "1080p")),

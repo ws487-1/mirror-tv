@@ -113,7 +113,7 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     var cardSnap: (() -> CardSnap?)? = null
 }
 
-class FlyState(val uid: Int, val dir: Dir, val bmp: ImageBitmap, val from: Rect, val to: Rect, val snap: CardSnap?) {
+class FlyState(val uid: Int, val dir: Dir, val bmp: ImageBitmap, val from: Rect, val to: Rect, val snap: CardSnap?, val key: String? = null) {
     val t = Animatable(0f)
     val radius = Animatable(if (dir == Dir.Open) 4f else 0f)
     /** The card's light shade. */
@@ -230,7 +230,7 @@ class Nav(private val scope: CoroutineScope) {
             }
             val e = Entry(++uid, Screen.Details(item), Phase.Opening, Hero(url, bmp, snap.rect, card = card, from = snap))
             stack += e
-            val f = FlyState(e.uid, Dir.Open, bmp, snap.rect, FULL, snap)
+            val f = FlyState(e.uid, Dir.Open, bmp, snap.rect, FULL, snap, item.key)
             fly = f
             launch { f.t.animateTo(1f, tween(FLY_MS, easing = FlyEase)) }
             launch { f.radius.animateTo(0f, tween(FLY_MS, easing = CssEase)) }
@@ -242,6 +242,11 @@ class Nav(private val scope: CoroutineScope) {
             e.phase = Phase.Open
             // keep the moving image until Details' own backdrop is painted underneath
             withTimeoutOrNull(500) { snapshotFlow { e.bgReady }.first { it } }
+            // a trailer carried in the moving picture: keep it until Details has taken it over and drawn a frame
+            if (TrailerHandoff.parked?.first == item.key) {
+                withTimeoutOrNull(1500) { snapshotFlow { TrailerHandoff.parked?.first != item.key }.first { it } }
+                repeat(4) { withFrameNanos { } }
+            }
             withFrameNanos { }
             withFrameNanos { }
             if (fly === f) fly = null

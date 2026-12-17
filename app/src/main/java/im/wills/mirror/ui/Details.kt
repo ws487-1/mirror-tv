@@ -270,7 +270,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         ) {
             Crossfade(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), instant = true, onReady = { entry.bgReady = true })
             // Settings > Trailers on Details: behind the overview, back to the artwork when it ends
-            TrailerLayer(dd?.item, dd != null && cur == "actions" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value)
+            TrailerLayer(x, cur == "actions" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value)
         }
         Box(Modifier.fillMaxSize().detailsShade { shade.value })
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.74f * deep * shade.value)) })

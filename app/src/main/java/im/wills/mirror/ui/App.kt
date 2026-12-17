@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -95,6 +98,14 @@ private fun Fly(f: FlyState) {
                 .background(Color.Black)
         ) {
             Image(bitmap = f.bmp, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            // a trailer playing in the card carries on in the expanding picture instead of the artwork; kept until the
+            // fly ends (Details takes the player, this view holds its last frame meanwhile)
+            if (f.dir == Dir.Open) {
+                val parked = TrailerHandoff.parked
+                var video by remember { mutableStateOf<androidx.media3.exoplayer.ExoPlayer?>(null) }
+                if (video == null && parked != null && parked.first == f.key) video = parked.second
+                video?.let { VideoSurface(it, Modifier.fillMaxSize()) }
+            }
             Box(Modifier.fillMaxSize().artShade { f.art.value })
             Box(Modifier.fillMaxSize().detailsShade { f.shade.value })
             val snap = f.snap

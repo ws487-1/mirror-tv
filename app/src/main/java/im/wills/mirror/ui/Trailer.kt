@@ -50,10 +50,14 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
     val report by rememberUpdatedState(onPlaying)
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var playingKey by remember { mutableStateOf<String?>(null) }
+    // handed on to the Details page that's opening: its view stays up (holding the last frame) under the expanding
+    // picture, but the player now belongs to the next screen
+    var ghost by remember { mutableStateOf<ExoPlayer?>(null) }
     val alpha = remember { Animatable(0f) }
     val played = remember { HashSet<String>() }
 
     LaunchedEffect(item?.key, active, startAfter) {
+        if (ghost != null) { ghost = null; alpha.snapTo(0f) }
         // Leaving with a trailer on screen: if it's going on into the Details page of the same title (Settings >
         // Trailers > On Details), hand the player over so it carries on instead of starting again. Otherwise fade away.
         player?.let { old ->
@@ -61,7 +65,9 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
             val k = playingKey
             if (!active && k != null && Settings.trailerDetails.value >= 0 && TrailerHandoff.wanted(k)) {
                 player = null; playingKey = null
+                ghost = old
                 TrailerHandoff.offer(k, old)
+                return@LaunchedEffect
             } else {
                 alpha.animateTo(0f, tween(350, easing = CssEase)); old.release(); if (player === old) player = null
             }
@@ -73,7 +79,8 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
         TrailerHandoff.take(it.key)?.let { p ->
             player = p; playingKey = it.key; played += it.key
             report(true)
-            alpha.animateTo(1f, tween(450, easing = CssEase))
+            // already full screen in the expanding picture: show it at once, no fade
+            alpha.snapTo(1f)
             if (p.playbackState != Player.STATE_ENDED) awaitEnd(p)
             report(false)
             alpha.animateTo(0f, tween(800, easing = CssEase))
@@ -112,9 +119,14 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
         }
     }
 
-    val p = player ?: return
-    // the 16:9 picture covers the area (cropped at the edges if the shape differs)
-    BoxWithConstraints(modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value; clip = true }, contentAlignment = Alignment.Center) {
+    val p = player ?: ghost ?: return
+    VideoSurface(p, modifier.graphicsLayer { this.alpha = alpha.value })
+}
+
+/** A player's picture: 16:9, covering the area (cropped at the edges if the shape differs). Takes the player's output. */
+@Composable
+fun VideoSurface(p: ExoPlayer, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.fillMaxSize().graphicsLayer { clip = true }, contentAlignment = Alignment.Center) {
         val r = maxWidth / maxHeight
         val m = if (r > 16f / 9f) Modifier.requiredSize(maxWidth, maxWidth * 9f / 16f) else Modifier.requiredSize(maxHeight * 16f / 9f, maxHeight)
         androidx.compose.runtime.key(p) {
@@ -168,7 +180,11 @@ object TrailerHandoff {
     private var key: String? = null
     private var player: ExoPlayer? = null
     private val h = android.os.Handler(android.os.Looper.getMainLooper())
-    private val drop = Runnable { player?.release(); player = null; key = null }
+    private val drop = Runnable { player?.release(); player = null; key = null; parked = null }
+
+    /** The trailer waiting for its Details page (title key, player): the expanding picture shows it meanwhile. */
+    var parked by mutableStateOf<Pair<String, ExoPlayer>?>(null)
+        private set
 
     /** Opening the Details page of this title right now (set by Nav when a title opens). */
     var opening: String? = null
@@ -176,14 +192,14 @@ object TrailerHandoff {
 
     fun offer(k: String, p: ExoPlayer) {
         h.removeCallbacks(drop); if (player !== p) player?.release()
-        key = k; player = p
+        key = k; player = p; parked = k to p
         h.postDelayed(drop, 2500)
     }
 
     fun take(k: String): ExoPlayer? {
         if (key != k) return null
         h.removeCallbacks(drop)
-        val p = player; player = null; key = null; opening = null
+        val p = player; player = null; key = null; opening = null; parked = null
         return p
     }
 }

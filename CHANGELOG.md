@@ -1,5 +1,9 @@
 # Changelog
 
+## v12 (trailer into Details)
+- Opening a title while its trailer plays (Home, Explore or More like this) now expands the trailer itself into the Details page: the same opening animation, with the moving trailer in place of the artwork, and no fade to the artwork and back.
+- Settings > Trailers > On Details describes this, including More like this.
+
 ## v11 (fix)
 - Cast pages and Details open instantly again. v10 checked every title for explicit content before showing the page; now the page appears at once and explicit titles drop out a moment later, keeping focus where it was. List pages never wait more than 1.2 s for the check.
 
