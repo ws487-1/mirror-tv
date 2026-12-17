@@ -103,16 +103,19 @@ object Trailers {
     private suspend fun resolve(videoId: String, maxHeight: Int): List<Source> {
         config()
         val adaptive = ArrayList<Source>(); val hls = ArrayList<Source>(); val muxed = ArrayList<Source>()
+        // with 4K chosen, the same files at 1080p come next, so a 4K stream that fails falls back to 1080p
+        val lower = ArrayList<Source>()
         for (c in CLIENTS) {
             val res = runCatching { player(videoId, c) }.getOrElse { note("$videoId ${c.name}: ${it.message}"); null } ?: continue
             val ps = res.optJSONObject("playabilityStatus")
             val sd = res.optJSONObject("streamingData")
             if (sd == null) { note("$videoId ${c.name}: ${ps?.optString("status")} ${ps?.optString("reason") ?: ""}".trim()); continue }
-            pickAdaptive(sd, maxHeight, c)?.let { adaptive += it }
+            val best = pickAdaptive(sd, maxHeight, c)?.also { adaptive += it }
+            if (maxHeight > 1080 && (best == null || best.height > 1080)) pickAdaptive(sd, 1080, c)?.let { lower += it }
             sd.optStr("hlsManifestUrl")?.let { hls += Source(it, null, true, 0, c.ua, "${c.name} HLS") }
             parse(sd.optJSONArray("formats")).maxByOrNull { it.height }?.let { muxed += Source(it.url, null, false, it.height, c.ua, "${c.name} combined ${it.height}p") }
         }
-        val all = adaptive + hls + muxed
+        val all = adaptive + lower + hls + muxed
         note("$videoId: ${all.size} ways to play" + (all.firstOrNull()?.let { " (best: ${it.label})" } ?: ""))
         return all
     }

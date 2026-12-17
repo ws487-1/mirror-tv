@@ -1,5 +1,8 @@
 # Changelog
 
+## v17
+- Trailers: when a 4K trailer fails to start or breaks part way, Mirror falls back to the same trailer at 1080p (carrying on from the same moment).
+
 ## v16 (smooth Details, watch rules, skip intro)
 - Details opens smoothly the first time: titles are fetched ahead when focus rests on them anywhere (Home, Explore, Library, Search, cast pages, More like this); if you open one faster than that, the page waits for the expanding picture to finish before it builds; the cast and More like this pages are built only after the opening settles.
 - Watch progress has new rules: a title counts as started after 2 minutes really played (1 minute for videos under 30 minutes), so a quick look leaves no trace; it counts as finished when the credits begin (IntroDB) or else at 90% of a movie, or 2 minutes before the end of an episode. A finished episode makes Play on the series move on to the next episode. Fixed: Resume never showed for movies.
