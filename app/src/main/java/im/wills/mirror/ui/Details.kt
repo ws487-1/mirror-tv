@@ -118,7 +118,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     var btn by remember { mutableIntStateOf(0) }
     var castCol by remember { mutableIntStateOf(0) }
     var moreCol by remember { mutableIntStateOf(0) }
-    var imdb by remember { mutableStateOf<String?>(null) }
+    var ratings by remember { mutableStateOf<im.wills.mirror.data.Ratings?>(null) }
     var firstEp by remember { mutableStateOf<Episode?>(null) }
     val stageArt = remember { ArtState() }
     val scope = rememberCoroutineScope()
@@ -153,7 +153,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         delay(250)
         Images.prefetchPerson(c.id, img(c.photo))
     }
-    LaunchedEffect(d?.imdbId) { imdb = Tmdb.peekImdb(d?.imdbId)?.ifEmpty { null } ?: Tmdb.imdbRating(d?.imdbId) }
+    LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating) }
     LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
         val s = d?.seasons?.firstOrNull() ?: return@LaunchedEffect
         if (tv) firstEp = runCatching { Tmdb.season(seed.id, s.number).firstOrNull() }.getOrNull()
@@ -311,7 +311,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             // finished movies are marked (never hidden); a series shows its watched episodes on the Episodes page
             val watched = !tv && dd != null && Library.progressOf(showKey)?.done == true
             val meta = metaLine(dd, x).let { if (watched) listOf("✓ Watched") + it else it }
-            val rating = imdb
+            val rating = ratings
             val genres = x.genres.joinToString(" / ")
             val head: @Composable (Modifier) -> Unit = { m ->
                 Box(m.size(LOGO_SLOT_W.px, LOGO_SLOT_H.px)) {
@@ -331,7 +331,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             info += { m ->
                 Row(m.padding(bottom = 14.px), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.px)) {
                     T(meta.joinToString(" · "), 26f, color = Ink80)
-                    if (rating != null) ImdbChip(rating)
+                    if (rating != null) RatingChips(rating)
                     if (saved) Row(verticalAlignment = Alignment.CenterVertically) {
                         T("·", 20f, color = Ink45)
                         Spacer(Modifier.width(12.px))

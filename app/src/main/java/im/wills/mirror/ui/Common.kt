@@ -22,6 +22,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.height
@@ -301,7 +303,6 @@ private val imdbPath by lazy { androidx.compose.ui.graphics.vector.PathParser().
 /** The rating chip: a thin rounded box with the IMDb wordmark and the score, in the app's text colour. */
 @Composable
 fun ImdbChip(rating: String, size: Float = 18f) {
-    if (!im.wills.mirror.data.Settings.imdb.value) return // Settings > IMDb ratings
     val h = size * .72f // the wordmark's height matches the digits' cap height
     val w = h * (21.11f - 2.89f) / (15.62f - 8.26f)
     Row(
@@ -314,6 +315,36 @@ fun ImdbChip(rating: String, size: Float = 18f) {
         })
         T(rating, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
     }
+}
+
+/** A rating chip with a short text label (Rotten Tomatoes, Metacritic, TMDB). */
+@Composable
+fun LabelChip(label: String, value: String, size: Float = 18f) {
+    Row(
+        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(horizontal = 12.px, vertical = 4.px),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T(label, size * .78f, weight = 700, color = Ink60, letterSpacingEm = .04f)
+        T(value, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
+    }
+}
+
+/**
+ * Every rating chip that Settings > Ratings turns on, in a row (IMDb by default; none when all are off).
+ * [lead]: space before the first chip, only when one shows.
+ */
+@Composable
+fun RatingChips(r: im.wills.mirror.data.Ratings, size: Float = 18f, lead: Float = 0f) {
+    val S = im.wills.mirror.data.Settings
+    val chips = buildList<@Composable () -> Unit> {
+        if (S.imdb.value) r.imdb?.let { add { ImdbChip(it, size) } }
+        if (S.ratingRt.value) r.rt?.let { add { LabelChip("RT", it, size) } }
+        if (S.ratingMc.value) r.mc?.let { add { LabelChip("MC", it, size) } }
+        if (S.ratingTmdb.value) r.tmdb?.let { add { LabelChip("TMDB", it, size) } }
+    }
+    if (chips.isEmpty()) return
+    if (lead > 0) Spacer(Modifier.width(lead.px))
+    Row(horizontalArrangement = Arrangement.spacedBy((size * .6f).px), verticalAlignment = Alignment.CenterVertically) { chips.forEach { it() } }
 }
 
 

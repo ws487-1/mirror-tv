@@ -69,7 +69,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
     fun snap() = art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f)
 
     var info by remember { mutableStateOf<List<String>>(emptyList()) }
-    var rating by remember { mutableStateOf<String?>(null) }
+    var rating by remember { mutableStateOf<im.wills.mirror.data.Ratings?>(null) }
     LaunchedEffect(item?.key) {
         rating = null
         val it = item ?: return@LaunchedEffect
@@ -81,7 +81,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         delay(150)
         val dt = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
         info = listOfNotNull(it.year.ifEmpty { null }, dt?.runtime?.takeIf { r -> r > 0 }?.let { r -> runtimeText(r) } ?: if (it.type == "tv") "Series" else null, dt?.cert?.ifEmpty { null })
-        rating = dt?.imdbId?.let { id -> Tmdb.peekImdb(id)?.ifEmpty { null } ?: Tmdb.imdbRating(id) }
+        rating = if (dt != null) Tmdb.ratings(dt.imdbId, it.rating) else null
         Images.prefetch(it)
     }
 
@@ -165,7 +165,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
                 }
                 Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
                     T(info.joinToString(" · "), 22f, weight = 400, color = Ink80)
-                    rating?.let { Spacer(Modifier.width(16.px)); ImdbChip(it, 17f) }
+                    rating?.let { RatingChips(it, 17f, lead = 16f) }
                 }
                 T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 10.px))
             }

@@ -47,6 +47,10 @@ internal const val POSTER_W = (1920f - 2 * EDGE - (HOME_PER - 1) * 26.4f) / HOME
 internal const val POSTER_H = POSTER_W * 1.5f
 private const val POSTER_STEP = POSTER_W + 26.4f
 
+/** The poster slot under the menu's buttons (nearest the middle of "Settings"): where Down from it lands. */
+private val MENU_POSTER = (((CARD_RECT_RIGHT + 26.4f + 80f) - EDGE - POSTER_W / 2) / POSTER_STEP).let { kotlin.math.round(it).toInt() }.coerceIn(0, HOME_PER - 1)
+private const val CARD_RECT_RIGHT = 1368f + EDGE
+
 private class MenuEntry(val id: String, val label: String)
 
 private val MENU = listOf(
@@ -136,6 +140,9 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         for (d in intArrayOf(0, 1, -1, 2, -2, 3)) list.getOrNull(((cur + d) % list.size + list.size) % list.size)?.let { Images.warm(it) }
     }
 
+    // The menu rests on Explore: get its first screen ready
+    LaunchedEffect(sel, inRail) { if (!inRail && MENU.getOrNull(sel)?.id == "explore") { delay(200); explorePreload(scope) } }
+
     // Focus settled on a title for 150 ms: preload its Details page (cancelled if focus moves on).
     LaunchedEffect(shown?.key, inRail) {
         val it = shown ?: return@LaunchedEffect
@@ -159,10 +166,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         if (!inRail) {
             when (k) {
                 Key.Up -> sel = (sel - 1).coerceIn(0, MENU.size - 1)
-                // Down from the last button enters the row at its first poster.
-                // Down from the last button (or Left/Right anywhere) enters the row at the featured title.
-                Key.Down -> if (sel == MENU.size - 1) { col = feat; inRail = true } else sel++
-                Key.Left, Key.Right -> { col = feat; inRail = true }
+                // Will (round 11): Down from Settings lands on the poster nearest the button (on the page on screen),
+                // Left lands on the featured title (the one behind the artwork), Right does nothing.
+                Key.Down -> if (sel == MENU.size - 1) { col = (feat / HOME_PER) * HOME_PER + MENU_POSTER; inRail = true } else sel++
+                Key.Left -> { col = feat; inRail = true }
+                Key.Right -> {}
                 Key.Ok -> when (MENU[sel].id) {
                     "home" -> { col = feat; inRail = true }
                     "explore" -> nav.push(Screen.Browse("explore"))

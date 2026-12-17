@@ -36,7 +36,13 @@ class MainActivity : ComponentActivity() {
         measureCanvas()
         if (savedInstanceState == null) Greeting.reset()
         if (!im.wills.mirror.data.Settings.greeting.value) Greeting.phase.value = GreetPhase.Done
+        // with Mirror's screensaver on, the box's own one doesn't start over Mirror (ours moves, so nothing burns in)
         setContent {
+            val saverOn = im.wills.mirror.data.Settings.saverAfter.value > 0
+            androidx.compose.runtime.LaunchedEffect(saverOn) {
+                if (saverOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
             val scope = rememberCoroutineScope()
             val n = remember { Nav(scope) }
             nav = n
@@ -82,6 +88,9 @@ class MainActivity : ComponentActivity() {
             else -> return super.dispatchKeyEvent(event)
         }
         val n = nav ?: return true
+        // the screensaver: any key wakes it and does nothing else
+        im.wills.mirror.ui.Screensaver.poke()
+        if (im.wills.mirror.ui.Screensaver.active.value) { if (event.action == KeyEvent.ACTION_UP) im.wills.mirror.ui.Screensaver.active.value = false; return true }
         // OK fires on release, or as LongOk once held for 350 ms (open the source list yourself). 100 ms was shorter
         // than an ordinary press on most remotes, so ordinary presses were read as holds.
         if (k == Key.Ok) {

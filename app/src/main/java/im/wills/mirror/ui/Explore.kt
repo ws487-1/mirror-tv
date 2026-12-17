@@ -40,6 +40,8 @@ import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import kotlin.math.abs
 
 val EXPLORE_TABS = listOf("all" to "All", "movie" to "Movies", "tv" to "Series")
@@ -74,6 +76,33 @@ private object ExploreState {
     val list = mutableStateOf("Popular")
     val genre = mutableStateOf<String?>(null) // null = All
     fun of(key: String) = data.getOrPut(key) { SecData() }
+}
+
+/** The first page of a list ready to show: its posters and first artwork decoded. */
+private suspend fun warmFirst(x: SecData) {
+    kotlinx.coroutines.withTimeoutOrNull(4000) { snapshotFlow { x.items.isNotEmpty() || x.failed }.first { it } }
+    x.items.firstOrNull()?.let { Images.warm(it) }
+    Images.warmPosters(x.items.take(PER), GP_W, GP_H)
+}
+
+/**
+ * Home's menu rests on Explore: the list you'll land on is loaded and its posters decoded, so Explore opens full.
+ * Leaving Explore drops every list but the one you were on (they reload quickly from the network cache).
+ */
+fun explorePreload(scope: kotlinx.coroutines.CoroutineScope) {
+    val tabId = EXPLORE_TABS[ExploreState.tab.intValue].first
+    val list = listsFor(tabId).firstOrNull { it.name == ExploreState.list.value } ?: listsFor(tabId).first()
+    val genre = Tmdb.genresFor(tabId).firstOrNull { it.name == ExploreState.genre.value }
+    val x = ExploreState.of("$tabId:${list.name}:${genre?.name ?: ""}")
+    scope.launch {
+        if (x.items.isEmpty() && !x.loading) runCatching {
+            x.loading = true
+            val p = Tmdb.explorePage(Tmdb.exploreDefs(list, genre, tabId), 1)
+            x.items += p.items; x.pages = 1; x.total = p.totalPages
+        }
+        x.loading = false
+        warmFirst(x)
+    }
 }
 
 private fun listsFor(tab: String) = Tmdb.exploreLists.filter { it.defs(tab).isNotEmpty() }
@@ -148,8 +177,20 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     }
     val defs = Tmdb.exploreDefs(list, genre, tabId)
     // a short wait, so moving through the words only loads the one you stop on
+    // Flicking through the words: the lists either side of the one you're on are fetched ahead (titles, the first
+    // page of posters and the first artwork), so each one shows at once when you reach it.
+    LaunchedEffect(dataKey, zone) {
+        delay(120)
+        val near = when (zone) {
+            "lists" -> listOf(li - 1, li + 1).mapNotNull { lists.getOrNull(it) }.map { "$tabId:${it.name}:${genre?.name ?: ""}" to Tmdb.exploreDefs(it, genre, tabId) }
+            "genres" -> listOf(gi - 1, gi + 1).filter { it in 0..genres.size }.map { g -> genres.getOrNull(g - 1) }
+                .map { g -> "$tabId:${list.name}:${g?.name ?: ""}" to Tmdb.exploreDefs(list, g, tabId) }
+            else -> emptyList()
+        }
+        for ((k, df) in near) { val x = ExploreState.of(k); if (x.items.isEmpty()) loadMore(x, df); warmFirst(x) }
+    }
     LaunchedEffect(dataKey) {
-        if (d.items.isEmpty()) { delay(220); loadMore(d, defs) }
+        if (d.items.isEmpty()) { delay(120); loadMore(d, defs) }
     }
     val fi = d.fi.coerceIn(0, maxOf(0, d.items.size - 1))
     val page = fi / PER
@@ -169,6 +210,9 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     }
 
     entry.cardSnap = { art.snap(GRID_ART) }
+    // leaving Explore: keep only the list you were on (less held in memory on small boxes)
+    val keepKey by androidx.compose.runtime.rememberUpdatedState(dataKey)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { ExploreState.data.keys.retainAll { it == keepKey } } }
 
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone != "grid") zone = "grid" else nav.pop(); return@handler true }
@@ -212,10 +256,13 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        BlurBackdrop(img(item?.backdrop))
+        // the blurred background keeps the last artwork while a new list loads, never dropping to black
+        var lastBg by remember { mutableStateOf<String?>(null) }
+        item?.backdrop?.let { lastBg = it }
+        BlurBackdrop(img(item?.backdrop ?: lastBg))
 
         // All / Movies / Series
-        Row(Modifier.offset(96.px, 64.px)) {
+        Row(Modifier.offset(96.px, 58.px)) {
             EXPLORE_TABS.forEachIndexed { n, (_, label) ->
                 if (n > 0) Spacer(Modifier.width(WORD_GAP.px))
                 val on = n == tab
@@ -229,8 +276,9 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
 
         // lists (Popular, Trending...) on one row, genres (All first) on the row under it; each row is paged like the
         // poster rows: moving past the last word on screen slides the next set in
-        WordRow(listNames, li, listPos, zone == "lists", 128f, measured)
-        WordRow(genreNames, gi, genrePos, zone == "genres", 190f, measured)
+        // the rows sit a little higher and closer, so a focused poster's outline keeps clear of the genre row
+        WordRow(listNames, li, listPos, zone == "lists", 118f, measured)
+        WordRow(genreNames, gi, genrePos, zone == "genres", 174f, measured)
 
         // posters
         // a new section or tab replaces the posters in place; only turning a page slides
@@ -269,7 +317,7 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
                 androidx.compose.animation.Crossfade(info, Modifier.height(36.px), tween<Float>(200, easing = CssEase), label = "info") { inf ->
                     if (inf != null) Row(Modifier.height(36.px), verticalAlignment = Alignment.CenterVertically) {
                         T(inf.parts.joinToString(" · "), 24f, weight = 400, color = Ink80)
-                        inf.imdb?.let { Spacer(Modifier.width(18.px)); ImdbChip(it) }
+                        inf.ratings?.let { RatingChips(it, lead = 18f) }
                     }
                 }
                 T(item.overview, 24f, color = Ink80, lineHeight = 1.5f, maxLines = 3, ellipsis = true, modifier = Modifier.padding(top = 12.px))

@@ -32,7 +32,11 @@ object Settings {
     val greeting = p("greeting", true)
     /** Seconds each Home artwork stays before the next; 0 = no shuffle (stays on the first). */
     val shuffle = p("shuffle", 15)
+    /** Ratings shown beside titles (Settings > Ratings): IMDb on by default, the rest off; all off hides ratings. */
     val imdb = p("imdb", true)
+    val ratingRt = p("ratingRt", false)
+    val ratingMc = p("ratingMc", false)
+    val ratingTmdb = p("ratingTmdb", false)
     /** Episode overview, air date and ratings beside the episode stills. */
     val epDetails = p("epDetails", false)
 
@@ -51,6 +55,12 @@ object Settings {
     val subLang = p("subLang", "off")
     /** Clock: true = 24-hour (21:40), false = 12-hour (9:40 pm). */
     val clock24 = p("clock24", true)
+    /** Screensaver: minutes without a key before it starts (0 = off), seconds per picture, art, clock, titles. */
+    val saverAfter = p("saverAfter", 5)
+    val saverEvery = p("saverEvery", 12)
+    val saverArt = p("saverArt", "trending")
+    val saverClock = p("saverClock", true)
+    val saverTitle = p("saverTitle", true)
     /** Seconds without a picture before trying the next source; 0 = off. */
     val nextAfter = p("nextAfter", 0)
     /** IntroDB intros and recaps: "button" (Skip intro shows), "auto" (skipped by itself), "off". */
@@ -77,6 +87,8 @@ object Settings {
     val hideExplicit = p("hideExplicit", true)
     /** Hide titles that aren't out yet (Explore's Upcoming list still shows them). */
     val hideUnreleased = p("hideUnreleased", false)
+    /** Hide recent films with no digital, disc or TV release yet (cinema-only). */
+    val hideNotDigital = p("hideNotDigital", false)
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

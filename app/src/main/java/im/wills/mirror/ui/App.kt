@@ -70,6 +70,7 @@ fun MirrorRoot(nav: Nav) {
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }
+            Box(Modifier.fillMaxSize().zIndex(6000f)) { ScreensaverLayer(playing = topE.screen is Screen.Player) }
         }
     }
 }

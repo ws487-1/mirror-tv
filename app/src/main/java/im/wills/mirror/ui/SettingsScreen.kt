@@ -135,6 +135,11 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     val sections: List<Pair<String, List<SRow>>> = listOf(
         "Appearance" to listOf(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
+            choice("saverAfter", "Screensaver", "Artwork drifting full screen after this long without a key (not while playing).", Settings.saverAfter, listOf(0 to "Off", 2 to "After 2 min", 5 to "After 5 min", 10 to "After 10 min", 15 to "After 15 min", 30 to "After 30 min")),
+            choice("saverEvery", "Screensaver pictures change every", "", Settings.saverEvery, listOf(8 to "8 s", 12 to "12 s", 20 to "20 s", 30 to "30 s", 60 to "1 min")),
+            choice("saverArt", "Screensaver artwork", "", Settings.saverArt, listOf("trending" to "Trending", "library" to "My Library")),
+            choice("saverClock", "Clock on the screensaver", "", Settings.saverClock, ON_OFF),
+            choice("saverTitle", "Titles on the screensaver", "", Settings.saverTitle, ON_OFF),
             choice("clock24", "Clock", "On Home and in the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
             run {
                 val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value })
@@ -147,7 +152,13 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     if (on.isEmpty()) "Off" else if (on.size == 3) "Everywhere" else on.joinToString(", "), menu = m)
             },
             choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
-            choice("imdb", "IMDb ratings", "The IMDb score on Details, Explore and Library.", Settings.imdb, ON_OFF),
+            run {
+                val list = listOf("IMDb" to Settings.imdb, "Rotten Tomatoes" to Settings.ratingRt, "Metacritic" to Settings.ratingMc, "TMDB" to Settings.ratingTmdb)
+                val on = list.filter { it.second.value }.map { it.first }
+                val m = Menu("Ratings", list.map { (name, pref) -> MenuItem(name, { pref.value }) { pref.value = !pref.value } }, multi = true)
+                SRow("imdb", "Ratings", "Scores beside titles on Details, Explore, Library and episodes. Untick all to hide ratings. Rotten Tomatoes and Metacritic are mostly for films.",
+                    if (on.isEmpty()) "Off" else on.joinToString(", "), menu = m)
+            },
             choice("epDetails", "Episode details", "Air date, rating and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
         ),
         "Playback" to buildList {
@@ -178,6 +189,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         "Content" to listOf(
             choice("hideExplicit", "Explicit titles", "Hides films known for explicit sex (Nymphomaniac, for example). R-rated films still show.", Settings.hideExplicit, listOf(true to "Hidden", false to "Shown")) { Tmdb.contentChanged() },
             choice("hideUnreleased", "Unreleased titles", "Titles that aren't out yet. Explore's Upcoming list always shows them.", Settings.hideUnreleased, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
+            choice("hideNotDigital", "Cinema-only films", "Recent films with no digital, disc or TV release yet, going by TMDB's release dates. Explore's Upcoming list always shows them.", Settings.hideNotDigital, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
         ),
         "Sounds" to listOf(
             choice("sounds", "Navigation sounds", "Normal is full volume, Quiet is half.", Settings.sounds, SOUNDS) { im.wills.mirror.Sound.play(force = it != "off") },

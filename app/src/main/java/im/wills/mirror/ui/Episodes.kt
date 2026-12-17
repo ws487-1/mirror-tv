@@ -286,7 +286,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                         Row(Modifier.height(36.px), verticalAlignment = Alignment.CenterVertically) {
                             val date = airText(e.airDate)
                             T(listOfNotNull("S${e.season} E${e.n}", date).joinToString(" · "), 22f, weight = 400, color = Ink80)
-                            ratings[e.n]?.let { r -> Spacer(Modifier.width(16.px)); ImdbChip(r, 16f) }
+                            RatingChips(im.wills.mirror.data.Ratings(imdb = ratings[e.n], tmdb = e.vote.takeIf { v -> v > 0 }?.let { v -> String.format(java.util.Locale.US, "%.1f", v) }), 16f, lead = 16f)
                         }
                         if (e.overview.isNotBlank()) T(e.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 12, ellipsis = true, modifier = Modifier.padding(top = 14.px))
                     }

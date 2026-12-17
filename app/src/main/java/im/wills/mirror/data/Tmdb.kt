@@ -70,6 +70,9 @@ data class Details(
     val imdbId: String?,
 )
 
+/** Rating texts ("7.8", "93%", "74", "7.6"); null where a source has none. */
+data class Ratings(val imdb: String? = null, val rt: String? = null, val mc: String? = null, val tmdb: String? = null)
+
 data class Person(
     val id: Int, val name: String, val bio: String, val born: String, val died: String, val place: String,
     val department: String, val profile: String?, val backdrop: String?, val knownFor: List<Item>, val credits: List<Item>,
@@ -480,7 +483,7 @@ object Tmdb {
     }
 
     /** Explore's info line for a title, built whole (year, runtime, rating, IMDb) so it appears in one piece. */
-    class Info(val parts: List<String>, val imdb: String?)
+    class Info(val parts: List<String>, val ratings: Ratings?)
     private val infoCache = object : LinkedHashMap<String, Info>(64, .75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Info>) = size > 200
     }
@@ -488,7 +491,7 @@ object Tmdb {
     suspend fun info(it: Item): Info {
         peekInfo(it)?.let { return it }
         val dt = runCatching { details(it.type, it.id) }.getOrNull()
-        val r = dt?.imdbId?.let { id -> peekImdb(id)?.ifEmpty { null } ?: imdbRating(id) }
+        val r = if (dt != null) ratings(dt.imdbId, it.rating) else null
         val runtime = dt?.runtime?.takeIf { r2 -> r2 > 0 }?.let { m -> if (m >= 60) ("${m / 60}h " + (if (m % 60 != 0) "${m % 60}m" else "")).trim() else "${m}m" }
         val inf = Info(listOfNotNull(it.year.ifEmpty { null }, runtime, dt?.cert?.ifEmpty { null }), r)
         if (dt != null) synchronized(infoCache) { infoCache[it.key] = inf }
@@ -505,10 +508,32 @@ object Tmdb {
     private val explicitGate = kotlinx.coroutines.sync.Semaphore(8)
     private val EXPLICIT_TAGS = setOf(155477, 282903)
 
+    // Not out on digital (Settings > Content): a film counts as out once any country has a digital, physical or
+    // TV release dated today or earlier on TMDB. Only films from the last 9 months are checked: older ones are
+    // taken as out (smaller films often have no home-release dates entered at all). Series are out once aired.
+    private val digitalCache = lru<String, Boolean>(4000)
+    private const val DIGITAL_DAYS = 270L
+    private fun recentFilm(it: Item) = it.type == "movie" && !it.isPerson && it.release.isNotEmpty() &&
+        it.release > java.time.LocalDate.now().minusDays(DIGITAL_DAYS).toString()
+
+    /** true when the film is known to have no home release yet (needs [explicit]'s lookup first, or [notDigital]). */
+    private fun knownNotDigital(it: Item) = recentFilm(it) && digitalCache[it.key] == false
+    suspend fun notDigital(it: Item): Boolean {
+        if (!recentFilm(it)) return false
+        digitalCache[it.key]?.let { v -> return !v }
+        probe(it)
+        return digitalCache[it.key] == false
+    }
+
     suspend fun explicit(it: Item): Boolean {
         if (it.adult) return true
         if (it.isPerson) return false
         explicitCache[it.key]?.let { v -> return v }
+        return probe(it)
+    }
+
+    /** One lookup answers both content checks: explicit (returned) and, for films, the home-release date. */
+    private suspend fun probe(it: Item): Boolean {
         val d = runCatching {
             explicitGate.withPermit {
                 if (it.type == "movie") get("/movie/${it.id}", mapOf("append_to_response" to "release_dates,keywords"), store = false)
@@ -518,9 +543,12 @@ object Tmdb {
         var bad = d.optBoolean("adult", false)
         val kw = d.optJSONObject("keywords")?.optJSONArray("keywords") ?: d.optJSONArray("results")
         kw?.forEachObj { k -> if (k.optInt("id") in EXPLICIT_TAGS) bad = true }
+        val today = java.time.LocalDate.now().toString()
+        var home = false
         d.optJSONObject("release_dates")?.optJSONArray("results")?.forEachObj { c ->
             val country = c.optString("iso_3166_1")
             c.optJSONArray("release_dates")?.forEachObj { r ->
+                if (r.optInt("type") in 4..6 && r.optString("release_date").take(10).let { it.isNotEmpty() && it <= today }) home = true
                 val cert = r.optString("certification").trim().uppercase()
                 when {
                     country == "US" && (cert == "NC-17" || cert == "X") -> bad = true
@@ -530,6 +558,7 @@ object Tmdb {
             }
         }
         explicitCache[it.key] = bad
+        if (it.type == "movie") digitalCache[it.key] = home
         return bad
     }
 
@@ -541,12 +570,17 @@ object Tmdb {
     suspend fun screen(items: List<Item>, keepUnreleased: Boolean = false, deep: Int = 60): List<Item> {
         var out = items
         if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
-        if (Settings.hideExplicit.value) out = coroutineScope {
+        val ex = Settings.hideExplicit.value
+        val dg = Settings.hideNotDigital.value && !keepUnreleased
+        if (ex || dg) out = coroutineScope {
             // checks run on in the background past the 1.2 s wait (their answers are kept for next time), so a slow
             // network never holds a page back
-            val checks = out.mapIndexed { i, x -> if (i < deep && !x.adult && explicitCache[x.key] == null) scope.async { explicit(x) } else null }
-            val waited = kotlinx.coroutines.withTimeoutOrNull(1200) { checks.filterNotNull().awaitAll() }
-            out.filterIndexed { i, x -> !x.adult && explicitCache[x.key] != true && !(waited != null && checks[i]?.await() == true) }
+            val checks = out.mapIndexed { i, x ->
+                val need = i < deep && !x.adult && ((ex && explicitCache[x.key] == null) || (dg && recentFilm(x) && digitalCache[x.key] == null))
+                if (need) scope.async { probe(x) } else null
+            }
+            kotlinx.coroutines.withTimeoutOrNull(1200) { checks.filterNotNull().awaitAll() }
+            out.filter { x -> !(ex && (x.adult || explicitCache[x.key] == true)) && !(dg && knownNotDigital(x)) }
         }
         return out
     }
@@ -556,12 +590,13 @@ object Tmdb {
         var out = items
         if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
         if (Settings.hideExplicit.value) out = out.filter { !it.adult && explicitCache[it.key] != true }
+        if (Settings.hideNotDigital.value && !keepUnreleased) out = out.filter { !knownNotDigital(it) }
         return out
     }
 
     /** More like this after the full check; runs after Details is on screen. */
     suspend fun refineSimilar(d: Details): Details {
-        if (!Settings.hideExplicit.value) return d
+        if (!Settings.hideExplicit.value && !Settings.hideNotDigital.value) return d
         val ok = screen(d.similar).mapTo(HashSet()) { it.key }
         if (ok.size == d.similar.size) return d
         val out = d.copy(similar = d.similar.filter { it.key in ok })
@@ -571,7 +606,7 @@ object Tmdb {
 
     /** A cast page's titles after the full check (the most popular 80); runs after the page is on screen. */
     suspend fun refinePerson(p: Person): Person {
-        if (!Settings.hideExplicit.value) return p
+        if (!Settings.hideExplicit.value && !Settings.hideNotDigital.value) return p
         val ok = screen((p.credits + p.knownFor).distinctBy { it.key }.sortedByDescending { it.popularity }, deep = 80).mapTo(HashSet()) { it.key }
         return p.copy(credits = p.credits.filter { it.key in ok }, knownFor = p.knownFor.filter { it.key in ok })
     }
@@ -653,25 +688,34 @@ object Tmdb {
         )
     }
 
-    // ---------- IMDb rating (OMDb) ----------
-    private val imdbCache = ConcurrentHashMap<String, String>()
-    fun peekImdb(imdbId: String?) = imdbId?.let { imdbCache[it] }
+    // ---------- ratings (OMDb: IMDb, Rotten Tomatoes, Metacritic; TMDB's own score) ----------
+    private val ratingCache = ConcurrentHashMap<String, Ratings>()
+    private fun tmdbText(vote: Double) = if (vote > 0) String.format(java.util.Locale.US, "%.1f", vote) else null
+    fun peekRatings(imdbId: String?, vote: Double = 0.0): Ratings? =
+        (imdbId?.let { ratingCache[it] } ?: if (imdbId.isNullOrEmpty()) Ratings() else null)?.copy(tmdb = tmdbText(vote))
 
-    /** IMDb rating text such as "7.8", or null. Needs an OMDb key (Config). */
-    suspend fun imdbRating(imdbId: String?): String? {
-        if (imdbId.isNullOrEmpty() || OMDB_KEY.isEmpty()) return null
-        imdbCache[imdbId]?.let { return it.ifEmpty { null } }
-        return withContext(Dispatchers.IO) {
+    /** Every rating for a title. One OMDb call (cached) covers IMDb, Rotten Tomatoes and Metacritic; TMDB comes from [vote]. */
+    suspend fun ratings(imdbId: String?, vote: Double = 0.0): Ratings {
+        peekRatings(imdbId, vote)?.let { return it }
+        val r = withContext(Dispatchers.IO) {
             try {
                 val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId).addQueryParameter("apikey", OMDB_KEY).build()
-                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                    val o = JSONObject(r.body.string())
-                    val v = o.optStr("imdbRating")?.takeIf { it != "N/A" } ?: ""
-                    imdbCache[imdbId] = v
-                    v.ifEmpty { null }
+                http.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                    val o = JSONObject(res.body.string())
+                    fun na(v: String?) = v?.takeIf { it.isNotBlank() && it != "N/A" }
+                    var rt: String? = null; var mc: String? = null
+                    o.optJSONArray("Ratings")?.forEachObj { x ->
+                        when (x.optString("Source")) {
+                            "Rotten Tomatoes" -> rt = na(x.optString("Value"))
+                            "Metacritic" -> mc = na(x.optString("Value"))?.substringBefore("/")
+                        }
+                    }
+                    if (mc == null) mc = na(o.optStr("Metascore"))
+                    Ratings(imdb = na(o.optStr("imdbRating")), rt = rt, mc = mc).also { if (ratingCache.size > 400) ratingCache.clear(); ratingCache[imdbId!!] = it }
                 }
-            } catch (e: Exception) { null }
+            } catch (e: Exception) { Ratings() }
         }
+        return r.copy(tmdb = tmdbText(vote))
     }
 
     private val imdbSeasons = java.util.concurrent.ConcurrentHashMap<String, Map<Int, String>>()

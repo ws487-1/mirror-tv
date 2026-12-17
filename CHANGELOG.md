@@ -1,5 +1,12 @@
 # Changelog
 
+## v23
+- Art screensaver (Settings: start after, time per picture, Trending or My Library, clock, titles).
+- Explore: word rows moved up; neighbouring lists preload; the blur keeps the last artwork; Home's menu preloads Explore; other lists are dropped on leaving.
+- Settings > Ratings: IMDb (default), Rotten Tomatoes, Metacritic, TMDB, any mix or all off.
+- Settings > Content: hide cinema-only films (no digital, disc or TV release yet on TMDB).
+- Home menu: Left lands on the featured poster, Right does nothing, Down from Settings lands on the poster under the menu.
+
 ## v22
 - Greeting: one fixed sequence. Words fade, Home builds hidden under the backdrop, Mirror waits until frames come evenly, then the backdrop fades away one step per frame (it can't jump to the end on a slow frame). Relaunching Mirror while Android kept it in memory greets from the start again. Timings go to the system log (tag MirrorGreeting).
 - Double Back to Home works even while a screen is still animating (it was ignored then, which was nearly always).
