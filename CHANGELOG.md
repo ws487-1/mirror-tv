@@ -1,5 +1,10 @@
 # Changelog
 
+## v27
+- Screensaver: drop shadow and a soft dark corner behind the clock and date (only when the clock is on); fades away on any key; logo 20% smaller; never starts while a trailer plays.
+- Details: the background trailer pauses on Cast & details / More like this (sound fades over 0.1 s) and resumes when you go back up.
+- Explore and Library: info lines (runtime, age rating, ratings) are built for the whole page and its neighbours ahead of time.
+
 ## v26
 - Rotten Tomatoes chips use Rotten Tomatoes' own fresh tomato and rotten splat icons.
 

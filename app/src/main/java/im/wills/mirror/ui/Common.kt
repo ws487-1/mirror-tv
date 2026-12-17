@@ -95,7 +95,7 @@ fun clockText(t: java.time.temporal.TemporalAccessor): String =
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
-fun Clock(modifier: Modifier = Modifier, size: Float = 124f) {
+fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) { delay(10_000); now = LocalDateTime.now() }
@@ -103,13 +103,13 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f) {
     Column(modifier) {
         // DM Sans at line height 1: the digits' tops sit ~0.062em below the box top; pull them up so they line up
         if (im.wills.mirror.data.Settings.clock24.value)
-            T(now.format(timeFmt24), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, modifier = Modifier.offset(y = (-.062f * size).px))
+            T(now.format(timeFmt24), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px))
         else androidx.compose.foundation.layout.Row(Modifier.offset(y = (-.062f * size).px), verticalAlignment = Alignment.Bottom) {
             // 12-hour: "9:40" with a small "pm" on its baseline
-            T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f)
-            T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))
+            T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow)
+            T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, shadow = shadow, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))
         }
-        T(now.format(dateFmt), 24f, color = Ink60, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px))
+        T(now.format(dateFmt), 24f, color = if (shadow != null) Ink80 else Ink60, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px))
     }
 }
 

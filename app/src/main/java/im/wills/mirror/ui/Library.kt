@@ -70,19 +70,24 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
 
     var info by remember { mutableStateOf<List<String>>(emptyList()) }
     var rating by remember { mutableStateOf<im.wills.mirror.data.Ratings?>(null) }
+    // the info line comes from the shared cache, filled for the whole page ahead of time (no pop-in while moving)
+    fun libInfo(it: im.wills.mirror.data.Item, inf: Tmdb.Info?) = inf?.parts?.let { p -> if (it.type == "tv" && p.size < 3) p.take(1) + "Series" + p.drop(1) else p }
+        ?: listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Movie")
     LaunchedEffect(item?.key) {
-        rating = null
         val it = item ?: return@LaunchedEffect
-        info = listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Movie")
+        val cached = Tmdb.peekInfo(it)
+        info = libInfo(it, cached); rating = cached?.ratings
         // neighbours' logos and quick artwork, so flicking through stays instant
         for (k in intArrayOf(1, -1, 2, -2, L_COLS, -L_COLS, 3)) items.getOrNull(fi + k)?.let { n ->
             Images.warmQuick(img(n.backdrop)); Images.warmLogo(n)
         }
+        if (cached == null) { val inf = runCatching { Tmdb.info(it) }.getOrNull(); info = libInfo(it, inf); rating = inf?.ratings }
         delay(150)
-        val dt = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
-        info = listOfNotNull(it.year.ifEmpty { null }, dt?.runtime?.takeIf { r -> r > 0 }?.let { r -> runtimeText(r) } ?: if (it.type == "tv") "Series" else null, dt?.cert?.ifEmpty { null })
-        rating = if (dt != null) Tmdb.ratings(dt.imdbId, it.rating) else null
         Images.prefetch(it)
+    }
+    LaunchedEffect(tabId, page, items.size) {
+        Tmdb.warmInfo(items.drop(page * L_PER).take(L_PER))
+        Tmdb.warmInfo(items.drop(maxOf(0, (page - 1) * L_PER)).take(3 * L_PER))
     }
 
     // the first page's logos and quick artwork as soon as Library opens

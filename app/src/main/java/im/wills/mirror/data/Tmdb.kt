@@ -488,6 +488,11 @@ object Tmdb {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Info>) = size > 200
     }
     fun peekInfo(it: Item): Info? = synchronized(infoCache) { infoCache[it.key] }
+    private val infoGate = kotlinx.coroutines.sync.Semaphore(4)
+    /** Builds the info line (details + ratings) for a whole page of titles at once, 4 at a time, so moving across it never waits. */
+    suspend fun warmInfo(items: List<Item>) = coroutineScope {
+        items.filter { !it.isPerson && peekInfo(it) == null }.map { x -> async { infoGate.withPermit { runCatching { info(x) } } } }.awaitAll()
+    }
     suspend fun info(it: Item): Info {
         peekInfo(it)?.let { return it }
         val dt = runCatching { details(it.type, it.id) }.getOrNull()

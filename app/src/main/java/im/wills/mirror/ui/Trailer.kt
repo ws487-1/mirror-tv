@@ -46,7 +46,7 @@ import kotlin.coroutines.resume
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifier = Modifier, onPlaying: (Boolean) -> Unit = {}) {
+fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifier = Modifier, paused: Boolean = false, onPlaying: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val report by rememberUpdatedState(onPlaying)
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
@@ -125,6 +125,24 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
         player?.let { p -> p.release(); if (player === p) { player = null; playingKey = null } }
         // if this run is cancelled part way (focus moved on), the player is left for the next run to fade out
     }
+    // [paused] (Details' lower pages): the sound fades out over 0.1 s, then it holds its frame; back up, it plays on
+    // and the sound fades back in
+    val pz = player
+    LaunchedEffect(pz, paused) {
+        val p = pz ?: return@LaunchedEffect
+        val full = trailerVolume()
+        if (paused) {
+            if (!p.playWhenReady) return@LaunchedEffect
+            fadeVolume(p, p.volume, 0f); p.playWhenReady = false
+        } else if (!p.playWhenReady) {
+            p.volume = 0f; p.playWhenReady = true; fadeVolume(p, 0f, full)
+        }
+    }
+    // a playing trailer holds the screensaver off; its countdown starts once the trailer stops
+    LaunchedEffect(pz, paused) {
+        if (pz == null || paused) return@LaunchedEffect
+        while (true) { Screensaver.poke(); delay(2000) }
+    }
     DisposableEffect(Unit) {
         onDispose {
             val k = playingKey; val p = player
@@ -195,6 +213,11 @@ suspend fun trailerTest(ctx: android.content.Context) {
         }
     }
     Trailers.note("Done.")
+}
+
+private suspend fun fadeVolume(p: ExoPlayer, from: Float, to: Float, ms: Int = 100) {
+    val steps = 6
+    for (i in 1..steps) { p.volume = from + (to - from) * i / steps; delay((ms / steps).toLong()) }
 }
 
 /** Trailer volume from Settings > Trailers > Sound. */

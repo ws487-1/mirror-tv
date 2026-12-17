@@ -56,7 +56,15 @@ fun ScreensaverLayer(playing: Boolean) {
             if (android.os.SystemClock.uptimeMillis() - Screensaver.lastKey > after * 60_000L) Screensaver.active.value = true
         }
     }
-    if (!Screensaver.active.value) return
+    // shown while active, then a soft fade away when any key wakes it (the waking key does nothing else)
+    val fade = remember { Animatable(0f) }
+    var shown by remember { mutableStateOf(false) }
+    val on = Screensaver.active.value
+    LaunchedEffect(on) {
+        if (on) { shown = true; fade.animateTo(1f, tween(1200, easing = CssEase)) }
+        else if (shown) { fade.animateTo(0f, tween(600, easing = CssEase)); shown = false }
+    }
+    if (!shown) return
     var list by remember { mutableStateOf<List<Item>>(emptyList()) }
     LaunchedEffect(Unit) {
         val src = when (Settings.saverArt.value) {
@@ -66,8 +74,6 @@ fun ScreensaverLayer(playing: Boolean) {
         list = src.filter { it.backdrop != null }.shuffled()
     }
     var i by remember { mutableIntStateOf(0) }
-    val fadeIn = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { fadeIn.animateTo(1f, tween(1200, easing = CssEase)) }
     LaunchedEffect(list.size) {
         if (list.isEmpty()) return@LaunchedEffect
         while (true) {
@@ -77,10 +83,17 @@ fun ScreensaverLayer(playing: Boolean) {
             i = (i + 1) % list.size
         }
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fadeIn.value }.background(Color.Black)) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }.background(Color.Black)) {
         val it = list.getOrNull(i)
         if (it != null) androidx.compose.runtime.key(it.key) { Slide(it) }
-        if (Settings.saverClock.value) Box(Modifier.align(Alignment.TopEnd).padding(top = 72.px, end = 96.px)) { Clock(size = 96f) }
+        if (Settings.saverClock.value) {
+            // a soft dark corner and a drop shadow, so the time stays readable over bright artwork
+            Box(Modifier.fillMaxSize().background(Brush.radialGradient(0f to Color.Black.copy(.55f), 1f to Color.Transparent,
+                center = androidx.compose.ui.geometry.Offset(1920f.spx, 0f), radius = 900f.spx)))
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 72.px, end = 96.px)) {
+                Clock(size = 96f, shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(.75f), androidx.compose.ui.geometry.Offset(0f, 2f.spx), 24f.spx))
+            }
+        }
     }
 }
 
@@ -107,8 +120,8 @@ private fun Slide(it: Item) {
         if (Settings.saverTitle.value) Column(Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 84.px)) {
             val logoUrl by produceLogo(it)
             val lb = rememberLogo(logoUrl)
-            if (lb != null) { val (w, h) = logoSize(lb, 420f, 140f); LogoImage(lb, Modifier.size(w.px, h.px)) }
-            else T(it.title, 52f, weight = 600)
+            if (lb != null) { val (w, h) = logoSize(lb, 336f, 112f); LogoImage(lb, Modifier.size(w.px, h.px)) }
+            else T(it.title, 42f, weight = 600)
         }
     }
 }

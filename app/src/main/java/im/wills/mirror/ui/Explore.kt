@@ -204,9 +204,17 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
         info = Tmdb.peekInfo(it)
         for (k in intArrayOf(1, -1, 4)) d.items.getOrNull(fi + k)?.let { n -> Images.warm(n) }
         if (info == null) info = Tmdb.info(it)
-        for (k in intArrayOf(1, -1, 4, -4, 2)) d.items.getOrNull(fi + k)?.let { n -> runCatching { Tmdb.info(n) } }
         delay(150)
         Images.prefetch(it)
+    }
+
+    // the info lines of this page and the pages either side, all at once, so none of them ever pops in late
+    LaunchedEffect(dataKey, page, d.items.size) {
+        val from = maxOf(0, (page - 1) * PER); val to = minOf(d.items.size, (page + 2) * PER)
+        if (from < to) {
+            Tmdb.warmInfo(d.items.subList(page * PER, minOf(d.items.size, (page + 1) * PER)))
+            Tmdb.warmInfo(d.items.subList(from, to))
+        }
     }
 
     entry.cardSnap = { art.snap(GRID_ART) }
