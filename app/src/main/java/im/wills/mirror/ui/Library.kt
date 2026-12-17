@@ -74,12 +74,19 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         rating = null
         val it = item ?: return@LaunchedEffect
         info = listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Movie")
+        // neighbours' logos and quick artwork, so flicking through stays instant
+        for (k in intArrayOf(1, -1, 2, -2, L_COLS, -L_COLS, 3)) items.getOrNull(fi + k)?.let { n ->
+            Images.warmQuick(img(n.backdrop)); Images.warmLogo(n)
+        }
         delay(150)
         val dt = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
         info = listOfNotNull(it.year.ifEmpty { null }, dt?.runtime?.takeIf { r -> r > 0 }?.let { r -> runtimeText(r) } ?: if (it.type == "tv") "Series" else null, dt?.cert?.ifEmpty { null })
         rating = dt?.imdbId?.let { id -> Tmdb.peekImdb(id)?.ifEmpty { null } ?: Tmdb.imdbRating(id) }
         Images.prefetch(it)
     }
+
+    // the first page's logos and quick artwork as soon as Library opens
+    LaunchedEffect(tabId) { items.take(L_PER).forEach { Images.warmQuick(img(it.backdrop)); Images.warmLogo(it) } }
 
     entry.cardSnap = { snap() }
 
@@ -142,7 +149,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
 
         // the focused title: its logo (or name) level with the top of the artwork, details under it
         if (item != null) {
-            ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, showLogo = false)
+            ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, showLogo = false, res = "w780")
             var logoPath by remember(item.key) { mutableStateOf(Tmdb.cachedLogo(item)) }
             var logoDone by remember(item.key) { mutableStateOf(Tmdb.logoKnown(item)) }
             LaunchedEffect(item.key) {

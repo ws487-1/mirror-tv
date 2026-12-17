@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import im.wills.mirror.data.Episode
 import im.wills.mirror.data.Item
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
+import im.wills.mirror.data.Settings
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -148,6 +150,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
     var d by remember { mutableStateOf<Details?>(null) }
     val eps = remember { mutableStateMapOf<Int, List<Episode>>() }
     var si by remember { mutableIntStateOf(0) }
+    var swapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var ei by remember { mutableIntStateOf(0) }
     /** After a season switch: the episode number to land on once that season's list is in. */
     var wantN by remember { mutableStateOf<Int?>(null) }
@@ -162,17 +165,20 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
     val sn = season?.number
     // this season and the next two either side, with the stills you'd land on, so flicking through seasons rarely
     // waits: the nearest season's stills are decoded, the ones two away only fetched to the disk (keeps RAM low).
+    // This season first, at once; then (if focus rests here) the next two either side, with the stills you'd land on.
+    // Requests already started keep going when you move on (they're shared), so holding Left/Right never stalls.
     LaunchedEffect(sn) {
         if (dd == null || sn == null) return@LaunchedEffect
-        delay(120)
-        val near = intArrayOf(si, si + 1, si - 1, si + 2, si - 2)
+        if (eps[sn] == null) runCatching { Tmdb.season(seed.id, sn) }.getOrNull()?.let { eps[sn] = it }
+        delay(150)
+        val near = intArrayOf(si + 1, si - 1, si + 2, si - 2)
         for (k in near) {
             val s2 = dd.seasons.getOrNull(k)?.number ?: continue
             if (eps[s2] == null) runCatching { Tmdb.season(seed.id, s2) }.getOrNull()?.let { eps[s2] = it }
         }
         val at = (sn.let { eps[it] }?.getOrNull(ei)?.n) ?: 1
         val lw = LW.spx.toInt(); val lh = LH.spx.toInt() // the list requests every still at this one size
-        for (k in near.drop(1)) {
+        for (k in near) {
             val list = dd.seasons.getOrNull(k)?.number?.let { eps[it] } ?: continue
             val c = list.indices.minByOrNull { abs(list[it].n - at) } ?: continue
             val decode = abs(k - si) == 1
@@ -204,23 +210,25 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                 val dir = if (k == Key.Left) -1 else 1
                 val n = (si + dir).coerceIn(0, maxOf(0, dd.seasons.size - 1))
                 if (n != si) {
-                    val keepN = ep?.n ?: 1
-                    scope.launch {
-                        launch { swapA.animateTo(0f, tween(130, easing = CssEase)) }
-                        swapX.animateTo(-dir * 60f, tween(130, easing = CssEase))
-                        si = n; wantN = keepN
-                        swapX.snapTo(dir * 60f)
-                        launch { swapA.animateTo(1f, tween(320, easing = Ease)) }
-                        swapX.animateTo(0f, tween(380, easing = Ease))
+                    // the season changes at once on every press (holding the key flicks straight through); only a short
+                    // slide-in plays, restarted by the next press instead of queued behind it
+                    wantN = ep?.n ?: wantN ?: 1
+                    si = n
+                    swapJob?.cancel()
+                    swapJob = scope.launch {
+                        swapX.snapTo(dir * 40f); swapA.snapTo(.35f)
+                        launch { swapA.animateTo(1f, tween(200, easing = CssEase)) }
+                        swapX.animateTo(0f, tween(240, easing = RailGlide))
                     }
                 }
             }
-            Key.Ok -> ep?.let {
-                val args = SourcesArgs(
+            Key.Ok, Key.LongOk -> ep?.let {
+                val args0 = SourcesArgs(
                     backdrop = img(it.still) ?: img(x.backdrop), title = x.title, sub = "S${it.season} E${it.n} · ${it.name}",
                     runtime = it.runtime.takeIf { r -> r > 0 } ?: dd.runtime.takeIf { r -> r > 0 } ?: 45,
                     logo = img(dd.logo), still = img(it.still ?: x.backdrop), type = "tv", imdb = dd.imdbId, season = it.season, episode = it.n,
                 )
+                val args = if (k == Key.LongOk) args0.manual() else args0
                 scope.launch {
                     go.animateTo(1f, tween(560, easing = FlyEase))
                     nav.push(Screen.Sources(args))
@@ -267,12 +275,34 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             EpLogo(dd, x.title)
             if (dd != null) T(dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons", 24f, weight = 400, color = Color.White.copy(.55f),
                 modifier = Modifier.offset(0.px, 252.px).graphicsLayer { alpha = rest() })
+            // Settings > Episode details: the focused episode's air date, rating and synopsis, level with its still
+            if (Settings.epDetails.value && ep != null) {
+                var ratings by remember(sn) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+                LaunchedEffect(sn, dd?.imdbId) { if (sn != null && Settings.imdb.value) ratings = Tmdb.imdbSeason(dd?.imdbId, sn) }
+                androidx.compose.animation.Crossfade(ep, Modifier.offset(0.px, (ANCHOR + 4f).px).width(540.px).graphicsLayer { alpha = rest() },
+                    tween<Float>(180, easing = CssEase), label = "epd") { e ->
+                    Column {
+                        Row(Modifier.height(36.px), verticalAlignment = Alignment.CenterVertically) {
+                            val date = airText(e.airDate)
+                            T(listOfNotNull("S${e.season} E${e.n}", date).joinToString(" · "), 22f, weight = 400, color = Ink80)
+                            ratings[e.n]?.let { r -> Spacer(Modifier.width(16.px)); ImdbChip(r, 16f) }
+                        }
+                        if (e.overview.isNotBlank()) T(e.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 12, ellipsis = true, modifier = Modifier.padding(top = 14.px))
+                    }
+                }
+            }
         }
 
         // the list
         Box(Modifier.fillMaxSize().zIndex(2f)) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx }) {
-                episodes.forEachIndexed { i, e -> if (i != cur) EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest) }
+                // Only the rows near focus exist: a season can have well over a thousand episodes (Doraemon), and
+                // composing every row froze the app until Android closed it.
+                for (i in (cur - 5)..(cur + 7)) {
+                    if (i == cur || i < 0 || i >= episodes.size) continue
+                    val e = episodes[i]
+                    key(i) { EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest) }
+                }
             }
             // the focused row is drawn last so it can travel over everything
             ep?.let { e -> Box(Modifier.fillMaxSize().zIndex(8f).graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx * (1f - go.value) }) {
@@ -294,7 +324,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             var meas by remember(dd) { mutableIntStateOf(0) }
             var off = 0f
             meas.let { for (n in 0 until si) off += (widths[n] ?: 130f) + 40f }
-            val sx by animateFloatAsState(-off, tween(RAIL_MS + 60, easing = RailEase), label = "ssx")
+            val sx by animateFloatAsState(-off, tween(200, easing = RailGlide), label = "ssx")
             val clipL = 420f // the row is clipped here (right of the logo) with a soft fade into it
             Box(
                 Modifier.offset(clipL.px, 80.px).size((1920f - clipL).px, 56.px).zIndex(6f)
@@ -318,6 +348,9 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         }
     }
 }
+
+private val airFmt = java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.UK)
+private fun airText(d: String): String? = runCatching { java.time.LocalDate.parse(d).format(airFmt) }.getOrNull()
 
 /** The show's logo (bottom at y 230, like Sources), or its title when it has none. */
 @Composable

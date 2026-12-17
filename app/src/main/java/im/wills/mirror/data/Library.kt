@@ -16,10 +16,8 @@ object Library {
     /** Recent searches, newest first (up to 8). */
     val recent = mutableStateListOf<String>()
 
-    // Settings (defaults as in settings.js).
-    val sounds = mutableStateOf(true)
-    val volume = mutableStateOf(0.5f)
-    val outline = mutableStateOf(false)
+    // The focus outline is standard from round 8 (no setting). Other settings live in Settings.
+    val outline = mutableStateOf(true)
     val name = mutableStateOf("Will")
 
     fun init(ctx: Context) {
@@ -31,18 +29,40 @@ object Library {
         }
         recent.clear()
         try { val a = JSONArray(prefs.getString("recent", "[]")); for (i in 0 until a.length()) recent += a.optString(i) } catch (_: Exception) {}
-        sounds.value = prefs.getBoolean("sounds", true)
-        volume.value = prefs.getFloat("volume", 0.5f)
-        outline.value = prefs.getBoolean("outline", false)
         name.value = prefs.getString("name", "Will") ?: "Will"
-        player.value = prefs.getString("player", "auto") ?: "auto"
-        subSize.value = prefs.getInt("subSize", 1)
+        progress.value++
     }
 
-    /** Which player plays streams: "auto" (ExoPlayer, VLC when it can't), "vlc", or "external" (another app). */
-    val player = androidx.compose.runtime.mutableStateOf("auto")
-    /** Subtitle text size: 0 small, 1 medium, 2 large. */
-    val subSize = androidx.compose.runtime.mutableIntStateOf(1)
+    /** Bumped whenever watch progress changes, so pages showing "Resume" refresh. */
+    val progress = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** A series' last-played episode: season, episode and what's needed to open its sources again. */
+    class LastEp(val season: Int, val episode: Int, val name: String, val still: String?, val runtime: Int)
+    fun lastEpisode(show: String): LastEp? = runCatching {
+        val o = JSONObject(prefs.getString("lastEp", "{}")!!).optJSONObject(show) ?: return null
+        LastEp(o.getInt("s"), o.getInt("e"), o.optString("n"), o.optString("still").ifEmpty { null }, o.optInt("rt"))
+    }.getOrNull()
+    fun saveLastEpisode(show: String, e: LastEp) {
+        val o = runCatching { JSONObject(prefs.getString("lastEp", "{}")!!) }.getOrDefault(JSONObject())
+        o.remove(show)
+        o.put(show, JSONObject().put("s", e.season).put("e", e.episode).put("n", e.name).put("still", e.still ?: "").put("rt", e.runtime))
+        while (o.length() > 200) o.remove(o.keys().next())
+        prefs.edit().putString("lastEp", o.toString()).apply()
+        progress.intValue++
+    }
+
+    /** Settings > Data: forget all watch progress. */
+    fun clearWatched() {
+        prefs.edit().remove("resume").remove("lastEp").apply()
+        progress.intValue++
+    }
+
+    /** Settings > Data: everything (Library, progress, addons, settings, name), as if freshly installed. */
+    fun resetAll(ctx: Context) {
+        prefs.edit().clear().apply()
+        init(ctx)
+        Settings.reload()
+    }
 
     /** Where playback stopped, in seconds, per title or episode (the last 200). */
     fun resumeAt(key: String): Int = runCatching { JSONObject(prefs.getString("resume", "{}")!!).optInt(key, 0) }.getOrDefault(0)
@@ -50,24 +70,20 @@ object Library {
         val o = runCatching { JSONObject(prefs.getString("resume", "{}")!!) }.getOrDefault(JSONObject())
         o.remove(key)
         if (sec > 0) o.put(key, sec)
-        while (o.length() > 200) o.remove(o.keys().next())
+        while (o.length() > 400) o.remove(o.keys().next())
         prefs.edit().putString("resume", o.toString()).apply()
+        progress.intValue++
     }
 
     fun set(ctx: Context, key: String, v: Any) {
         val e = prefs.edit()
         when (key) {
-            "sounds" -> { sounds.value = v as Boolean; e.putBoolean(key, v) }
-            "outline" -> { outline.value = v as Boolean; e.putBoolean(key, v) }
-            "volume" -> { volume.value = v as Float; e.putFloat(key, v) }
             "name" -> { name.value = v as String; e.putString(key, v) }
-            "player" -> { player.value = v as String; e.putString(key, v) }
-            "subSize" -> { subSize.value = v as Int; e.putInt(key, v) }
         }
         e.apply()
     }
 
-    /** Clear Library and recent searches. */
+    /** Clear Library (saved titles) and recent searches. */
     fun clearSaved(ctx: Context) {
         saved.clear()
         recent.clear()

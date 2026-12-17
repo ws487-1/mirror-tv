@@ -73,7 +73,8 @@ val blurBgFilter = ColorFilter.colorMatrix(
 fun BlurBackdrop(url: String?, heavyShade: Boolean = false, shade: Boolean = true) {
     val blur = ((48f - .5f) / .57735f).spx
     Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.15f; scaleY = 1.15f }) {
-        Crossfade(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter)
+        // blurred this much, the small quick image looks the same as the full one, and it changes instantly
+        QuickArt(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter)
     }
     if (shade) Box(
         Modifier.fillMaxSize().background(
@@ -143,9 +144,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
 
     // Slowly cycle the featured artwork while the menu has focus, once the greeting is done.
-    LaunchedEffect(inRail, sel, list != null, greet) {
+    LaunchedEffect(inRail, sel, list != null, greet, im.wills.mirror.data.Settings.shuffle.value) {
         if (inRail || list == null || greet != GreetPhase.Done) return@LaunchedEffect
-        while (true) { delay(14_000); feat++ }
+        val every = im.wills.mirror.data.Settings.shuffle.value // Settings > Home artwork changes every (0 = never)
+        if (every <= 0) return@LaunchedEffect
+        while (true) { delay(every * 1000L); feat++ }
     }
 
     entry.cardSnap = { art.snap(CARD_RECT) }
@@ -168,16 +171,18 @@ fun HomeScreen(nav: Nav, entry: Entry) {
                     "settings" -> nav.push(Screen.Settings)
                 }
                 Key.Back -> return@handler false // Back on Home leaves the app
+                else -> {}
             }
         } else {
             when (k) {
                 // the featured title becomes the one you were on, so the row stays where it is
                 // Up returns to the menu at its last button (Settings)
                 Key.Up, Key.Back -> { feat = col; sel = MENU.size - 1; inRail = false }
-                Key.Left -> if (col == 0) { feat = 0; sel = MENU.size - 1; inRail = false } else col--
+                // Left stops at the first poster: only Up goes back to the menu (round 8)
+                Key.Left -> if (col > 0) col--
                 Key.Right -> col++
                 Key.Ok -> nav.open(l[col % l.size], art.snap(CARD_RECT))
-                Key.Down -> {}
+                else -> {}
             }
         }
         true
@@ -206,7 +211,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
                     MENU.forEachIndexed { i, m ->
                         val on = i == sel && !inRail
                         val curM = i == sel && inRail
-                        val color by animateColorAsState(if (on) Color.White else if (curM) Ink80 else Ink45, tween(250, easing = CssEase), label = "c")
+                        val color by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "c")
                         val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
                         Box(Modifier.height(80.px), contentAlignment = Alignment.CenterStart) {
                             T(

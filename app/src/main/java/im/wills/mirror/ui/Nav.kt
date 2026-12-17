@@ -20,7 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class Key { Up, Down, Left, Right, Ok, Back }
+/** LongOk: OK held for 100 ms (the play button or an episode: choose the source yourself). Elsewhere it acts as OK. */
+enum class Key { Up, Down, Left, Right, Ok, Back, LongOk }
 enum class Phase { Opening, Open, Closing }
 enum class Dir { Open, Close }
 
@@ -75,8 +76,14 @@ class SourcesArgs(
     val episode: Int = 0,
     /** Player: the stream picked in Sources (null = the mock player). */
     val stream: im.wills.mirror.data.Stream? = null,
+    /** Opened by holding OK: always show the list, even with "Play the first source" on. */
+    val manual: Boolean = false,
+    /** Player: the sources to try next if this one doesn't start (Settings > Try the next source). */
+    val alts: List<im.wills.mirror.data.Stream> = emptyList(),
 ) {
-    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub) = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream)
+    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList()) =
+        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts)
+    fun manual() = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, true, alts)
 }
 
 sealed class Screen {
@@ -158,7 +165,19 @@ class Nav(private val scope: CoroutineScope) {
         if (fly != null || busy || t.phase != Phase.Open) return true
         // A leaving screen hands input to the screen below once it starts leaving.
         val live = if (t.leaving && stack.size > 1) stack[stack.size - 2] else t
-        return handlers[live.uid]?.invoke(k) ?: true
+        val kk = if (k == Key.LongOk && live.screen !is Screen.Details && live.screen !is Screen.Episodes) Key.Ok else k
+        return handlers[live.uid]?.invoke(kk) ?: true
+    }
+
+    /** Back pressed twice quickly: straight home from however deep the chain of titles and people goes. */
+    fun home() {
+        if (stack.size < 2 || fly != null || busy) return
+        morph = null
+        val t = top
+        val mids = stack.subList(1, stack.size - 1).toList()
+        stack.removeAll(mids)
+        mids.forEach { handlers.remove(it.uid) }
+        if (!t.leaving) fadeOut(t)
     }
 
     fun push(screen: Screen) {

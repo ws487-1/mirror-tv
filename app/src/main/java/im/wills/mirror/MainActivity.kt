@@ -1,6 +1,8 @@
 package im.wills.mirror
 
 import android.os.Bundle
+import androidx.compose.runtime.snapshots.Snapshot
+import im.wills.mirror.ui.Screen
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         measureCanvas()
+        if (!im.wills.mirror.data.Settings.greeting.value) Greeting.phase.value = GreetPhase.Done
         setContent {
             val scope = rememberCoroutineScope()
             val n = remember { Nav(scope) }
@@ -72,17 +75,53 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_DEL -> Key.Back
             else -> return super.dispatchKeyEvent(event)
         }
+        val n = nav ?: return true
+        // OK fires on release, or as LongOk once held for 100 ms (open the source list yourself)
+        if (k == Key.Ok) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) {
+                    longFired = false
+                    handler.removeCallbacks(longOk)
+                    handler.postDelayed(longOk, LONG_OK_MS)
+                }
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                handler.removeCallbacks(longOk)
+                if (!longFired) send(n, Key.Ok)
+            }
+            return true
+        }
         if (event.action != KeyEvent.ACTION_DOWN) return true
-        if (event.repeatCount > 0 && (k == Key.Ok || k == Key.Back)) return true
+        if (event.repeatCount > 0 && k == Key.Back) return true
         // Held arrows: at most one step every 90 ms, so a held direction scrolls evenly instead of flooding the UI
         val now = event.eventTime
         if (event.repeatCount > 0 && now - lastArrow < 90) return true
-        lastArrow = now
-        val n = nav ?: return true
-        // The launch greeting swallows keys; any key skips it.
-        if (Greeting.phase.value != GreetPhase.Done) { Greeting.skip(); return true }
-        Sound.play()
-        if (!n.key(k)) finish()
+        if (k != Key.Back) lastArrow = now
+        // Back twice within 400 ms: home
+        if (k == Key.Back) {
+            val quick = now - lastBack < 400
+            lastBack = now
+            if (quick && n.stack.size > 1) { Sound.play(); n.home(); return true }
+        }
+        send(n, k)
         return true
     }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var longFired = false
+    private var lastBack = 0L
+    private val longOk = Runnable { nav?.let { longFired = true; send(it, Key.LongOk) } }
+
+    /** Hand a key to the screen; the sound only plays when the key actually changed something (not at the end of a
+     * row, the top of a list...) and never in the player. */
+    private fun send(n: Nav, k: Key) {
+        // The launch greeting swallows keys; any key skips it.
+        if (Greeting.phase.value != GreetPhase.Done) { Greeting.skip(); return }
+        var writes = 0
+        val obs = Snapshot.registerGlobalWriteObserver { writes++ }
+        val used = try { n.key(k) } finally { obs.dispose() }
+        if (!used) { finish(); return }
+        if ((writes > 0 || k == Key.Back) && n.top.screen !is Screen.Player) Sound.play()
+    }
+
+    companion object { const val LONG_OK_MS = 100L }
 }

@@ -125,6 +125,16 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val dd = d
     val x = dd?.item ?: seed
     val saved = Library.saved.any { it.type == type && it.id == seed.id }
+    // Watch progress: "Resume" (movies part watched), or "Resume  S2 E5" (series: the last episode played)
+    Library.progress.intValue
+    val showKey = dd?.imdbId ?: x.title
+    val lastEp = if (tv && dd != null) Library.lastEpisode(showKey) else null
+    val resumeLabel: String? = when {
+        dd == null -> null
+        tv -> lastEp?.let { "S${it.season} E${it.episode}" }
+        Library.resumeAt(showKey) > 0 -> ""
+        else -> null
+    }
     val nBtns = (if (tv) 2 else 1) + 1
     val rows = buildList { add("actions"); if (dd != null) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
     val cur = rows.getOrElse(row) { "actions" }
@@ -135,6 +145,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     }
 
     entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f) else null }
+
+    fun sourcesForLast(l: Library.LastEp): SourcesArgs =
+        SourcesArgs(
+            img(l.still) ?: img(x.backdrop), x.title, l.name, l.runtime.takeIf { it > 0 } ?: 45,
+            logo = img(dd?.logo), still = img(l.still), type = type, imdb = dd?.imdbId, season = l.season, episode = l.episode,
+        )
 
     fun sourcesFor(e: Episode?): SourcesArgs =
         SourcesArgs(
@@ -154,10 +170,14 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 // Down from the buttons never opens Episodes; it goes to the next section.
                 Key.Down -> if (btn < nBtns - 1) btn++ else if (row < rows.size - 1) { row++; if (rows[row] == "cast") castCol = 0 }
                 Key.Up -> if (btn > 0) btn--
-                Key.Ok -> when {
+                Key.Ok, Key.LongOk -> when {
                     tv && btn == 1 -> nav.push(Screen.Episodes(dd.item))
                     btn == nBtns - 1 -> Library.toggleSaved(dd.item)
-                    else -> nav.push(Screen.Sources(sourcesFor(if (tv) firstEp else null)))
+                    else -> {
+                        // holding OK on Play always opens the source list (for "Play the first source")
+                        val a = lastEp?.let { sourcesForLast(it) } ?: sourcesFor(if (tv) firstEp else null)
+                        nav.push(Screen.Sources(if (k == Key.LongOk) a.manual() else a))
+                    }
                 }
                 else -> {}
             }
@@ -279,11 +299,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             val buttons: @Composable (Modifier) -> Unit = { m ->
                 Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
                     val labels = buildList {
-                        add("Play") // "Resume Sx Ey" once watch progress is tracked
+                        add(if (resumeLabel != null) "Resume" else "Play")
                         if (tv) add("Episodes")
                         add(if (saved) "In Library" else "Save")
                     }
-                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv) }
+                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv, extra = if (i == 0) resumeLabel?.ifEmpty { null } else null) }
                 }
             }
             val total = info.size + 3 // logo, info parts, buttons, pointers
@@ -459,13 +479,14 @@ private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: St
 
 /** Details text button: no fill, no box; the focused one turns white and grows slightly. */
 @Composable
-private fun TextButton(label: String, on: Boolean, tv: Boolean) {
+private fun TextButton(label: String, on: Boolean, tv: Boolean, extra: String? = null) {
     val color by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "c")
     val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
     Box(Modifier.height((if (tv) 64 else 68).px), contentAlignment = Alignment.CenterStart) {
-        T(
-            label, if (tv) 44f else 46f, weight = if (on) 400 else 300, colorProducer = { color },
-            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) },
-        )
+        Row(Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }, verticalAlignment = Alignment.Bottom) {
+            T(label, if (tv) 44f else 46f, weight = if (on) 400 else 300, colorProducer = { color })
+            // "Resume" on a series: the episode, smaller and grey
+            if (extra != null) T(extra, 26f, weight = 400, color = Ink45, modifier = Modifier.padding(start = 14.px, bottom = 7.px))
+        }
     }
 }

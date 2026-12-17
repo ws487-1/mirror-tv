@@ -41,6 +41,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import im.wills.mirror.data.AddonServer
 import im.wills.mirror.data.Addons
 import im.wills.mirror.data.Stream
+import im.wills.mirror.data.Settings
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
@@ -103,6 +104,28 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
     }
     val shown = if (filter == null) streams.toList() else streams.filter { it.addon == filter }
+
+    /** Play a source; the playable ones after it are kept to try next. Settings > Player > External hands it to the
+     * chosen app instead (Mirror plays it itself if that app isn't there any more). */
+    fun play(s: Stream, rest: List<Stream>) {
+        val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
+        if (Settings.player.value == "external" && openExternal(srcCtx, s, title)) return
+        nav.replace(Screen.Player(args.with(s, alts = rest)))
+    }
+    // Settings > Play the first source: once every addon has answered (or after 8 s with something playable), play
+    // the first playable source without showing the choice. Holding OK on Play or an episode opens the list instead.
+    var autoDone by remember { mutableStateOf(false) }
+    val auto = real && Settings.autoSource.value && !args.manual
+    LaunchedEffect(auto, round) {
+        if (!auto || autoDone) return@LaunchedEffect
+        val t0 = System.currentTimeMillis()
+        while (true) {
+            val ok = streams.filter { it.playable }
+            if (ok.isNotEmpty() && (pending == 0 || System.currentTimeMillis() - t0 > 8000)) { autoDone = true; play(ok[0], ok.drop(1)); break }
+            if (pending == 0 && ok.isEmpty()) break
+            kotlinx.coroutines.delay(100)
+        }
+    }
     val count = if (real) shown.size else PLACEHOLDER.size
     // the bar above the list: All, each addon, Refresh
     val bar = if (real) listOf<String?>(null) + Addons.list.map { it.name } + listOf(REFRESH) else emptyList()
@@ -127,11 +150,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, count - 1))
             Key.Ok -> if (!real) {
                 nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })))
-            } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s ->
-                // Settings > Player > Another app: hand it over and stay here; Mirror plays it if no app takes it
-                val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
-                if (im.wills.mirror.data.Library.player.value != "external" || !openExternal(srcCtx, s, title)) nav.replace(Screen.Player(args.with(s)))
-            }
+            } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s -> play(s, shown.drop(i + 1).filter { it.playable }) }
             else -> {}
         }
         true

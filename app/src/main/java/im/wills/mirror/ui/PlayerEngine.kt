@@ -241,6 +241,15 @@ fun openExternal(ctx: Context, s: Stream, title: String): Boolean {
     val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(s.url), "video/*")
         .putExtra("title", title).putExtra(Intent.EXTRA_TITLE, title)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    im.wills.mirror.data.Settings.externalPkg.value.ifEmpty { null }?.let { i.setPackage(it) }
     if (s.headers.isNotEmpty()) i.putExtra("headers", s.headers.flatMap { listOf(it.key, it.value) }.toTypedArray())
     return runCatching { ctx.startActivity(i); true }.getOrDefault(false)
+}
+
+/** Apps on the box that can play a video link (for Settings > Player > External): package to name. */
+fun videoApps(ctx: Context): List<Pair<String, String>> {
+    val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("https://example.com/video.mp4"), "video/*")
+    val pm = ctx.packageManager
+    return pm.queryIntentActivities(i, 0).map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+        .filter { it.first != ctx.packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
 }

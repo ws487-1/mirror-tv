@@ -1,5 +1,15 @@
 # Changelog
 
+## v8 (round 8: Settings, player polish, speed, Episodes fixes)
+- Episodes: fixed the freeze and crash on very long seasons (Doraemon): only the rows near focus exist, and seasons are parsed off the main thread. Holding Left/Right flicks straight through seasons without stalling; the season names slide faster; the current season loads first, its neighbours after.
+- Settings: redesigned with sections (Appearance, Playback, Sounds, Addons, Data, Profile, About) and new options: greeting on/off, title logos on artwork, Home artwork timing (off, 5 s to 60 s), IMDb ratings on/off, episode details, player (ExoPlayer, libVLC, External, with the external app chosen once and remembered), play the first source, try the next source after 5 s to 1 min, clock in the player, subtitle size, sounds (Normal, Quiet, Off), clear image cache, delete watch progress, Library or all data (each asks first). The outline highlight is now always on.
+- Player: no navigation sounds; nothing is drawn over the picture while playing with the controls hidden; new skip-10 icons; no engine name; a short fade-and-ease exit.
+- Watch progress: Details shows "Resume" for part-watched movies, and "Resume S2 E5" for series (the last episode played). Holding OK on Play or an episode opens the source list.
+- Back twice quickly goes straight Home. The navigation sound only plays when something actually moves.
+- Home: Left stops at the first poster (Up goes to the menu); no leftover highlight on the menu.
+- Explore: All / Movies / Series, then a row of lists (Popular, Trending, Now playing, Top rated, Upcoming, New releases, Hidden gems), then the genres. Changing section replaces the posters instead of sliding them. The info line is preloaded and appears in one piece.
+- Instant artwork everywhere: backgrounds and artwork show a small version the moment focus moves and the full image fades in over it. Library's artwork uses a smaller file; Library logos are preloaded.
+
 ## v7 (round 7: paged rows, Library details, cast photo morph)
 - Rows page instead of sliding with every press: focus walks across what's on screen and the next page slides in at the end. Pages line up with the edges (no half-cut posters) and nothing blurs or fades while moving. Home (11 posters a page, slightly larger), Cast, More like this and the person page all work this way, like Library, Explore and Search.
 - Small arrows in the side margins show when Left or Right has another page (Home, Cast, More like this, person page, Library, Explore, Search). Explore's page marks are replaced by the arrows.

@@ -226,8 +226,10 @@ fun ArtCard(
     item: Item, rect: Rect, state: ArtState, hideLogo: Boolean,
     radius: Float = 4f, logoMaxW: Float = ART_LOGO_W, logoMaxH: Float = ART_LOGO_H, logoLeft: Float = ART_LOGO_LEFT,
     logoBottom: Float = ART_LOGO_BOTTOM, textSize: Float = 44f, textMaxW: Float = 520f, showLogo: Boolean = true,
+    /** TMDB size of the backdrop file: "original" for big cards; smaller cards (Library) use a smaller file. */
+    res: String = "original",
 ) {
-    val url = img(item.backdrop)
+    val url = img(item.backdrop)?.replace("/original/", "/$res/")
     var ready by remember { mutableStateOf<String?>(null) }
     val cachedAtMount = remember { Tmdb.logoKnown(item) }
     var logo by remember(item.key) { mutableStateOf(Tmdb.cachedLogo(item)) }
@@ -246,7 +248,7 @@ fun ArtCard(
             Crossfade(img(item.poster), Modifier.align(Alignment.TopEnd).size((rect.h * 2 / 3).px, rect.h.px).graphicsLayer { alpha = .85f })
         }
         val lg = logo
-        if (!showLogo) { state.logo = null; state.text = null }
+        if (!showLogo || !im.wills.mirror.data.Settings.logos.value) { state.logo = null; state.text = null }
         else Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else 1f }) {
             if (lg != null) {
                 state.text = null
@@ -276,6 +278,7 @@ private val imdbPath by lazy { androidx.compose.ui.graphics.vector.PathParser().
 /** The rating chip: a thin rounded box with the IMDb wordmark and the score, in the app's text colour. */
 @Composable
 fun ImdbChip(rating: String, size: Float = 18f) {
+    if (!im.wills.mirror.data.Settings.imdb.value) return // Settings > IMDb ratings
     val h = size * .72f // the wordmark's height matches the digits' cap height
     val w = h * (21.11f - 2.89f) / (15.62f - 8.26f)
     Row(

@@ -95,8 +95,23 @@ object Images {
         scope.launch { runCatching { backdrop(url) } }
     }
 
+    /**
+     * The quick backdrop: TMDB's w300 file decoded small. It's in memory in a few milliseconds, so backgrounds and
+     * artwork change the instant focus moves however fast you scroll; the full image fades in over it once ready.
+     */
+    fun quickRequest(url: String) =
+        ImageRequest.Builder(app).data(url.replace("/original/", "/w300/")).size(300, 169).scale(Scale.FILL).precision(Precision.INEXACT).build()
+
+    fun warmQuick(url: String?) { if (url != null) scope.launch { runCatching { loader.execute(quickRequest(url)) } } }
+
+    /** Warm just the logo (its file name from TMDB, then the image). */
+    fun warmLogo(it: Item) {
+        scope.launch { runCatching { img(Tmdb.logo(it.type, it.id))?.let { u -> logo(u) } } }
+    }
+
     /** Warm the backdrop and the logo (file and image) of an item. */
     fun warm(it: Item) {
+        warmQuick(img(it.backdrop))
         preloadBackdrop(img(it.backdrop))
         scope.launch {
             runCatching { img(Tmdb.logo(it.type, it.id))?.let { u -> logo(u) } }
@@ -125,6 +140,17 @@ object Images {
         if (!decode) r.memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
         runCatching { loader.execute(r.build()) }
     }
+
+    /** Settings > Clear image cache: every downloaded and decoded image (they download again as needed). */
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
+    fun clearCache() {
+        trim()
+        runCatching { loader.diskCache?.clear() }
+    }
+
+    /** Size of the image cache on disk, in MB. */
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
+    fun cacheMb(): Int = ((loader.diskCache?.size ?: 0L) / (1024 * 1024)).toInt()
 
     /** The system is short of memory: let go of decoded images (they reload from the disk cache). */
     fun trim() {
@@ -171,6 +197,7 @@ fun Crossfade(
     instant: Boolean = false,
     onReady: ((String) -> Unit)? = null,
     colorFilter: ColorFilter? = null,
+    quick: Boolean = true,
 ) {
     val ready by rememberUpdatedState(onReady)
     val scope = rememberCoroutineScope()
@@ -187,8 +214,19 @@ fun Crossfade(
             if (!state.reportedFirst) { state.reportedFirst = true; ready?.invoke(url) }
             return@LaunchedEffect
         }
+        // Not decoded yet: the previous image steps aside at once, so the quick (small) version of the new one shows
+        // straight away underneath while the full one decodes.
+        if (quick && Images.peekBackdrop(url) == null && layers.isNotEmpty()) {
+            val old = layers.toList()
+            state.shown = null
+            scope.launch {
+                old.forEach { l -> launch { l.alpha.animateTo(0f, tween(140, easing = CssEase)) } }
+                kotlinx.coroutines.delay(150)
+                layers.removeAll { it in old && it.alpha.value == 0f }
+            }
+        }
         val bmp = Images.backdrop(url) ?: return@LaunchedEffect
-        val first = layers.isEmpty() && state.shown == null
+        val first = layers.isEmpty() && state.shown == null && !quick
         state.shown = url
         state.reportedFirst = true
         val fade = !instant && !first
@@ -206,6 +244,7 @@ fun Crossfade(
         }
     }
     Box(modifier) {
+        if (quick && url != null) QuickArt(url, Modifier.fillMaxSize(), colorFilter)
         for (l in layers) {
             key(l.id) {
                 Image(
@@ -218,6 +257,17 @@ fun Crossfade(
                 )
             }
         }
+    }
+}
+
+/** The small, instant version of a backdrop (see [Images.quickRequest]), swapped with a short fade. */
+@Composable
+fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
+    androidx.compose.animation.Crossfade(url, modifier, androidx.compose.animation.core.tween(160), label = "quick") { u ->
+        if (u != null) coil3.compose.AsyncImage(
+            model = Images.quickRequest(u), contentDescription = null, contentScale = ContentScale.Crop,
+            colorFilter = colorFilter, modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

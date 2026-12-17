@@ -24,13 +24,14 @@ object Sound {
     }
 
     fun play(force: Boolean = false) {
-        if (!Library.sounds.value && !force) return
+        val mode = im.wills.mirror.data.Settings.sounds.value
+        if (mode == "off" && !force) return
         val p = pool ?: return
         if (!loaded) return
         val now = SystemClock.uptimeMillis()
         if (now - last < 55 && !force) return
         last = now
-        val v = Library.volume.value.coerceIn(0f, 1f).toDouble().pow(1.5).toFloat()
+        val v = if (mode == "quiet") .5f else 1f
         p.play(id, v, v, 1, 0, 1f)
     }
 }

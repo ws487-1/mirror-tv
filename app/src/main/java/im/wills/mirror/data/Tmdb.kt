@@ -22,7 +22,7 @@ private const val API = "https://api.themoviedb.org/3"
 private const val IMG = "https://image.tmdb.org/t/p/"
 
 /** Max resolution only: every image in the app is TMDB "original". */
-fun img(path: String?): String? = if (path.isNullOrEmpty()) null else IMG + "original" + path
+fun img(path: String?): String? = if (path.isNullOrEmpty()) null else if (path.startsWith("http")) path else IMG + "original" + path
 
 /** One shape for every poster / card in the app. */
 data class Item(
@@ -45,7 +45,7 @@ data class Item(
 
 data class CastMember(val id: Int, val name: String, val role: String, val photo: String?)
 data class Season(val id: Int, val number: Int, val name: String)
-data class Episode(val n: Int, val season: Int, val name: String, val still: String?, val overview: String, val runtime: Int)
+data class Episode(val n: Int, val season: Int, val name: String, val still: String?, val overview: String, val runtime: Int, val airDate: String = "", val vote: Double = 0.0)
 
 data class Details(
     val item: Item,
@@ -339,13 +339,19 @@ object Tmdb {
         } catch (e: Exception) { have }
     }
 
-    suspend fun season(tvId: Int, n: Int): List<Episode> {
+    private val seasonCache = object : LinkedHashMap<String, List<Episode>>(16, .75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Episode>>) = size > 12
+    }
+
+    /** A season's episodes, parsed off the main thread (some seasons have well over a thousand). */
+    suspend fun season(tvId: Int, n: Int): List<Episode> = synchronized(seasonCache) { seasonCache["$tvId:$n"] } ?: io {
         val d = get("/tv/$tvId/season/$n")
         val out = ArrayList<Episode>()
         d.optJSONArray("episodes")?.forEachObj { e ->
-            out += Episode(e.optInt("episode_number"), e.optInt("season_number"), e.optString("name"), e.optStr("still_path"), e.optStr("overview") ?: "", e.optInt("runtime", 0))
+            out += Episode(e.optInt("episode_number"), e.optInt("season_number"), e.optString("name"), e.optStr("still_path"), e.optStr("overview") ?: "", e.optInt("runtime", 0), e.optStr("air_date") ?: "", e.optDouble("vote_average", 0.0))
         }
-        return out
+        synchronized(seasonCache) { seasonCache["$tvId:$n"] = out }
+        out
     }
 
     // ---------- Catalogs (Explore rows) ----------
@@ -382,7 +388,8 @@ object Tmdb {
 
 
     // ---------- Explore (round 4): one list of sections for All / Movies / Series ----------
-    class Section(val name: String, val movie: RowDef?, val tv: RowDef?) {
+    /** isList: a list (Popular, Trending...), shown on the row above the genres. */
+    class Section(val name: String, val movie: RowDef?, val tv: RowDef?, val isList: Boolean = false) {
         fun defs(tab: String) = when (tab) { "movie" -> listOfNotNull(movie); "tv" -> listOfNotNull(tv); else -> listOfNotNull(movie, tv) }
     }
 
@@ -395,10 +402,19 @@ object Tmdb {
 
     val exploreSections: List<Section> by lazy {
         val us = mapOf("region" to "US")
+        val today = java.time.LocalDate.now().toString()
         listOf(
-            Section("Trending", RowDef("trending", "Trending", "/trending/movie/week", "movie"), RowDef("trending", "Trending", "/trending/tv/week", "tv")),
-            Section("Popular", RowDef("popular", "Popular", "/movie/popular", "movie", us), RowDef("popular", "Popular", "/tv/popular", "tv")),
-            Section("Top rated", RowDef("top", "Top rated", "/movie/top_rated", "movie", us), RowDef("top", "Top rated", "/tv/top_rated", "tv")),
+            Section("Popular", RowDef("popular", "Popular", "/movie/popular", "movie", us), RowDef("popular", "Popular", "/tv/popular", "tv"), true),
+            Section("Trending", RowDef("trending", "Trending", "/trending/movie/week", "movie"), RowDef("trending", "Trending", "/trending/tv/week", "tv"), true),
+            Section("Now playing", RowDef("now", "Now playing", "/movie/now_playing", "movie", us), RowDef("onair", "On the air", "/tv/on_the_air", "tv"), true),
+            Section("Top rated", RowDef("top", "Top rated", "/movie/top_rated", "movie", us), RowDef("top", "Top rated", "/tv/top_rated", "tv"), true),
+            Section("Upcoming", RowDef("upcoming", "Upcoming", "/movie/upcoming", "movie", us), null, true),
+            Section("New releases",
+                RowDef("new", "New releases", "/discover/movie", "movie", mapOf("sort_by" to "primary_release_date.desc", "primary_release_date.lte" to today, "vote_count.gte" to "25", "region" to "US")),
+                RowDef("new", "New releases", "/discover/tv", "tv", mapOf("sort_by" to "first_air_date.desc", "first_air_date.lte" to today, "vote_count.gte" to "15")), true),
+            Section("Hidden gems",
+                RowDef("gems", "Hidden gems", "/discover/movie", "movie", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.4", "vote_count.gte" to "150", "vote_count.lte" to "1500")),
+                RowDef("gems", "Hidden gems", "/discover/tv", "tv", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.6", "vote_count.gte" to "80", "vote_count.lte" to "800")), true),
         ) + EXPLORE_GENRES.map { (n, ids) ->
             Section(
                 n,
@@ -419,6 +435,22 @@ object Tmdb {
         val n = ok.maxOf { it.items.size }
         for (i in 0 until n) for (p in ok) p.items.getOrNull(i)?.let { if (seen.add(it.key)) out += it }
         RowPage(out, page, ok.maxOf { it.totalPages })
+    }
+
+    /** Explore's info line for a title, built whole (year, runtime, rating, IMDb) so it appears in one piece. */
+    class Info(val parts: List<String>, val imdb: String?)
+    private val infoCache = object : LinkedHashMap<String, Info>(64, .75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Info>) = size > 200
+    }
+    fun peekInfo(it: Item): Info? = synchronized(infoCache) { infoCache[it.key] }
+    suspend fun info(it: Item): Info {
+        peekInfo(it)?.let { return it }
+        val dt = runCatching { details(it.type, it.id) }.getOrNull()
+        val r = dt?.imdbId?.let { id -> peekImdb(id)?.ifEmpty { null } ?: imdbRating(id) }
+        val runtime = dt?.runtime?.takeIf { r2 -> r2 > 0 }?.let { m -> if (m >= 60) ("${m / 60}h " + (if (m % 60 != 0) "${m % 60}m" else "")).trim() else "${m}m" }
+        val inf = Info(listOfNotNull(it.year.ifEmpty { null }, runtime, dt?.cert?.ifEmpty { null }), r)
+        if (dt != null) synchronized(infoCache) { infoCache[it.key] = inf }
+        return inf
     }
 
     // ---------- Search ----------
@@ -500,6 +532,31 @@ object Tmdb {
                     v.ifEmpty { null }
                 }
             } catch (e: Exception) { null }
+        }
+    }
+
+    private val imdbSeasons = java.util.concurrent.ConcurrentHashMap<String, Map<Int, String>>()
+
+    /** IMDb ratings for every episode of a season (one OMDb call): episode number to rating. */
+    suspend fun imdbSeason(imdbId: String?, season: Int): Map<Int, String> {
+        if (imdbId.isNullOrEmpty() || OMDB_KEY.isEmpty()) return emptyMap()
+        val key = "$imdbId:$season"
+        imdbSeasons[key]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId)
+                    .addQueryParameter("Season", season.toString()).addQueryParameter("apikey", OMDB_KEY).build()
+                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    val out = HashMap<Int, String>()
+                    JSONObject(r.body.string()).optJSONArray("Episodes")?.forEachObj { e ->
+                        val n = e.optString("Episode").toIntOrNull() ?: return@forEachObj
+                        e.optStr("imdbRating")?.takeIf { it != "N/A" }?.let { out[n] = it }
+                    }
+                    if (imdbSeasons.size > 40) imdbSeasons.clear()
+                    imdbSeasons[key] = out
+                    out
+                }
+            } catch (e: Exception) { emptyMap() }
         }
     }
 
