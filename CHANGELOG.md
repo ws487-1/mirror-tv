@@ -1,5 +1,8 @@
 # Changelog
 
+## v25
+- Rating chips with brand logos and colours: IMDb yellow badge, TMDB gradient logo, Rotten Tomatoes fresh tomato or rotten splat, Metacritic mark with the colour-coded Metascore.
+
 ## v24
 - One navigation chevron everywhere (page arrows, Details up/down, Settings choices): 20% smaller, wider 120° angle.
 

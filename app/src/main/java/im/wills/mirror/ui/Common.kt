@@ -300,32 +300,123 @@ fun TitleFallback(title: String, modifier: Modifier = Modifier, size: Float = 44
 private const val IMDB_LETTERS = "M4.7954 8.2603v7.3636H2.8899V8.2603h1.9055zm6.5367 0v7.3636H9.6707v-4.9704l-.6711 4.9704H7.813l-.6986-4.8618-.0066 4.8618h-1.668V8.2603h2.468c.0748.4476.1492.9694.2307 1.5734l.2712 1.8713.4407-3.4447h2.4817zm2.9772 1.3289c.0742.0404.122.108.1417.2034.0279.0953.0345.3118.0345.6442v2.8548c0 .4881-.0345.7867-.0955.8954-.0609.1152-.2304.1695-.5018.1695V9.5211c.204 0 .3457.0205.4211.0681zm-.0211 6.0347c.4543 0 .8006-.0265 1.0245-.0742.2304-.0477.4204-.1357.5694-.2648.1556-.1218.2642-.298.3251-.5219.0611-.2238.1021-.6648.1021-1.3224v-2.5832c0-.6986-.0271-1.1668-.0742-1.4039-.041-.237-.1431-.4543-.3126-.6437-.1695-.1973-.4198-.3324-.7456-.421-.3191-.0808-.8542-.1285-1.7694-.1285h-1.4244v7.3636h2.3051zm5.14-1.7827c0 .3523-.0199.5762-.0544.6708-.033.0947-.1894.1424-.3046.1424-.1086 0-.19-.0477-.2238-.1351-.041-.0887-.0609-.2986-.0609-.6238v-1.9469c0-.3324.0199-.5423.0543-.6237.0338-.0808.1086-.122.2171-.122.1153 0 .2709.0412.3114.1425.041.0947.0609.2986.0609.6032v1.8926zm-2.4747-5.5809v7.3636h1.7157l.1152-.4675c.1556.1894.3251.3324.5152.4271.1828.0881.4608.1357.678.1357.3047 0 .5629-.0748.7802-.237.2165-.1562.3589-.3462.4198-.5628.0543-.2173.0887-.543.0887-.9841v-2.0675c0-.4409-.0139-.7324-.0344-.8681-.0199-.1357-.0742-.2781-.1695-.4204-.1021-.1425-.2437-.251-.4272-.3325-.1834-.0742-.3999-.1152-.6576-.1152-.2172 0-.4952.0477-.6846.1285-.1835.0887-.353.2238-.5086.4007V8.2603h-1.8309z"
 private val imdbPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(IMDB_LETTERS).toPath().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd } }
 
-/** The rating chip: a thin rounded box with the IMDb wordmark and the score, in the app's text colour. */
+// Brand colours (each brand's own page, via simple-icons' data): IMDb F5C518; TMDB 0D253F / 90CEA1 -> 01B4E4;
+// Rotten Tomatoes FA320A (fresh) and its green splat 0AC855 (rotten); Metacritic score colours 66CC33 / FFCC33 / FF0000;
+// Letterboxd FF8000 / 00E054 / 40BCF4.
+private val ImdbYellow = Color(0xFFF5C518)
+private val TmdbGreen = Color(0xFF90CEA1)
+private val TmdbBlue = Color(0xFF01B4E4)
+private val RtRed = Color(0xFFFA320A)
+private val RtLeaf = Color(0xFF00912D)
+private val RtSplat = Color(0xFF0AC855)
+private val LbOrange = Color(0xFFFF8000)
+private val LbGreen = Color(0xFF00E054)
+private val LbBlue = Color(0xFF40BCF4)
+
+/** Metacritic's "m" mark (simple-icons, CC0), viewBox 0 0 24 24. */
+private const val MC_MARK = "M11.99 0A12 12 0 1 0 24 12v-.014A12 12 0 0 0 11.99 0Zm-.055 2.564a9.399 9.399 0 0 1 9.407 9.389v.01a9.399 9.399 0 1 1-9.408-9.399Zm-1.61 17.198 2.046-2.046-3.94-3.94c-.165-.166-.345-.373-.442-.608-.221-.47-.318-1.203.221-1.742.664-.664 1.548-.387 2.406.47l3.788 3.788 2.046-2.046-3.954-3.954a2.48 2.48 0 0 1-.456-.622c-.263-.539-.25-1.216.235-1.7.677-.678 1.562-.429 2.544.553l3.677 3.677 2.046-2.046-3.982-3.982c-2.018-2.018-3.912-1.949-5.212-.65-.498.499-.802 1.024-.954 1.618a4.026 4.026 0 0 0-.055 1.686l-.027.028c-.996-.414-2.13-.166-3 .705-1.162 1.161-1.12 2.392-.982 3.11l-.042.043-1.009-.816-1.77 1.77a64.1 64.1 0 0 1 2.213 2.1z"
+private val mcPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(MC_MARK).toPath() }
+
+/** The chip around every rating: a thin rounded box, the source's mark, then the score in the app's text colour. */
 @Composable
-fun ImdbChip(rating: String, size: Float = 18f) {
-    val h = size * .72f // the wordmark's height matches the digits' cap height
-    val w = h * (21.11f - 2.89f) / (15.62f - 8.26f)
+private fun RatingChip(value: String, size: Float, mark: @Composable () -> Unit) {
     Row(
-        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(horizontal = 12.px, vertical = 4.px),
+        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(horizontal = 10.px, vertical = 4.px),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(w.px, h.px).drawBehind {
-            val k = this.size.height / (15.62f - 8.26f)
-            withTransform({ translate(-2.89f * k, -8.26f * k); scale(k, k, androidx.compose.ui.geometry.Offset.Zero) }) { drawPath(imdbPath, Ink80) }
-        })
-        T(rating, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
+        mark()
+        T(value, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
     }
 }
 
-/** A rating chip with a short text label (Rotten Tomatoes, Metacritic, TMDB). */
+/** IMDb: black wordmark on its yellow badge. */
 @Composable
-fun LabelChip(label: String, value: String, size: Float = 18f) {
+fun ImdbChip(rating: String, size: Float = 18f) = RatingChip(rating, size) {
+    val h = size * .56f // letter height
+    val w = h * (21.11f - 2.89f) / (15.62f - 8.26f)
+    val padX = h * .38f; val padY = h * .34f
+    Box(Modifier.size((w + 2 * padX).px, (h + 2 * padY).px).background(ImdbYellow, RoundedCornerShape((h * .3f).px)).drawBehind {
+        val k = (this.size.height - 2 * padY.spx) / (15.62f - 8.26f)
+        withTransform({ translate(padX.spx - 2.89f * k, padY.spx - 8.26f * k); scale(k, k, Offset.Zero) }) { drawPath(imdbPath, Color.Black) }
+    })
+}
+
+/** TMDB: the short logo's look, "TMDB" and a long pill, in its green-to-blue gradient. */
+@Composable
+fun TmdbChip(rating: String, size: Float = 18f) = RatingChip(rating, size) {
+    val fs = size * .78f
+    val brush = Brush.horizontalGradient(listOf(TmdbGreen, TmdbBlue))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.text.BasicText("TMDB", style = textStyle(fs, 800, letterSpacingEm = .02f).copy(brush = brush))
+        Box(Modifier.padding(start = (fs * .25f).px).size((fs * 1.1f).px, (fs * .5f).px).background(brush, RoundedCornerShape(50)))
+    }
+}
+
+/** Rotten Tomatoes: 60% or more is fresh (red tomato), under 60% rotten (green splat), as on their site. */
+@Composable
+fun RtChip(score: String, size: Float = 18f) = RatingChip(score, size) {
+    val fresh = (score.trimEnd('%').toIntOrNull() ?: 0) >= 60
+    val d = size * .95f
+    Box(Modifier.size(d.px).drawBehind {
+        val r = this.size.minDimension / 2
+        val c = Offset(this.size.width / 2, this.size.height / 2 + r * .08f)
+        if (fresh) {
+            drawCircle(RtRed, r * .86f, c)
+            // the leaf crown: a small five-point star on top
+            val top = Offset(c.x, c.y - r * .72f)
+            val star = androidx.compose.ui.graphics.Path()
+            for (i in 0 until 10) {
+                val rr = if (i % 2 == 0) r * .42f else r * .16f
+                val an = Math.toRadians(-90.0 + i * 36.0)
+                val pt = Offset(top.x + rr * kotlin.math.cos(an).toFloat(), top.y + rr * .7f * kotlin.math.sin(an).toFloat())
+                if (i == 0) star.moveTo(pt.x, pt.y) else star.lineTo(pt.x, pt.y)
+            }
+            star.close(); drawPath(star, RtLeaf)
+        } else {
+            // a splat: a lumpy blob with a few drops around it
+            val blob = androidx.compose.ui.graphics.Path()
+            val n = 14
+            for (i in 0..n) {
+                val an = 2 * Math.PI * i / n
+                val rr = r * (if (i % 2 == 0) .78f else .55f) * (if (i % 3 == 0) .9f else 1f)
+                val pt = Offset(c.x + rr * kotlin.math.cos(an).toFloat(), c.y + rr * kotlin.math.sin(an).toFloat())
+                if (i == 0) blob.moveTo(pt.x, pt.y) else blob.lineTo(pt.x, pt.y)
+            }
+            blob.close()
+            drawPath(blob, RtSplat, style = androidx.compose.ui.graphics.drawscope.Fill)
+            drawPath(blob, RtSplat, style = androidx.compose.ui.graphics.drawscope.Stroke(r * .18f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            drawCircle(RtSplat, r * .1f, Offset(c.x + r * .92f, c.y - r * .62f))
+            drawCircle(RtSplat, r * .08f, Offset(c.x - r * .95f, c.y + r * .55f))
+        }
+    })
+}
+
+/** Metacritic: its "m" mark, then the Metascore on the score colour (61+ green, 40-60 yellow, under 40 red). */
+@Composable
+fun McChip(score: String, size: Float = 18f) {
+    val n = score.toIntOrNull() ?: 0
+    val col = when { n >= 61 -> Color(0xFF66CC33); n >= 40 -> Color(0xFFFFCC33); else -> Color(0xFFFF0000) }
     Row(
-        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(horizontal = 12.px, vertical = 4.px),
+        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(start = 10.px, end = 4.px, top = 4.px, bottom = 4.px),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        T(label, size * .78f, weight = 700, color = Ink60, letterSpacingEm = .04f)
-        T(value, size, weight = 500, color = Ink80, letterSpacingEm = .02f, modifier = Modifier.padding(start = (size * .45f).px))
+        val d = size * .95f
+        Box(Modifier.size(d.px).drawBehind {
+            val k = this.size.width / 24f
+            withTransform({ scale(k, k, Offset.Zero) }) { drawPath(mcPath, Ink80) }
+        })
+        Box(Modifier.padding(start = (size * .45f).px).background(col, RoundedCornerShape(3.px)).padding(horizontal = 7.px)) {
+            T(score, size, weight = 700, color = if (n in 40..60) Color.Black else Color.White)
+        }
+    }
+}
+
+/** Letterboxd's three dots (no score source yet: needs MDBList). */
+@Composable
+fun LetterboxdMark(size: Float = 18f) {
+    val d = size * .62f
+    Row(horizontalArrangement = Arrangement.spacedBy((-d * .12f).px)) {
+        listOf(LbOrange, LbGreen, LbBlue).forEach { Box(Modifier.size(d.px).background(it.copy(alpha = .92f), androidx.compose.foundation.shape.CircleShape)) }
     }
 }
 
@@ -338,9 +429,9 @@ fun RatingChips(r: im.wills.mirror.data.Ratings, size: Float = 18f, lead: Float 
     val S = im.wills.mirror.data.Settings
     val chips = buildList<@Composable () -> Unit> {
         if (S.imdb.value) r.imdb?.let { add { ImdbChip(it, size) } }
-        if (S.ratingRt.value) r.rt?.let { add { LabelChip("RT", it, size) } }
-        if (S.ratingMc.value) r.mc?.let { add { LabelChip("MC", it, size) } }
-        if (S.ratingTmdb.value) r.tmdb?.let { add { LabelChip("TMDB", it, size) } }
+        if (S.ratingRt.value) r.rt?.let { add { RtChip(it, size) } }
+        if (S.ratingMc.value) r.mc?.let { add { McChip(it, size) } }
+        if (S.ratingTmdb.value) r.tmdb?.let { add { TmdbChip(it, size) } }
     }
     if (chips.isEmpty()) return
     if (lead > 0) Spacer(Modifier.width(lead.px))
