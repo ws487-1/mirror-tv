@@ -1,5 +1,10 @@
 # Changelog
 
+## v13 (Explore filters)
+- Explore's filters combine: pick a list (Popular, Trending, Now playing, Top rated, Upcoming, New releases, Hidden gems) and a genre, e.g. Popular + Crime. The genre row starts with All (the default). TMDB's list endpoints can't filter by genre, so with a genre chosen they become matching discover queries (same sort and date window).
+- Every row shows its own choice in white. Moving up or down between the list and genre rows lands on the nearest word on screen.
+- All three rows use one text size; the line under All / Movies / Series is gone. The rows are paged like the poster rows, with arrows and soft edge fades when more words are off screen.
+
 ## v12 (trailer into Details)
 - Opening a title while its trailer plays (Home, Explore or More like this) now expands the trailer itself into the Details page: the same opening animation, with the moving trailer in place of the artwork, and no fade to the artwork and back.
 - Settings > Trailers > On Details describes this, including More like this.

@@ -416,7 +416,13 @@ object Tmdb {
         "Sci-Fi" to (878 to 10765), "Thriller" to (53 to null), "War" to (10752 to 10768), "Western" to (37 to 37),
     )
 
-    val exploreSections: List<Section> by lazy {
+    /** A genre on Explore's genre row: its TMDB ids for films and series (null: TMDB has no series genre for it). */
+    class Genre(val name: String, val movie: Int, val tv: Int?)
+    val exploreGenres: List<Genre> = EXPLORE_GENRES.map { (n, ids) -> Genre(n, ids.first, ids.second) }
+    fun genresFor(tab: String) = if (tab == "tv") exploreGenres.filter { it.tv != null } else exploreGenres
+
+    /** The lists row (Popular, Trending...); every list combines with any genre. */
+    val exploreLists: List<Section> by lazy {
         val us = mapOf("region" to "US")
         val today = java.time.LocalDate.now().toString()
         listOf(
@@ -431,18 +437,38 @@ object Tmdb {
             Section("Hidden gems",
                 RowDef("gems", "Hidden gems", "/discover/movie", "movie", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.4", "vote_count.gte" to "150", "vote_count.lte" to "1500")),
                 RowDef("gems", "Hidden gems", "/discover/tv", "tv", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.6", "vote_count.gte" to "80", "vote_count.lte" to "800")), true),
-        ) + EXPLORE_GENRES.map { (n, ids) ->
-            Section(
-                n,
-                RowDef("g${ids.first}", n, "/discover/movie", "movie", mapOf("with_genres" to "${ids.first}", "sort_by" to "popularity.desc", "vote_count.gte" to "50")),
-                ids.second?.let { RowDef("g$it", n, "/discover/tv", "tv", mapOf("with_genres" to "$it", "sort_by" to "popularity.desc", "vote_count.gte" to "30")) },
-            )
-        }
+        )
     }
 
-    /** One TMDB page of a section; All interleaves the movie and series pages (by popularity, like Home). */
-    suspend fun explorePage(sec: Section, tab: String, page: Int): RowPage = coroutineScope {
-        val defs = sec.defs(tab)
+    /**
+     * A list narrowed to a genre. TMDB's list endpoints (popular, trending, now playing...) can't filter by genre, so
+     * those become /discover queries that match them: same sort, same date window, plus the genre.
+     */
+    private fun withGenre(d: RowDef, g: Genre): RowDef? {
+        val gid = (if (d.type == "movie") g.movie else g.tv) ?: return null
+        val now = java.time.LocalDate.now()
+        val movie = d.type == "movie"
+        val path = if (movie) "/discover/movie" else "/discover/tv"
+        val p: Map<String, String> = when (d.id) {
+            "popular" -> if (movie) mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "50") else mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "30")
+            // trending this week: the most popular of recent releases (films out in the last 4 months, series with an episode this month)
+            "trending" -> if (movie) mapOf("sort_by" to "popularity.desc", "primary_release_date.gte" to now.minusDays(120).toString(), "primary_release_date.lte" to now.toString())
+                else mapOf("sort_by" to "popularity.desc", "air_date.gte" to now.minusDays(30).toString(), "air_date.lte" to now.toString())
+            "now" -> mapOf("sort_by" to "popularity.desc", "with_release_type" to "2|3", "release_date.gte" to now.minusDays(42).toString(), "release_date.lte" to now.toString(), "region" to "US")
+            "onair" -> mapOf("sort_by" to "popularity.desc", "air_date.gte" to now.toString(), "air_date.lte" to now.plusDays(7).toString())
+            "top" -> if (movie) mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "300") else mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "200")
+            "upcoming" -> mapOf("sort_by" to "popularity.desc", "with_release_type" to "2|3", "release_date.gte" to now.plusDays(1).toString(), "region" to "US")
+            else -> d.params // already a /discover query
+        }
+        return RowDef(d.id, d.title, path, d.type, p + ("with_genres" to "$gid"))
+    }
+
+    fun exploreDefs(list: Section, genre: Genre?, tab: String): List<RowDef> =
+        list.defs(tab).mapNotNull { if (genre == null) it else withGenre(it, genre) }
+
+    /** One TMDB page of a list (and genre); All interleaves the movie and series pages (by popularity, like Home). */
+    suspend fun explorePage(defs: List<RowDef>, page: Int): RowPage = coroutineScope {
+        if (defs.isEmpty()) return@coroutineScope RowPage(emptyList(), page, 0)
         val pages = defs.map { d -> async { runCatching { rowPage(d, page) }.getOrNull() } }.map { it.await() }
         if (pages.all { it == null }) throw java.io.IOException("explore")
         val ok = pages.filterNotNull()
