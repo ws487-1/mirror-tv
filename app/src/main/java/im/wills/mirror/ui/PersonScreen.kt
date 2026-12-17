@@ -29,6 +29,9 @@ import im.wills.mirror.data.Person
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import kotlin.math.abs
 
 /**
@@ -45,6 +48,8 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     val load: () -> Unit = { error = false; scope.launch {
         try {
             val first = Tmdb.person(id)
+            // not fetched ahead: let the photo finish travelling before the page builds, so the animation never stutters
+            if (nav.morph != null) withTimeoutOrNull(800) { snapshotFlow { nav.morph == null }.first { it } }
             p = first
             // explicit-title check after the page is up; focus stays on the same title
             val fine = Tmdb.refinePerson(first)

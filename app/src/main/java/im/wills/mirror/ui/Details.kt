@@ -51,6 +51,7 @@ import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 fun runtimeText(min: Int): String = when {
     min <= 0 -> ""
@@ -74,6 +75,8 @@ private const val RISE_STEP = 40f
 private const val RISE_Y = 24f
 private const val SINK_MS = 180f
 private const val SINK_STEP = 20f
+
+private fun rows0(dd: Details?) = buildList { add("actions"); if (dd != null) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
 
 private val NOT_OUT = setOf("Rumored", "Planned", "In Production", "Post Production")
 
@@ -137,6 +140,14 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         }
     }
     LaunchedEffect(Unit) { if (d == null) load() }
+    // a cast photo focused for a moment: fetch that person's page ahead, so opening it is smooth the first time too
+    LaunchedEffect(row, castCol, d) {
+        val dd0 = d ?: return@LaunchedEffect
+        if (rows0(dd0).getOrNull(row) != "cast") return@LaunchedEffect
+        val c = dd0.cast.getOrNull(castCol) ?: return@LaunchedEffect
+        delay(250)
+        Images.prefetchPerson(c.id, img(c.photo))
+    }
     LaunchedEffect(d?.imdbId) { imdb = Tmdb.peekImdb(d?.imdbId)?.ifEmpty { null } ?: Tmdb.imdbRating(d?.imdbId) }
     LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
         val s = d?.seasons?.firstOrNull() ?: return@LaunchedEffect
@@ -157,7 +168,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         else -> null
     }
     val nBtns = (if (tv) 2 else 1) + 1
-    val rows = buildList { add("actions"); if (dd != null) add("cast"); if (dd != null && dd.similar.isNotEmpty()) add("more") }
+    val rows = rows0(dd)
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
 

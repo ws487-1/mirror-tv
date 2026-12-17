@@ -134,6 +134,19 @@ object Images {
         d?.cast?.take(6)?.forEach { c -> img(c.photo)?.let { u -> runCatching { loader.execute(posterRequest(u, face, face)) } } }
     }
 
+    /**
+     * Focus has settled on a cast photo: fetch that person's page (data, portrait, blurred background, the first
+     * page of posters) so the photo-to-portrait animation runs on a page that is already in memory.
+     */
+    suspend fun prefetchPerson(id: Int, face: String?) {
+        val k = Canvas.pxPerUnit
+        face?.let { u -> runCatching { loader.execute(posterRequest(u, (440 * k).toInt(), (620 * k).toInt())) } }
+        val p = runCatching { Tmdb.person(id) }.getOrNull() ?: return
+        img(p.backdrop)?.let { u -> runCatching { loader.execute(quickRequest(u)) } }
+        if (face == null) img(p.profile)?.let { u -> runCatching { loader.execute(posterRequest(u, (440 * k).toInt(), (620 * k).toInt())) } }
+        p.credits.take(10).forEach { c -> img(c.poster)?.let { u -> runCatching { loader.execute(posterRequest(u, (172 * k).toInt(), (258 * k).toInt())) } } }
+    }
+
     /** Fetch an episode still ahead of time: decoded into memory when [decode], otherwise only onto the disk. */
     suspend fun prefetchStill(url: String, wPx: Int, hPx: Int, decode: Boolean) {
         val r = posterRequest(url, wPx, hPx).newBuilder()

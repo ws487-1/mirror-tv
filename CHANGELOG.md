@@ -1,5 +1,8 @@
 # Changelog
 
+## v14 (smooth first cast open)
+- Opening a cast member's page the first time no longer stutters: when a cast photo stays focused for a quarter second, Mirror fetches that person's page ahead (details, portrait, background, first posters). If you open it faster than that, the page waits for the photo to finish travelling before it builds.
+
 ## v13 (Explore filters)
 - Explore's filters combine: pick a list (Popular, Trending, Now playing, Top rated, Upcoming, New releases, Hidden gems) and a genre, e.g. Popular + Crime. The genre row starts with All (the default). TMDB's list endpoints can't filter by genre, so with a genre chosen they become matching discover queries (same sort and date window).
 - Every row shows its own choice in white. Moving up or down between the list and genre rows lands on the nearest word on screen.

@@ -577,7 +577,7 @@ object Tmdb {
     }
 
     /** Settings > Content changed: drop lists built with the old rules. */
-    fun contentChanged() { homeCache = null; detailsCache.clear(); synchronized(cache) { cache.clear() } }
+    fun contentChanged() { homeCache = null; detailsCache.clear(); personCache.clear(); synchronized(cache) { cache.clear() } }
 
     // ---------- Search ----------
     suspend fun search(q: String): List<Item> {
@@ -607,7 +607,16 @@ object Tmdb {
     }
 
     // ---------- People ----------
+    private val personCache = lru<Int, Person>(24)
+
     suspend fun person(id: Int): Person {
+        personCache[id]?.let { return it }
+        val built = buildPerson(id)
+        personCache[id] = built
+        return built
+    }
+
+    private suspend fun buildPerson(id: Int): Person {
         val g = genres()
         val p = get("/person/$id", mapOf("append_to_response" to "combined_credits"))
         val name = p.optString("name")
