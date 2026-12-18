@@ -161,7 +161,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     // the trailer's stream links are fetched as soon as the Trailer button gets focus, and forgotten when Details closes
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { im.wills.mirror.data.Trailers.forget(seed.type, seed.id) } }
     LaunchedEffect(btn == 1 && cur0 == "actions", d != null) {
-        if (btn == 1 && cur0 == "actions" && d != null) noTrailer = im.wills.mirror.data.Trailers.candidates(seed.type, seed.id, if (im.wills.mirror.data.Settings.trailerQuality.value >= 2160) 2160 else 1080).isEmpty()
+        if (btn == 1 && cur0 == "actions" && d != null) {
+            // "No trailer" only when TMDB really lists none; a lookup that merely failed (network, YouTube) is tried again
+            im.wills.mirror.data.Trailers.candidates(seed.type, seed.id, if (im.wills.mirror.data.Settings.trailerQuality.value >= 2160) 2160 else 1080)
+            noTrailer = im.wills.mirror.data.Trailers.knownNone(seed.type, seed.id)
+        }
     }
     LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating) }
     LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
@@ -208,13 +212,13 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     fun sourcesForLast(l: Library.LastEp): SourcesArgs =
         SourcesArgs(
             img(l.still) ?: img(x.backdrop), x.title, l.name, l.runtime.takeIf { it > 0 } ?: 45,
-            logo = img(dd?.logo), still = img(l.still), type = type, imdb = dd?.imdbId, season = l.season, episode = l.episode,
+            logo = img(dd?.logo), still = img(l.still), type = type, imdb = dd?.imdbId, season = l.season, episode = l.episode, item = x,
         )
 
     fun sourcesFor(e: Episode?): SourcesArgs =
         SourcesArgs(
             img(x.backdrop), x.title, if (e != null) "S${e.season} E${e.n} · ${e.name}" else "", (e?.runtime ?: 0).takeIf { it > 0 } ?: dd?.runtime?.takeIf { it > 0 } ?: 45,
-            logo = img(dd?.logo), type = type, imdb = dd?.imdbId, season = e?.season ?: 0, episode = e?.n ?: 0,
+            logo = img(dd?.logo), type = type, imdb = dd?.imdbId, season = e?.season ?: 0, episode = e?.n ?: 0, item = x,
         )
 
     nav.handler(entry.uid) { k ->

@@ -51,9 +51,29 @@ object Library {
         progress.intValue++
     }
 
+    /**
+     * Watch history for Home's extension (newest first, 60 titles): the title, its show key (imdb id or title, as
+     * progress uses), and when it was last played. Removing one hides it from Continue watching.
+     */
+    class HistoryEntry(val item: Item, val show: String, val at: Long, val hidden: Boolean)
+    fun history(): List<HistoryEntry> = runCatching {
+        val a = org.json.JSONArray(prefs.getString("history", "[]")!!)
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { o -> HistoryEntry(fromJson(o.getJSONObject("i")), o.getString("k"), o.getLong("t"), o.optBoolean("h")) } }
+    }.getOrDefault(emptyList())
+    private fun saveHistory(l: List<HistoryEntry>) {
+        val a = org.json.JSONArray()
+        l.take(60).forEach { a.put(JSONObject().put("i", toJson(it.item)).put("k", it.show).put("t", it.at).put("h", it.hidden)) }
+        prefs.edit().putString("history", a.toString()).apply()
+        progress.intValue++
+    }
+    fun touchHistory(it: Item, show: String) {
+        saveHistory(listOf(HistoryEntry(it, show, System.currentTimeMillis(), false)) + history().filter { h -> h.item.key != it.key })
+    }
+    fun hideFromContinue(key: String) { saveHistory(history().map { if (it.item.key == key) HistoryEntry(it.item, it.show, it.at, true) else it }) }
+
     /** Settings > Data: forget all watch progress. */
     fun clearWatched() {
-        prefs.edit().remove("resume").remove("progress").remove("lastEp").apply()
+        prefs.edit().remove("resume").remove("progress").remove("lastEp").remove("history").apply()
         progress.intValue++
     }
 

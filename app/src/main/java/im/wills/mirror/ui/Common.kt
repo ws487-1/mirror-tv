@@ -251,6 +251,9 @@ fun ArtCard(
     logos: Boolean = true,
     /** The trailer is showing: the logo fades out (and back in when it ends). */
     fadeLogo: Boolean = false,
+    /** See [Crossfade]: Home's hero waits for focus to rest before decoding the full image. */
+    fullDelay: Long = 0,
+    fadeMs: Int = 420,
 ) {
     val logoFade by androidx.compose.animation.core.animateFloatAsState(if (fadeLogo) 0f else 1f, androidx.compose.animation.core.tween(500, easing = CssEase), label = "lf")
     val url = img(item.backdrop)?.replace("/original/", "/$res/")
@@ -266,7 +269,7 @@ fun ArtCard(
     Box(
         Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
     ) {
-        Crossfade(url, Modifier.fillMaxSize(), onReady = { ready = it })
+        Crossfade(url, Modifier.fillMaxSize(), onReady = { ready = it }, fullDelay = fullDelay, fadeMs = fadeMs)
         Box(Modifier.fillMaxSize().artShade())
         video?.invoke()
         if (url == null && item.poster != null) {

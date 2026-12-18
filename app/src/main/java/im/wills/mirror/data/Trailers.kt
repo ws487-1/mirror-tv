@@ -82,12 +82,15 @@ object Trailers {
      * its HLS stream, then a combined file. The player falls back down this list when one fails. Found lists are kept
      * for 3 hours; a failed lookup only for 5 minutes, so a passing network hiccup doesn't switch trailers off.
      */
-    suspend fun candidates(type: String, id: Int, maxHeight: Int): List<Source> {
+    /** True only when TMDB answered and lists no YouTube trailer for the title (not when a lookup merely failed). */
+    fun knownNone(type: String, id: Int) = keys["$type:$id"] == ""
+
+    suspend fun candidates(type: String, id: Int, maxHeight: Int, refresh: Boolean = false): List<Source> {
         val key = youtubeKey(type, id)
         if (key == null) { note("$type:$id: TMDB lists no YouTube trailer"); return emptyList() }
         val ck = "$key:$maxHeight"
         synchronized(sources) { sources[ck] }?.let { (at, s) ->
-            val ttl = if (s.isEmpty()) 5 * 60_000L else 3 * 3600_000L
+            val ttl = if (s.isEmpty()) (if (refresh) 0L else 5 * 60_000L) else 3 * 3600_000L
             if (System.currentTimeMillis() - at < ttl) return s
         }
         val s = withContext(Dispatchers.IO) { runCatching { resolve(key, maxHeight) }.getOrElse { note("lookup failed: ${it.message}"); emptyList() } }

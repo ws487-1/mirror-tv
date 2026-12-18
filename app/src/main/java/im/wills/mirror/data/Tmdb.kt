@@ -42,6 +42,8 @@ data class Item(
     val release: String = "",
     /** TMDB's own adult (pornography) flag. */
     val adult: Boolean = false,
+    /** Original language (ISO 639-1), for the anime filter. */
+    val lang: String = "",
     /** Search results: a person (profile in poster). */
     val isPerson: Boolean = false,
 ) {
@@ -107,6 +109,8 @@ object Tmdb {
         b.addQueryParameter("language", "en-GB")
         b.addQueryParameter("include_adult", "false")
         for ((k, v) in params) b.setQueryParameter(k, v)
+        // Settings > Content > Anime hidden: discover lists leave out TMDB's "anime" keyword at the source, so pages stay full
+        if (Settings.hideAnime.value && path.startsWith("/discover")) b.setQueryParameter("without_keywords", "210024")
         val url = b.build()
         val key = url.toString()
         if (!store) return withContext(Dispatchers.IO) {
@@ -164,8 +168,12 @@ object Tmdb {
             popularity = x.optDouble("popularity", 0.0).let { if (it.isNaN()) 0.0 else it },
             release = x.optStr("release_date") ?: x.optStr("first_air_date") ?: "",
             adult = x.optBoolean("adult", false),
+            lang = x.optStr("original_language") ?: "",
         )
     }
+
+    /** Anime: Japanese-language animation. */
+    fun anime(it: Item) = 16 in it.genreIds && it.lang == "ja"
 
     /** First row of a browse section ("Trending"): poster and backdrop required, no people, up to 18. */
     private suspend fun trending(path: String, type: String): List<Item> = coroutineScope {
@@ -572,9 +580,10 @@ object Tmdb {
 
     /** Applies Settings > Content to a list. keepUnreleased: Explore's Upcoming list. */
     /** deep: how many items get the full explicit check; the rest only TMDB's adult flag (long filmographies). */
-    suspend fun screen(items: List<Item>, keepUnreleased: Boolean = false, deep: Int = 60): List<Item> {
+    suspend fun screen(items: List<Item>, keepUnreleased: Boolean = false, deep: Int = 60, keepAnime: Boolean = false): List<Item> {
         var out = items
         if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
+        if (Settings.hideAnime.value && !keepAnime) out = out.filter { !anime(it) }
         val ex = Settings.hideExplicit.value
         val dg = Settings.hideNotDigital.value && !keepUnreleased
         if (ex || dg) out = coroutineScope {
@@ -594,6 +603,7 @@ object Tmdb {
     fun quickScreen(items: List<Item>, keepUnreleased: Boolean = false): List<Item> {
         var out = items
         if (Settings.hideUnreleased.value && !keepUnreleased) out = out.filter { !unreleased(it) }
+        if (Settings.hideAnime.value) out = out.filter { !anime(it) }
         if (Settings.hideExplicit.value) out = out.filter { !it.adult && explicitCache[it.key] != true }
         if (Settings.hideNotDigital.value && !keepUnreleased) out = out.filter { !knownNotDigital(it) }
         return out
@@ -601,7 +611,7 @@ object Tmdb {
 
     /** More like this after the full check; runs after Details is on screen. */
     suspend fun refineSimilar(d: Details): Details {
-        if (!Settings.hideExplicit.value && !Settings.hideNotDigital.value) return d
+        if (!Settings.hideExplicit.value && !Settings.hideNotDigital.value && !Settings.hideAnime.value) return d
         val ok = screen(d.similar).mapTo(HashSet()) { it.key }
         if (ok.size == d.similar.size) return d
         val out = d.copy(similar = d.similar.filter { it.key in ok })
@@ -635,15 +645,18 @@ object Tmdb {
                 }
             } else if ((mt == "movie" || mt == "tv") && x.optStr("poster_path") != null) out += normalize(x, mt, g)
         }
-        return screen(out)
+        return screen(out, keepAnime = true)
     }
 
+    @Volatile private var trendingAllCache: Pair<Long, List<Item>>? = null
+    fun peekTrendingAll(): List<Item>? = trendingAllCache?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
     suspend fun trendingAll(): List<Item> {
+        peekTrendingAll()?.let { return it }
         val g = genres()
         val d = get("/trending/all/week")
         val out = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, null)) out += normalize(x, x.optStr("media_type"), g) }
-        return screen(out)
+        return screen(out).also { trendingAllCache = System.currentTimeMillis() to it }
     }
 
     // ---------- People ----------

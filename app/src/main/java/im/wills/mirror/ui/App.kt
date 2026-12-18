@@ -64,6 +64,7 @@ fun MirrorRoot(nav: Nav) {
                             is Screen.Sources -> SourcesScreen(nav, e, s.args)
                             is Screen.Player -> PlayerScreen(nav, e, s.args)
                             is Screen.TrailerFull -> TrailerScreen(nav, e, s.item)
+                            Screen.HomeExt -> HomeExtScreen(nav, e)
                         }
                     }
                 }

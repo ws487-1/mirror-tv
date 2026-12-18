@@ -1,5 +1,16 @@
 # Changelog
 
+## v30
+- Home extension (round 11 mockups): press Down on Home's posters. Continue watching, Up next and new episodes, Recommended, Because you watched, Recently added, Top picks. Hold OK on a card for its menu.
+- Hidden Developer settings: press OK 7 times on Settings > About > Credits. Switch the Home extension between mockups A, B and C (or off).
+- Settings: the right column scrolls to the focused row, fades when you change section, drop-down rows have a chevron and animate open. The side line is gone.
+- New Ratings section: IMDb, Rotten Tomatoes, Metacritic and TMDB each on or off (IMDb only by default).
+- Content: "Only titles you can watch" (hides unreleased and in-cinema titles) and "Hide anime" (Search still finds it).
+- Trailers are cropped to fill, never stretched.
+- Trailer button only says "No trailer" when there really is none; the full-screen trailer retries once.
+- Resting on Explore, Search or Library in Home's menu loads that page in advance.
+- Home's artwork now follows the posters instantly however fast you scroll (the full image sharpens once you stop).
+
 ## v29
 - Double Back to Home: a soft fade through black instead of a cut.
 

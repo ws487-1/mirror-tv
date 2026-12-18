@@ -80,10 +80,12 @@ class SourcesArgs(
     val manual: Boolean = false,
     /** Player: the sources to try next if this one doesn't start (Settings > Try the next source). */
     val alts: List<im.wills.mirror.data.Stream> = emptyList(),
+    /** The title itself (for watch history: Home's Continue watching). */
+    val item: Item? = null,
 ) {
     fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList()) =
-        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts)
-    fun manual() = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, true, alts)
+        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item)
+    fun manual() = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, true, alts, item)
 }
 
 sealed class Screen {
@@ -99,6 +101,8 @@ sealed class Screen {
     class Player(val args: SourcesArgs) : Screen()
     /** A title's trailer full screen (Details > Trailer). */
     data class TrailerFull(val item: Item) : Screen()
+    /** Home's extension page (Down from Home's posters). */
+    data object HomeExt : Screen()
 }
 
 class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)
@@ -184,7 +188,7 @@ class Nav(private val scope: CoroutineScope) {
                 val tm = im.wills.mirror.data.Tmdb
                 val d = tm.details(item.type, item.id)
                 val logo = img(d.logo)
-                val args = if (item.type != "tv") SourcesArgs(img(item.backdrop), d.item.title, "", d.runtime.takeIf { it > 0 } ?: 110, logo = logo, type = "movie", imdb = d.imdbId)
+                val args = if (item.type != "tv") SourcesArgs(img(item.backdrop), d.item.title, "", d.runtime.takeIf { it > 0 } ?: 110, logo = logo, type = "movie", imdb = d.imdbId, item = d.item)
                 else {
                     val last = im.wills.mirror.data.Library.lastEpisode(d.imdbId ?: d.item.title)
                     val ep = when {
@@ -194,7 +198,7 @@ class Nav(private val scope: CoroutineScope) {
                         else -> null
                     } ?: d.seasons.firstOrNull()?.let { tm.season(item.id, it.number).firstOrNull() }
                     SourcesArgs(img(ep?.still) ?: img(item.backdrop), d.item.title, if (ep != null) "S${ep.season} E${ep.n} · ${ep.name}" else "",
-                        ep?.runtime?.takeIf { it > 0 } ?: 45, logo = logo, still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0)
+                        ep?.runtime?.takeIf { it > 0 } ?: 45, logo = logo, still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0, item = d.item)
                 }
                 busy = false
                 push(Screen.Sources(args))

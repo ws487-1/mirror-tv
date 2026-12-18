@@ -86,7 +86,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     var q by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Item>?>(null) }
     var failed by remember { mutableStateOf(false) }
-    var trending by remember { mutableStateOf<List<Item>>(emptyList()) }
+    var trending by remember { mutableStateOf<List<Item>>(Tmdb.peekTrendingAll() ?: emptyList()) }
     var zone by remember { mutableStateOf("field") } // field | keys | results | recent (opens on the search box)
     var kr by remember { mutableIntStateOf(0) }
     var kc by remember { mutableIntStateOf(0) }

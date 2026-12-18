@@ -169,9 +169,18 @@ fun TrailerLayer(item: Item?, active: Boolean, startAfter: Int, modifier: Modifi
 /** A player's picture: 16:9, covering the area (cropped at the edges if the shape differs). Takes the player's output. */
 @Composable
 fun VideoSurface(p: ExoPlayer, modifier: Modifier = Modifier) {
+    // the picture keeps the video's own shape and covers the area, cropped at the edges, never stretched
+    var aspect by remember(p) { mutableStateOf(p.videoSize.let { v -> if (v.width > 0 && v.height > 0) v.width * v.pixelWidthHeightRatio / v.height else 16f / 9f }) }
+    DisposableEffect(p) {
+        val l = object : Player.Listener {
+            override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { if (v.width > 0 && v.height > 0) aspect = v.width * v.pixelWidthHeightRatio / v.height }
+        }
+        p.addListener(l)
+        onDispose { p.removeListener(l) }
+    }
     BoxWithConstraints(modifier.fillMaxSize().graphicsLayer { clip = true }, contentAlignment = Alignment.Center) {
         val r = maxWidth / maxHeight
-        val m = if (r > 16f / 9f) Modifier.requiredSize(maxWidth, maxWidth * 9f / 16f) else Modifier.requiredSize(maxHeight * 16f / 9f, maxHeight)
+        val m = if (r > aspect) Modifier.requiredSize(maxWidth, maxWidth / aspect) else Modifier.requiredSize(maxHeight * aspect, maxHeight)
         androidx.compose.runtime.key(p) {
             AndroidView(factory = { c -> TextureView(c).also { p.setVideoTextureView(it) } }, modifier = m)
         }
@@ -289,7 +298,9 @@ fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
         repeat(20) { if (p == null) { p = TrailerFullHandoff.take() ?: run { delay(25); null } } }
         if (p == null) {
             TrailerFullHandoff.wanted = null
-            val list = Trailers.candidates(item.type, item.id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080)
+            val q = if (Settings.trailerQuality.value >= 2160) 2160 else 1080
+            var list = Trailers.candidates(item.type, item.id, q)
+            if (list.isEmpty()) { delay(600); list = Trailers.candidates(item.type, item.id, q, refresh = true) }
             for (src in list) {
                 val np = buildTrailerPlayer(ctx, src)
                 np.volume = 0f

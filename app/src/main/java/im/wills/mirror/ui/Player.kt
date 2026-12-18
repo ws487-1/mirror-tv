@@ -169,6 +169,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         Library.saveProgress(resumeKey, Library.Progress(if (done) 0 else p, d, played, System.currentTimeMillis(), done))
         val show = args.imdb ?: args.title
         if (isEpisode) Library.saveLastEpisode(show, Library.LastEp(args.season, args.episode, args.sub, args.still, args.runtime, done))
+        args.item?.let { Library.touchHistory(it, show) }
     }
     LaunchedEffect(engine) {
         val wait = Settings.nextAfter.value

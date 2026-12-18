@@ -226,6 +226,10 @@ fun Crossfade(
     onReady: ((String) -> Unit)? = null,
     colorFilter: ColorFilter? = null,
     quick: Boolean = true,
+    /** Wait this long before decoding a full image that isn't ready (the quick one shows meanwhile), so fast scrolling never queues full decodes. */
+    fullDelay: Long = 0,
+    /** Fade-in time of the full image. */
+    fadeMs: Int = 420,
 ) {
     val ready by rememberUpdatedState(onReady)
     val scope = rememberCoroutineScope()
@@ -253,6 +257,7 @@ fun Crossfade(
                 layers.removeAll { it in old && it.alpha.value == 0f }
             }
         }
+        if (fullDelay > 0 && quick && Images.peekBackdrop(url) == null) kotlinx.coroutines.delay(fullDelay)
         val bmp = Images.backdrop(url) ?: return@LaunchedEffect
         val first = layers.isEmpty() && state.shown == null && !quick
         state.shown = url
@@ -266,7 +271,7 @@ fun Crossfade(
             layers.removeAll { it !== l }
         } else {
             scope.launch {
-                l.alpha.animateTo(1f, tween(420, easing = CssEase))
+                l.alpha.animateTo(1f, tween(fadeMs, easing = CssEase))
                 if (layers.lastOrNull() === l) layers.removeAll { it !== l }
             }
         }
@@ -291,7 +296,7 @@ fun Crossfade(
 /** The small, instant version of a backdrop (see [Images.quickRequest]), swapped with a short fade. */
 @Composable
 fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
-    androidx.compose.animation.Crossfade(url, modifier, androidx.compose.animation.core.tween(160), label = "quick") { u ->
+    androidx.compose.animation.Crossfade(url, modifier, androidx.compose.animation.core.tween(110), label = "quick") { u ->
         if (u != null) coil3.compose.AsyncImage(
             model = Images.quickRequest(u), contentDescription = null, contentScale = ContentScale.Crop,
             colorFilter = colorFilter, modifier = Modifier.fillMaxSize(),

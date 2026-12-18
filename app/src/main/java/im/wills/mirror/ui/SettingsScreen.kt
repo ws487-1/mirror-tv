@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import im.wills.mirror.data.Library
@@ -107,6 +110,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
+    var devTaps by remember { mutableIntStateOf(0) }
     // Android's own app picker for External (lists the apps that can really play a video link); its choice is kept
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         val cn = r.data?.component
@@ -132,7 +136,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     fun mark(id: String, text: String) { done = "$id|$text" }
     fun doneFor(id: String) = done.takeIf { it.startsWith("$id|") }?.substringAfter("|")
 
-    val sections: List<Pair<String, List<SRow>>> = listOf(
+    val sections0: List<Pair<String, List<SRow>>> = listOf(
         "Appearance" to listOf(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
             choice("saverAfter", "Screensaver", "Artwork drifting full screen after this long without a key (not while playing).", Settings.saverAfter, listOf(0 to "Off", 2 to "After 2 min", 5 to "After 5 min", 10 to "After 10 min", 15 to "After 15 min", 30 to "After 30 min")),
@@ -152,14 +156,13 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     if (on.isEmpty()) "Off" else if (on.size == 3) "Everywhere" else on.joinToString(", "), menu = m)
             },
             choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
-            run {
-                val list = listOf("IMDb" to Settings.imdb, "Rotten Tomatoes" to Settings.ratingRt, "Metacritic" to Settings.ratingMc, "TMDB" to Settings.ratingTmdb)
-                val on = list.filter { it.second.value }.map { it.first }
-                val m = Menu("Ratings", list.map { (name, pref) -> MenuItem(name, { pref.value }) { pref.value = !pref.value } }, multi = true)
-                SRow("imdb", "Ratings", "Scores beside titles on Details, Explore, Library and episodes. Untick all to hide ratings. Rotten Tomatoes and Metacritic are mostly for films.",
-                    if (on.isEmpty()) "Off" else on.joinToString(", "), menu = m)
-            },
             choice("epDetails", "Episode details", "Air date, rating and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
+        ),
+        "Ratings" to listOf(
+            choice("imdb", "IMDb", "Shown beside titles on Details, Explore, Library and episodes.", Settings.imdb, ON_OFF),
+            choice("ratingRt", "Rotten Tomatoes", "The Tomatometer: critics' reviews. Fresh tomato at 60% or more, green splat below. Mostly films.", Settings.ratingRt, ON_OFF),
+            choice("ratingMc", "Metacritic", "The Metascore, a weighted average of critics. Mostly films.", Settings.ratingMc, ON_OFF),
+            choice("ratingTmdb", "TMDB", "TMDB users' average score.", Settings.ratingTmdb, ON_OFF),
         ),
         "Playback" to buildList {
             add(SRow("player", "Player", "ExoPlayer hands over to libVLC by itself when the box can't decode a stream.",
@@ -188,7 +191,13 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         ),
         "Content" to listOf(
             choice("hideExplicit", "Explicit titles", "Hides films known for explicit sex (Nymphomaniac, for example). R-rated films still show.", Settings.hideExplicit, listOf(true to "Hidden", false to "Shown")) { Tmdb.contentChanged() },
+            SRow("watchable", "Only titles you can watch", "Hides everything that isn't out to stream yet: unreleased films and series, and films still only in cinemas. The two settings below do each part on its own.",
+                if (Settings.hideUnreleased.value && Settings.hideNotDigital.value) "On" else if (Settings.hideUnreleased.value || Settings.hideNotDigital.value) "Partly" else "Off", choice = true, step = {
+                    val on = !(Settings.hideUnreleased.value && Settings.hideNotDigital.value)
+                    Settings.hideUnreleased.value = on; Settings.hideNotDigital.value = on; Tmdb.contentChanged()
+                }),
             choice("hideUnreleased", "Unreleased titles", "Titles that aren't out yet. Explore's Upcoming list always shows them.", Settings.hideUnreleased, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
+            choice("hideAnime", "Anime", "Japanese animation in lists, Explore and recommendations. Search always finds it.", Settings.hideAnime, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
             choice("hideNotDigital", "Cinema-only films", "Recent films with no digital, disc or TV release yet, going by TMDB's release dates. Explore's Upcoming list always shows them.", Settings.hideNotDigital, listOf(false to "Shown", true to "Hidden")) { Tmdb.contentChanged() },
         ),
         "Sounds" to listOf(
@@ -226,7 +235,12 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 "Ratings from OMDb. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 and libVLC (LGPL)."),
         ),
     )
-    val rows = sections[sec].second
+    val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(
+        choice("devHomeExt", "Home extension", "Down from Home's posters opens the extension page. A: all landscape, B: landscape then posters, C: films as posters, shows as stills.", Settings.devHomeExt,
+            listOf("off" to "Off", "A" to "A", "B" to "B", "C" to "C")),
+        choice("devMode", "Developer settings", "Hide this section again (OK on Credits 7 times brings it back).", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) sec = 0 },
+    ))
+    val rows = sections[sec.coerceIn(0, sections.size - 1)].second
     if (i >= rows.size) i = rows.size - 1
 
     fun nameKey(k: String) {
@@ -303,7 +317,10 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             Key.Down -> i = (i + 1).coerceAtMost(rows.size - 1)
             Key.Left -> if (r.choice) r.step?.invoke(-1) else inRows = false
             Key.Right -> if (r.choice) r.step?.invoke(1)
-            Key.Ok -> if (r.menu != null) openMenu(r.menu) else if (r.choice) r.step?.invoke(1) else r.ok?.invoke()
+            Key.Ok -> if (r.menu != null) openMenu(r.menu) else if (r.choice) r.step?.invoke(1) else if (r.id == "credits") {
+                // seven OKs on Credits show the hidden Developer settings
+                devTaps++; if (devTaps >= 7) { devTaps = 0; Settings.devMode.value = true; mark("credits", "") }
+            } else r.ok?.invoke()
             else -> {}
         }
         true
@@ -322,20 +339,48 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     val c by animateColorAsState(if (foc) Color.White else if (on) Ink80 else Ink60, tween(220, easing = CssEase), label = "sc")
                     val sc by animateFloatAsState(if (foc) 1.06f else 1f, tween(250, easing = Ease), label = "ss")
                     Row(Modifier.height(72.px), verticalAlignment = Alignment.CenterVertically) {
-                        // a short bar marks the open section
-                        val bar by animateFloatAsState(if (on) 1f else 0f, tween(250, easing = Ease), label = "sb")
-                        Box(Modifier.size(3.px, 30.px).graphicsLayer { alpha = bar; scaleY = bar }.clip(RoundedCornerShape(2.px)).background(if (foc) Color.White else Ink45))
                         T(name, 36f, weight = if (on) 400 else 300, colorProducer = { c },
-                            modifier = Modifier.padding(start = 22.px).graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                            modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
                     }
                 }
             }
         }
-        // right: the section's settings
-        Column(Modifier.offset(640.px, 168.px).width(1184.px)) {
-            rows.forEachIndexed { n, r ->
-                SettingRow(r, inRows && n == i && menu == null, dim = !inRows)
-                if (menu != null && n == i) DropDown(menu!!, mi)
+        // right: the section's settings. A quick fade between sections; the list scrolls to keep the focused row
+        // (and its open drop-down) on screen.
+        val secNow = sec.coerceIn(0, sections.size - 1)
+        androidx.compose.animation.Crossfade(secNow, Modifier.offset(640.px, 0.px).size(1184.px, 1080.px), tween(180, easing = CssEase), label = "sec") { sn ->
+            val srows = sections.getOrNull(sn)?.second ?: emptyList()
+            val scroll = androidx.compose.foundation.rememberScrollState()
+            val tops = remember(sn) { HashMap<Int, Pair<Int, Int>>() }
+            val active = sn == secNow
+            LaunchedEffect(i, menu, active, inRows) {
+                if (!active) return@LaunchedEffect
+                delay(16)
+                val (top, h) = tops[if (inRows) i else 0] ?: return@LaunchedEffect
+                val view = scroll.viewportSize.takeIf { it > 0 } ?: return@LaunchedEffect
+                val pad = 40f.spx.toInt()
+                val target = when {
+                    !inRows -> 0
+                    top - pad < scroll.value -> top - pad
+                    top + h + pad > scroll.value + view -> top + h + pad - view
+                    else -> scroll.value
+                }.coerceIn(0, scroll.maxValue)
+                if (target != scroll.value) scroll.animateScrollTo(target, tween(220, easing = CssEase))
+            }
+            Column(Modifier.fillMaxSize().verticalScroll(scroll, enabled = false).padding(top = 168.px, bottom = 72.px)) {
+                srows.forEachIndexed { n, r ->
+                    Column(Modifier.onPlaced { c -> tops[n] = (c.positionInParent().y + 168f.spx).toInt() to c.size.height }) {
+                        SettingRow(r, active && inRows && n == i && menu == null, dim = !inRows, open = active && menu != null && n == i)
+                        val m = if (active && n == i) menu else null
+                        var last by remember { mutableStateOf<Menu?>(null) }
+                        if (m != null) last = m
+                        androidx.compose.animation.AnimatedVisibility(m != null,
+                            enter = androidx.compose.animation.fadeIn(tween(160)) + androidx.compose.animation.expandVertically(tween(180, easing = CssEase)),
+                            exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(tween(160, easing = CssEase))) {
+                            last?.let { DropDown(it, mi) }
+                        }
+                    }
+                }
             }
         }
         if (editing) NameEditor(draft, nk)
@@ -346,7 +391,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
 }
 
 @Composable
-private fun SettingRow(r: SRow, on: Boolean, dim: Boolean) {
+private fun SettingRow(r: SRow, on: Boolean, dim: Boolean, open: Boolean = false) {
     val color by animateColorAsState(if (on) Color.White else if (dim) Ink60 else Ink80, tween(200, easing = CssEase), label = "c")
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = CssEase), label = "bg")
     Box(Modifier.fillMaxWidth().padding(bottom = 6.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.10f * bg))
@@ -368,6 +413,11 @@ private fun SettingRow(r: SRow, on: Boolean, dim: Boolean) {
                 if (r.choice) NavChevron(ChevronDir.Left, Modifier.padding(end = 8.px).graphicsLayer { alpha = if (on) 1f else 0f })
                 T(r.value, 28f, weight = 400, colorProducer = { color })
                 if (r.choice) NavChevron(ChevronDir.Right, Modifier.padding(start = 8.px).graphicsLayer { alpha = if (on) 1f else 0f })
+                // a drop-down shows a small down chevron, turning up while it's open
+                if (r.menu != null) {
+                    val rot by animateFloatAsState(if (open) 180f else 0f, tween(180, easing = CssEase), label = "dr")
+                    NavChevron(ChevronDir.Down, Modifier.padding(start = 10.px).graphicsLayer { rotationZ = rot; alpha = if (on || open) 1f else .6f })
+                }
             }
         }
     }

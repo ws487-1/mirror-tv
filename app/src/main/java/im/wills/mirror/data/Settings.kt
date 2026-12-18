@@ -89,6 +89,12 @@ object Settings {
     val hideUnreleased = p("hideUnreleased", false)
     /** Hide recent films with no digital, disc or TV release yet (cinema-only). */
     val hideNotDigital = p("hideNotDigital", false)
+    /** Hide anime: Japanese-language animation (TMDB genre 16 + original language ja). */
+    val hideAnime = p("hideAnime", false)
+    /** Hidden Developer settings (OK on Settings > About > Credits 7 times): mockup variants for trying out. */
+    val devMode = p("devMode", false)
+    /** Home extension variant: off, A, B or C (round 11 mockups). */
+    val devHomeExt = p("devHomeExt", "B")
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

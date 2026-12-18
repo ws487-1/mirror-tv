@@ -120,28 +120,38 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     // Round 2: the featured artwork cycles through every title in the row.
     // col and feat count along an endless row: the title is list[pos % n] (round 5: the row wraps around)
     val pos = if (inRail) col else feat
-    // The artwork follows the focus, but while a direction is held (moves under 200 ms apart) it waits until the
-    // focus settles, so fast scrolling only moves posters instead of decoding a full-screen backdrop for every step.
-    val pace = remember { object { var last = 0L } }
-    var heroPos by remember { mutableIntStateOf(pos) }
-    LaunchedEffect(pos) {
-        val now = android.os.SystemClock.uptimeMillis()
-        val rapid = now - pace.last < 200
-        pace.last = now
-        if (rapid) delay(200)
-        heroPos = pos
-    }
+    // Will (round 13): the artwork follows the focus exactly, however fast you scroll. The small quick image of every
+    // title in the row is kept decoded, so each step swaps it in the same frame; the full image only decodes once focus rests.
+    val heroPos = pos
     val cur = heroPos % n
     val shown: Item? = list?.getOrNull(cur)
 
     // Keep the neighbours of the focused item warm (backdrops + logos).
+    LaunchedEffect(list) { list?.forEach { Images.warmQuick(img(it.backdrop)) } }
     LaunchedEffect(list, cur) {
         if (list == null) return@LaunchedEffect
+        delay(220) // only once focus rests: full decodes while scrolling would slow the quick swaps
         for (d in intArrayOf(0, 1, -1, 2, -2, 3)) list.getOrNull(((cur + d) % list.size + list.size) % list.size)?.let { Images.warm(it) }
     }
 
     // The menu rests on Explore: get its first screen ready
-    LaunchedEffect(sel, inRail) { if (!inRail && MENU.getOrNull(sel)?.id == "explore") { delay(200); explorePreload(scope) } }
+    // the extension's rows get ready while you're on Home's posters
+    LaunchedEffect(inRail) { if (inRail && im.wills.mirror.data.Settings.devHomeExt.value != "off") { delay(400); runCatching { HomeExtData.build() } } }
+    // Will (round 13): resting on a menu button gets that page ready, so it opens complete
+    LaunchedEffect(sel, inRail) {
+        if (inRail) return@LaunchedEffect
+        delay(150)
+        when (MENU.getOrNull(sel)?.id) {
+            "explore" -> explorePreload(scope)
+            "search" -> scope.launch { runCatching { Tmdb.trendingAll() }.getOrNull()?.let { Images.warmPosters(it.take(12), 196f, 294f) } }
+            "saved" -> scope.launch {
+                val first = im.wills.mirror.data.Library.saved.take(16)
+                first.forEach { Images.warmQuick(img(it.backdrop)); Images.warmLogo(it) }
+                Images.warmPosters(first, 196f, 294f)
+                Tmdb.warmInfo(first)
+            }
+        }
+    }
 
     // Focus settled on a title for 150 ms: preload its Details page (cancelled if focus moves on).
     LaunchedEffect(shown?.key, inRail) {
@@ -190,6 +200,8 @@ fun HomeScreen(nav: Nav, entry: Entry) {
                 Key.Left -> if (col > 0) col--
                 Key.Right -> col++
                 Key.Ok -> nav.open(l[col % l.size], art.snap(CARD_RECT))
+                // Down: Home's extension (Continue watching, recommendations...), unless switched off in Developer settings
+                Key.Down -> if (im.wills.mirror.data.Settings.devHomeExt.value != "off") nav.push(Screen.HomeExt)
                 else -> {}
             }
         }
@@ -218,7 +230,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         var trailerOn by remember { mutableStateOf(false) }
         val trailerActive = inRail && greet == GreetPhase.Done && nav.top === entry
         Box(content) {
-            ArtCard(shown, CARD_RECT, art, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
+            ArtCard(shown, CARD_RECT, art, fullDelay = 180, fadeMs = 260, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
                 video = { TrailerLayer(shown, trailerActive, im.wills.mirror.data.Settings.trailerHome.value, onPlaying = { trailerOn = it }) })
         }
 
@@ -257,6 +269,9 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         // the row is endless, so Right always has more; Left has more once past the first page
         PageArrow(EDGE / 2, ROW_Y + POSTER_H / 2, left = true, on = pos >= HOME_PER && inRail)
         PageArrow(1920f - EDGE / 2, ROW_Y + POSTER_H / 2, left = false, on = true)
+        // the way down into Home's extension
+        if (im.wills.mirror.data.Settings.devHomeExt.value != "off")
+            NavChevron(ChevronDir.Down, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.px).graphicsLayer { alpha = if (inRail) 1f else .5f })
 
     }
 }

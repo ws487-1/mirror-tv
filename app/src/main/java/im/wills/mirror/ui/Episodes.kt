@@ -227,7 +227,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                 val args0 = SourcesArgs(
                     backdrop = img(it.still) ?: img(x.backdrop), title = x.title, sub = "S${it.season} E${it.n} · ${it.name}",
                     runtime = it.runtime.takeIf { r -> r > 0 } ?: dd.runtime.takeIf { r -> r > 0 } ?: 45,
-                    logo = img(dd.logo), still = img(it.still ?: x.backdrop), type = "tv", imdb = dd.imdbId, season = it.season, episode = it.n,
+                    logo = img(dd.logo), still = img(it.still ?: x.backdrop), type = "tv", imdb = dd.imdbId, season = it.season, episode = it.n, item = x,
                 )
                 val args = if (k == Key.LongOk) args0.manual() else args0
                 scope.launch {
