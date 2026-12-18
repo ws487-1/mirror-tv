@@ -57,10 +57,14 @@ private object GenreFeeds {
 
 private val TYPES = listOf("movie" to "Movies", "tv" to "Series", "all" to "All")
 private const val G1_X = 700f
-private const val G1_W = 206f
-private const val G1_H = 309f
-private const val G1_SX = 236f
-private const val G1_SY = 340f
+// Will's rule (round 15): grids and rows always fit whole on screen. Three full rows of five between y 132 and 1008.
+private const val G1_TOP = 132f
+private const val G1_ROWS = 3
+private const val G1_GY = 30f
+private const val G1_H = (1080f - 72f - G1_TOP - (G1_ROWS - 1) * G1_GY) / G1_ROWS // ≈ 272
+private const val G1_W = G1_H / 1.5f
+private const val G1_SX = (1920f - 72f - 700f - G1_W) / 4
+private const val G1_SY = G1_H + G1_GY
 
 /**
  * Genre pages (round 14 mockups, chosen in Developer settings > Genre pages):
@@ -72,6 +76,7 @@ private const val G1_SY = 340f
  */
 @Composable
 fun GenreScreen(nav: Nav, entry: Entry, start: String?, startTab: String) {
+    // genre-1 is the real genre page (Will, round 15); Developer settings can still switch to 2, 3 or 4
     val style = Settings.devGenres.value.let { if (it == "off") "1" else it }
     var gi by remember { mutableIntStateOf(Genres.all.indexOfFirst { it.name.equals(start, true) || (start == "Sci-Fi" && it.name == "Sci-Fi") }.coerceAtLeast(0)) }
     var pick by remember { mutableIntStateOf(0) }
@@ -223,12 +228,15 @@ private fun BigGrid(g: GenreDef, pick: Int, items: List<Item>, fi: Int, lit: Boo
         T(Genres.pickName(g, pick), 40f, weight = 300)
     }
     if (items.isEmpty()) { T(if (feed.failed) "Couldn't load this list" else if (feed.done) "Nothing here" else "", 28f, color = Ink60, modifier = Modifier.offset(G1_X.px, 160.px)); return }
+    // the three rows on screen move as a page of whole rows: the focused row is kept in view, never a cut-off one
     val row = fi / 5
-    val first = (row - 1).coerceAtLeast(0)
+    var first by remember { mutableIntStateOf(0) }
+    if (row < first) first = row
+    if (row > first + G1_ROWS - 1) first = row - (G1_ROWS - 1)
     val oy by animateFloatAsState(first * G1_SY, tween(RAIL_MS + 80, easing = RailEase), label = "g1")
-    Box(Modifier.offset((G1_X - 16f).px, 116.px).size((5 * G1_SX + 16f).px, (1080f - 116f).px).graphicsLayer { clip = true }) {
+    Box(Modifier.offset((G1_X - 16f).px, (G1_TOP - 16f).px).size((4 * G1_SX + G1_W + 32f).px, (G1_ROWS * G1_H + (G1_ROWS - 1) * G1_GY + 32f).px).graphicsLayer { clip = true }) {
         Box(Modifier.offset(16.px, 16.px).graphicsLayer { translationY = -oy.spx }) {
-            for (r in (first - 1).coerceAtLeast(0)..(first + 3)) for (c in 0 until 5) {
+            for (r in (first - 1).coerceAtLeast(0)..(first + G1_ROWS)) for (c in 0 until 5) {
                 val i = r * 5 + c
                 val it = items.getOrNull(i) ?: break
                 key(it.key) { Box(Modifier.offset((c * G1_SX).px, (r * G1_SY).px)) { Poster(it, G1_W, G1_H, lit = lit && i == fi, litScale = 1.05f) } }
@@ -256,10 +264,13 @@ private fun ArtGrid(items: List<Item>, fi: Int, lit: Boolean, item: Item?) {
         }
     }
     val w = (1920f - 72f - G1_X - 5 * 24f) / 6; val h = w * 1.5f
+    // two whole rows fit under the art; the grid moves a whole row at a time
     val row = fi / 6
-    val first = row.coerceAtLeast(0)
+    var first by remember { mutableIntStateOf(0) }
+    if (row < first) first = row
+    if (row > first + 1) first = row - 1
     val oy by animateFloatAsState(first * (h + 28f), tween(RAIL_MS + 80, easing = RailEase), label = "g2")
-    Box(Modifier.offset((G1_X - 16f).px, (330f - 16f).px).size((1920f - G1_X).px, (1080f - 330f).px).graphicsLayer { clip = true }) {
+    Box(Modifier.offset((G1_X - 16f).px, (330f - 16f).px).size((1920f - G1_X).px, (2 * h + 28f + 32f).px).graphicsLayer { clip = true }) {
         Box(Modifier.offset(16.px, 16.px).graphicsLayer { translationY = -oy.spx }) {
             for (r in (first - 1).coerceAtLeast(0)..(first + 2)) for (c in 0 until 6) {
                 val i = r * 6 + c
@@ -276,10 +287,13 @@ private fun GenreWall(gi: Int) {
     T("Genres", 64f, weight = 200, modifier = Modifier.offset(72.px, 58.px))
     val tw = (1920f - 2 * 72f - 3 * 30f) / 4; val th = tw * 9f / 16f
     val sy = th + 92f
+    // two whole rows of tiles at a time
     val row = gi / 4
-    val first = (row - 1).coerceAtLeast(0)
+    var first by remember { mutableIntStateOf(0) }
+    if (row < first) first = row
+    if (row > first + 1) first = row - 1
     val oy by animateFloatAsState(first * sy, tween(RAIL_MS + 80, easing = RailEase), label = "gw")
-    Box(Modifier.offset(56.px, 170.px).size((1920f - 112f).px, (1080f - 170f).px).graphicsLayer { clip = true }) {
+    Box(Modifier.offset(56.px, 170.px).size((1920f - 112f).px, (2 * sy + 16f).px).graphicsLayer { clip = true }) {
         Box(Modifier.offset(16.px, 16.px).graphicsLayer { translationY = -oy.spx }) {
             Genres.all.forEachIndexed { i, gg ->
                 val r = i / 4; if (r < first - 1 || r > first + 3) return@forEachIndexed

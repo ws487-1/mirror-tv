@@ -235,7 +235,9 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
         val heights = all.map { r -> if (r.cards.isEmpty()) 230f else if (landscape(r) || mixed(r)) 50f + (if (mixed(r)) 300f else LH) + 74f else 48f + PH + 48f }
         val offset = heights.take(topRow).sum()
         val oy by animateFloatAsState(offset, tween(420, easing = RailEase), label = "rows")
-        Box(Modifier.offset(0.px, (ROWS_Y - 20f).px).size(1920.px, (1080f - ROWS_Y + 20f).px).graphicsLayer { clip = true }) {
+        // Will's rule (round 15): only whole rows on screen, never a cut-off one peeking at the bottom
+        val clipH by animateFloatAsState(heights.drop(topRow).take(2).sum() + 20f, tween(420, easing = RailEase), label = "clipH")
+        Box(Modifier.offset(0.px, (ROWS_Y - 20f).px).size(1920.px, minOf(clipH, 1080f - ROWS_Y + 20f).px).graphicsLayer { clip = true }) {
             // every row keeps its full height, however far below the screen it sits (a plain Column squeezed the rows
             // past the screen's bottom into strips: Will's v31 photos)
             Column(Modifier.offset(0.px, 20.px).wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = -oy.spx }) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## v34
+- Genre pages are now standard: OK on any genre in Explore (All included) opens the two-columns page (genre-1): Genres, then sorts and sub-genres under Movies / Series / All, posters on the right. Developer settings can still switch to genre-2, 3 or 4.
+- Will's rule: no row or grid ever runs off the screen. The genre grid shows three whole rows of five and moves a whole row at a time; genre-2 shows two whole rows; the genre wall two rows of tiles; the Home extension's clip fits exactly the two rows on screen, so the next row never peeks in.
+
 ## v33
 - Search rebuilt as Will's pick, mockups search-1 and search-2: laid out exactly like Library. The query sits where Library's title is, with Mirror's small keyboard under it (a-m, n-z, space, delete, 123, clear). The focused result's logo or title, info and story sit beside the art. Results use Library's 8 x 2 grid and keep loading more, with the right chevron. In the results the keys give way to All / Movies / Series / People and a count. Up from the keys reaches the query, where OK opens the TV's own keyboard (voice).
 - Home extension fixes (Will's photos): rows below the screen were squeezed into thin strips and left their arrows floating; the top half was blank when Continue watching is empty (the first title of the next rows shows now).

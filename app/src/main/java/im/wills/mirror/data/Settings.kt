@@ -99,7 +99,7 @@ object Settings {
     /** Round 14 A/B: "classic" or "resume" (home-8). */
     val devHome = p("devHome", "classic")
     /** Round 14 A/B: genre page off, "1" (genre-1) or "3" (genre-3). */
-    val devGenres = p("devGenres", "off")
+    val devGenres = p("devGenres", "1")
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

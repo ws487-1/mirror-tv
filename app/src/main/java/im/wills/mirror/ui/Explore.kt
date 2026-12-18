@@ -252,7 +252,8 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
                 Key.Left -> if (gi > 0) genreName = if (gi - 1 == 0) null else genreNames[gi - 1]
                 Key.Right -> if (gi < genreNames.size - 1) genreName = genreNames[gi + 1]
                 Key.Up -> { listName = listNames[closest(listPos, listNames, centre(genrePos, genreNames, gi), li)]; zone = "lists" }
-                Key.Ok -> if (im.wills.mirror.data.Settings.devGenres.value != "off") nav.push(Screen.Genre(genreName, tabId)) else if (d.items.isNotEmpty()) zone = "grid"
+                // Will (round 15): OK on a genre opens its genre page (sub-genres, Movies / Series / All)
+                Key.Ok -> nav.push(Screen.Genre(genreName, tabId))
                 Key.Down -> if (d.items.isNotEmpty()) zone = "grid"
                 else -> {}
             }
