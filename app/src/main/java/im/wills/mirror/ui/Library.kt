@@ -38,18 +38,18 @@ import kotlin.math.abs
 // Layout: two rows of eight large posters along the bottom with the same 72 px margin left, right and bottom and one
 // even gap between posters; "Library" and the All / Movies / Series tabs top left; the focused title's artwork top
 // right, ending one poster gap above the posters, with its details to the left of it.
-private const val L_EDGE = 72f
-private const val L_COLS = 8
-private const val L_PER = 16
-private const val L_W = 196f
-private val L_GAP = (1920f - 2 * L_EDGE - L_COLS * L_W) / (L_COLS - 1) // ≈ 29.7
-private const val L_H = 294f
-private val L_TOP = 1080f - L_EDGE - 2 * L_H - L_GAP // ≈ 390
-private val L_PAGE_W = L_COLS * (L_W + L_GAP) + 120f
-private val L_ART = Rect(1920f - L_EDGE - 512f, L_EDGE, 512f, 288f)
-private val L_INFO_X = 760f - L_W - L_GAP // one poster column further left than v6, for more synopsis
+internal const val L_EDGE = 72f
+internal const val L_COLS = 8
+internal const val L_PER = 16
+internal const val L_W = 196f
+internal val L_GAP = (1920f - 2 * L_EDGE - L_COLS * L_W) / (L_COLS - 1) // ≈ 29.7
+internal const val L_H = 294f
+internal val L_TOP = 1080f - L_EDGE - 2 * L_H - L_GAP // ≈ 390
+internal val L_PAGE_W = L_COLS * (L_W + L_GAP) + 120f
+internal val L_ART = Rect(1920f - L_EDGE - 512f, L_EDGE, 512f, 288f)
+internal val L_INFO_X = 760f - L_W - L_GAP // one poster column further left than v6, for more synopsis
 
-private const val L_LOGO_H = 92f
+internal const val L_LOGO_H = 92f
 
 private object LibraryState { val tab = mutableIntStateOf(0); val fi = mutableIntStateOf(0) }
 

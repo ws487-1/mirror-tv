@@ -73,6 +73,10 @@ private class SRow(
 private class Menu(val title: String, val items: List<MenuItem>, val multi: Boolean)
 private class MenuItem(val label: String, val checked: () -> Boolean, val pick: () -> Unit)
 
+/** A Developer toggle for one mockup: On when [pref] is [value]; turning it on replaces the group's other choice, turning it off restores [off]. */
+private fun <T> variant(id: String, label: String, desc: String, pref: Pref<T>, value: T, off: T): SRow =
+    SRow(id, label, desc, if (pref.value == value) "On" else "Off", choice = true, step = { pref.value = if (pref.value == value) off else value })
+
 private fun <T> choice(id: String, label: String, desc: String, pref: Pref<T>, opts: List<Pair<T, String>>, after: (T) -> Unit = {}): SRow {
     val k = opts.indexOfFirst { it.first == pref.value }.coerceAtLeast(0)
     return SRow(id, label, desc, opts[k].second, choice = true, step = { d ->
@@ -144,7 +148,6 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             choice("saverArt", "Screensaver artwork", "", Settings.saverArt, listOf("trending" to "Trending", "library" to "My Library")),
             choice("saverClock", "Clock on the screensaver", "", Settings.saverClock, ON_OFF),
             choice("saverTitle", "Titles on the screensaver", "", Settings.saverTitle, ON_OFF),
-            choice("mirrorKeys", "Search keyboard", "The TV's own keyboard (with voice) sits bottom left beside the results. Mirror's keys show by themselves when no keyboard opens.", Settings.mirrorKeys, listOf(false to "TV keyboard", true to "Mirror keys")),
             choice("clock24", "Clock", "On Home and in the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
             run {
                 val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value }, "Search".takeIf { Settings.logosSearch.value })
@@ -238,8 +241,16 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         ),
     )
     val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(
-        choice("devHomeExt", "Home extension", "Down from Home's posters opens the extension page. A: all landscape, B: landscape then posters, C: films as posters, shows as stills.", Settings.devHomeExt,
-            listOf("off" to "Off", "A" to "A", "B" to "B", "C" to "C")),
+        // Will (round 15): one described toggle per mockup; switching one on switches the others in its group off
+        variant("dvExtA", "Home extension: all landscape", "Round 11 mockup A. Down from Home's posters: every row as landscape cards.", Settings.devHomeExt, "A", "off"),
+        variant("dvExtB", "Home extension: landscape, then posters", "Round 11 mockup B (default). Continue watching and Up next as landscape cards, the other rows as posters.", Settings.devHomeExt, "B", "off"),
+        variant("dvExtC", "Home extension: films as posters, shows as stills", "Round 11 mockup C. Continue watching mixes posters and episode stills.", Settings.devHomeExt, "C", "off"),
+        variant("dvExtD", "Home extension: For you, built like Library", "Round 14 home-4 / home-5. Sections listed on the left, Library's grid; Continue watching as landscape stills.", Settings.devHomeExt, "D", "off"),
+        variant("dvHome8", "Home: resume first", "Round 14 home-8. Home's row starts with what you're watching, then a divider, then the picks.", Settings.devHome, "resume", "classic"),
+        variant("dvG1", "Genre pages: two columns", "Round 14 genre-1. OK on a genre in Explore: Genres, then sub-genres under Movies / Series / All, and a 5-wide grid.", Settings.devGenres, "1", "off"),
+        variant("dvG2", "Genre pages: two columns with art", "Round 14 genre-2. The same columns with art and info over a smaller grid.", Settings.devGenres, "2", "off"),
+        variant("dvG3", "Genre pages: columns fold into Library", "Round 14 genre-3. Moving into the results turns the page into Library's layout; Left brings the columns back.", Settings.devGenres, "3", "off"),
+        variant("dvG4", "Genre pages: art wall", "Round 14 genre-4. A wall of genre tiles with their sub-genres; OK opens a genre's columns.", Settings.devGenres, "4", "off"),
         choice("devMode", "Developer settings", "Hide this section again (OK on Credits 7 times brings it back).", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) sec = 0 },
     ))
     val rows = sections[sec.coerceIn(0, sections.size - 1)].second

@@ -83,8 +83,6 @@ object Settings {
     val logosExplore = p("logosExplore", true)
     val logosDetails = p("logosDetails", true)
     val logosSearch = p("logosSearch", true)
-    /** Search's keyboard: false = the TV's own (Mirror's keys only if none opens), true = always Mirror's keys. */
-    val mirrorKeys = p("mirrorKeys", false)
 
     /** Hide explicit titles (see Tmdb.explicit for what counts). */
     val hideExplicit = p("hideExplicit", true)
@@ -98,6 +96,10 @@ object Settings {
     val devMode = p("devMode", false)
     /** Home extension variant: off, A, B or C (round 11 mockups). */
     val devHomeExt = p("devHomeExt", "B")
+    /** Round 14 A/B: "classic" or "resume" (home-8). */
+    val devHome = p("devHome", "classic")
+    /** Round 14 A/B: genre page off, "1" (genre-1) or "3" (genre-3). */
+    val devGenres = p("devGenres", "off")
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

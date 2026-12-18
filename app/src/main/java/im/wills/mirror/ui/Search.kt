@@ -53,58 +53,45 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.text.input.PlatformImeOptions
 import im.wills.mirror.data.Endless
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
 import im.wills.mirror.data.Settings
 
-// Mirror's own keys: only when the TV has no keyboard (or Settings > Search keyboard says so). QWERTY like the TV's.
-private val LETTERS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").map { r -> r.map { it.toString() } }
-private val SYMBOLS = listOf("1234567890", "-'&:!?.,+", "()/@#%*").map { r -> r.map { it.toString() } }
-private val BOTTOM = listOf("123", "space", "delete", "search")
-private val BOTTOM_W = listOf(96f, 336f, 96f, 128f)
-private val BOTTOM_LABEL = mapOf("123" to "?123", "abc" to "abc", "space" to "space", "delete" to "⌫", "search" to "Search")
+private val ROW1 = "abcdefghijklm".map { it.toString() }
+private val ROW2 = "nopqrstuvwxyz".map { it.toString() }
+private val DIG1 = "1234567890-'&".map { it.toString() }
+private val DIG2 = ".,:!?()/+#@*%".map { it.toString() }
+private val WORDS = listOf("space", "delete", "123", "clear")
+private val FILTERS = listOf("all" to "All", "movie" to "Movies", "tv" to "Series", "person" to "People")
 
 /** Typing through the TV's own keyboard: while it is up, keys go to Android instead of the app's remote handling. */
 object TextEntry {
     var active = false
     /** Back reached the app while typing (the keyboard is already gone): stop typing. */
     var stop: () -> Unit = {}
-    /** No keyboard opened on this box: Search uses Mirror's keys from then on (until Mirror restarts). */
-    var noIme = false
 }
 
-// search-7: the query and the focused result on the left, the TV keyboard docked bottom left, results on the right.
-private const val COLS = 5
-private const val ROWS = 3
-private const val PER = COLS * ROWS
-private const val RES_W = 170f
-private const val RES_H = 254f
-private const val STEP_X = 192f
-private const val STEP_Y = 300f
-private const val GRID_X = 900f
-private const val GRID_Y = 72f
-private const val PAGE_STRIDE = COLS * STEP_X + 160f
-private const val PANEL_X = 72f
-private const val PANEL_Y = 640f
-private const val PANEL_W = 780f
-private const val PANEL_H = 316f
-
 /**
- * Search (round 15, mockup search-7). OK on the query opens the TV's own keyboard (voice included), docked bottom
- * left; results fill the right as pages of 5 x 3 posters and keep loading more as you go right, until TMDB has no more.
- * Before typing it shows what's trending. Mirror's keys sit where the TV keyboard would, only when none opens.
+ * Search (round 15, Will's pick: mockups search-1 and search-2), built exactly like Library. The query sits where
+ * Library's title is, with Mirror's small keyboard under it; the focused result's logo/title, info and story sit beside
+ * the art top right; results fill Library's 8 x 2 grid and keep loading more as you go right. Once you're in the
+ * results the keys give way to All / Movies / Series / People and a count. Up from the keys reaches the query, where
+ * OK opens the TV's own keyboard (voice included).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(nav: Nav, entry: Entry) {
     var q by remember { mutableStateOf("") }
-    var qLive by remember { mutableStateOf("") } // the query results are for (settles 300 ms after typing)
-    val mirrorKeys = Settings.mirrorKeys.value || TextEntry.noIme
-    var zone by remember { mutableStateOf(if (mirrorKeys) "keys" else "field") } // field | keys | results
+    var qLive by remember { mutableStateOf("") }
+    var zone by remember { mutableStateOf("keys") } // field | keys | filters | grid
     var kr by remember { mutableIntStateOf(0) }
     var kc by remember { mutableIntStateOf(0) }
-    var symbols by remember { mutableStateOf(false) }
-    var rc by remember { mutableIntStateOf(0) }
+    var digits by remember { mutableStateOf(false) }
+    var filter by remember { mutableIntStateOf(0) }
+    var fi by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf(false) }
     val rects = remember { HashMap<Int, Rect>() }
+    val art = remember { ArtState() }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -114,24 +101,24 @@ fun SearchScreen(nav: Nav, entry: Entry) {
         delay(300)
         qLive = q.trim()
     }
-    // the results: trending before you type, then the search; both keep loading more pages as you go
+    // trending before you type, then the search; both keep loading more pages as you go
     val feed = remember(qLive) {
         val query = qLive
         if (query.isEmpty()) Endless({ p -> Tmdb.trendingAllPage(p) }, Tmdb.peekTrendingAll() ?: emptyList(), if (Tmdb.peekTrendingAll() != null) 1 else 0)
         else Endless({ p -> Tmdb.searchPage(query, p) })
     }
-    LaunchedEffect(feed) { rc = 0; if (feed.items.isEmpty()) feed.more() }
-    val shown = feed.items
-    val page = rc / PER
-    val pages = maxOf(1, (shown.size + PER - 1) / PER)
-    // a page and a half before the end, the next TMDB page is fetched
-    LaunchedEffect(feed, page, shown.size) { feed.near(page * PER + PER - 1, PER + PER / 2) }
-    LaunchedEffect(feed, page, shown.size) {
-        shown.drop(maxOf(0, (page - 1) * PER)).take(3 * PER).forEach { if (!it.isPerson) { Images.warmQuick(img(it.backdrop)); if (Settings.logosSearch.value) Images.warmLogo(it) } }
-        Tmdb.warmInfo(shown.drop(page * PER).take(PER).filter { !it.isPerson })
+    LaunchedEffect(feed) { fi = 0; if (feed.items.isEmpty()) feed.more() }
+    val fid = FILTERS[filter].first
+    val shown = feed.items.filter { fid == "all" || (if (fid == "person") it.isPerson else !it.isPerson && it.type == fid) }
+    val page = fi / L_PER
+    // more pages load while focus is within a page and a half of the end (also while a filter has thinned the list)
+    LaunchedEffect(feed, fid, page, shown.size, feed.items.size) { if (page * L_PER + 24 >= shown.size) feed.more() }
+    LaunchedEffect(feed, fid, page, shown.size) {
+        shown.drop(maxOf(0, (page - 1) * L_PER)).take(3 * L_PER).forEach { if (!it.isPerson) { Images.warmQuick(img(it.backdrop)); if (Settings.logosSearch.value) Images.warmLogo(it) } }
+        Tmdb.warmInfo(shown.drop(page * L_PER).take(L_PER).filter { !it.isPerson })
     }
 
-    // The system keyboard: open it, and hand the remote back once it closes.
+    // The TV's own keyboard: open it, and hand the remote back once it closes.
     fun stopEditing() {
         if (!editing) return
         editing = false
@@ -144,9 +131,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
         if (!editing) return@LaunchedEffect
         focus.requestFocus()
         keyboard?.show()
-        // if no keyboard appears (no IME on this box), give the remote back and use Mirror's keys
         delay(1500)
-        if (editing && !imeUp) { stopEditing(); TextEntry.noIme = true; zone = "keys" }
+        if (editing && !imeUp) { stopEditing(); zone = "keys" }
     }
     var seenIme by remember { mutableStateOf(false) }
     LaunchedEffect(imeUp) {
@@ -155,190 +141,136 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     }
     TextEntry.stop = { stopEditing() }
     DisposableEffect(Unit) { onDispose { TextEntry.active = false; TextEntry.stop = {} } }
-    // Search opens straight into typing with the TV keyboard
-    LaunchedEffect(Unit) { if (!mirrorKeys && q.isEmpty()) { delay(250); editing = true; TextEntry.active = true } }
 
-    val keyRows = (if (symbols) SYMBOLS else LETTERS) + listOf(BOTTOM)
-    fun keyLen(r: Int) = keyRows[r].size
-    fun toResults(row: Int = 0) { if (shown.isNotEmpty()) { zone = "results"; rc = minOf(shown.size - 1, page * PER + row * COLS) } }
+    val rows = listOf(if (digits) DIG1 else ROW1, if (digits) DIG2 else ROW2, WORDS)
     fun press(k: String) {
         when (k) {
             "space" -> q += " "
             "delete" -> q = q.dropLast(1)
-            "123" -> symbols = !symbols
-            "search" -> toResults()
+            "123" -> digits = !digits
+            "clear" -> q = ""
             else -> q += k
         }
     }
+    fun toGrid() { if (shown.isNotEmpty()) { zone = "grid"; fi = fi.coerceIn(0, shown.size - 1) } else zone = "filters" }
     fun openResult(it: Item?) {
         if (it == null) return
         if (q.isNotBlank()) Library.addRecent(q)
         if (it.isPerson) nav.openPerson(it.id, null, null)
-        else nav.open(it, rects[shown.indexOf(it)]?.let { r -> CardSnap(r) }, card = false)
+        else nav.open(it, art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
     }
 
     nav.handler(entry.uid) { k ->
-        if (k == Key.Back) { nav.pop(); return@handler true }
+        if (k == Key.Back) { if (zone == "grid" || zone == "filters") zone = "keys" else nav.pop(); return@handler true }
         when (zone) {
             "field" -> when (k) {
-                Key.Down -> if (mirrorKeys) zone = "keys" else toResults()
-                Key.Right -> toResults()
-                Key.Ok -> if (mirrorKeys) zone = "keys" else { editing = true; TextEntry.active = true }
+                Key.Down -> zone = "keys"
+                Key.Ok -> { editing = true; TextEntry.active = true }
                 else -> {}
             }
             "keys" -> {
-                val c = minOf(kc, keyLen(kr) - 1)
+                val c = minOf(kc, rows[kr].size - 1)
                 when (k) {
                     Key.Up -> if (kr == 0) zone = "field" else kr--
-                    Key.Down -> if (kr < keyRows.size - 1) kr++
+                    Key.Down -> if (kr < rows.size - 1) kr++ else toGrid()
                     Key.Left -> kc = maxOf(0, c - 1)
-                    Key.Right -> if (c >= keyLen(kr) - 1) toResults(2) else kc = c + 1
-                    Key.Ok -> press(keyRows[kr][c])
+                    Key.Right -> if (c < rows[kr].size - 1) kc = c + 1 else toGrid()
+                    Key.Ok -> press(rows[kr][c])
                     else -> {}
                 }
             }
-            else -> {
-                val inPage = rc % PER
-                val r = inPage / COLS
-                val c = inPage % COLS
-                when (k) {
-                    Key.Left -> when {
-                        c > 0 -> rc--
-                        page > 0 -> rc = (rc - PER + COLS - 1).coerceAtMost(shown.size - 1)
-                        else -> zone = if (mirrorKeys) "keys" else "field"
-                    }
-                    Key.Right -> when {
-                        c < COLS - 1 && rc + 1 < shown.size -> rc++
-                        page < pages - 1 -> rc = minOf(shown.size - 1, (page + 1) * PER + r * COLS)
-                        else -> feed.more() // the next page is on its way; it appears when it lands
-                    }
-                    Key.Up -> if (r > 0) rc -= COLS else zone = "field"
-                    Key.Down -> if (r < ROWS - 1 && rc + COLS < shown.size) rc += COLS
-                    Key.Ok -> openResult(shown.getOrNull(rc))
-                    else -> {}
+            "filters" -> when (k) {
+                Key.Left -> { filter = (filter - 1).coerceAtLeast(0); fi = 0 }
+                Key.Right -> { filter = (filter + 1).coerceAtMost(FILTERS.size - 1); fi = 0 }
+                Key.Up -> zone = "keys"
+                Key.Down, Key.Ok -> if (shown.isNotEmpty()) zone = "grid"
+                else -> {}
+            }
+            else -> when (k) {
+                Key.Ok -> openResult(shown.getOrNull(fi))
+                else -> {
+                    val n = libGridKey(k, fi, shown.size, onEnd = { feed.more() })
+                    if (n == null) zone = if (k == Key.Up) "filters" else "keys" else fi = n
                 }
             }
         }
         true
     }
 
-    // the result told about on the left: the focused one, or the top result while you type
-    val focused = shown.getOrNull(if (zone == "results") rc else 0)
-    LaunchedEffect(focused?.key, zone) { val it = focused?.takeIf { f -> !f.isPerson && zone == "results" } ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
-    var lastBg by remember { mutableStateOf<String?>(null) }
-    focused?.backdrop?.let { lastBg = it }
+    // the result told about: the focused one, or the top result while you type
+    val focused = shown.getOrNull(if (zone == "grid") fi else 0)
+    LaunchedEffect(focused?.key, zone) { val it = focused?.takeIf { f -> !f.isPerson && zone == "grid" } ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        BlurBackdrop(img(focused?.backdrop ?: lastBg), heavyShade = true)
+        BlurBackdrop(img(focused?.backdrop))
 
-        // the query
-        val fieldOn = zone == "field"
-        val fieldScale by animateFloatAsState(if (fieldOn) 1.04f else 1f, tween(250, easing = Ease), label = "f")
-        Row(
-            Modifier.offset(72.px, 56.px).widthIn(max = 760.px).heightIn(min = 96.px)
-                .graphicsLayer { scaleX = fieldScale; scaleY = fieldScale; transformOrigin = TransformOrigin(0f, .5f) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (q.isEmpty()) {
-                if (fieldOn || editing) Caret()
-                T(if (fieldOn && !mirrorKeys) "Press OK to type or speak" else "Search", 64f, weight = 300, color = if (fieldOn) Ink80 else Ink45, maxLines = 1, modifier = Modifier.padding(start = 10.px))
-            } else {
-                T(q, 72f, weight = 300, maxLines = 1, color = if (fieldOn || editing) Color.White else Ink)
-                if (fieldOn || editing || zone == "keys") Caret()
+        // the query where Library's title is, then the keys (or, in the results, the filters and the count)
+        Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((L_INFO_X - L_EDGE - 40f).px)) {
+            val fieldOn = zone == "field"
+            Row(Modifier.height(90.px), verticalAlignment = Alignment.CenterVertically) {
+                if (q.isEmpty()) {
+                    T(if (fieldOn) "Press OK to type or speak" else "Search", if (fieldOn) 40f else 64f, weight = 200, color = if (fieldOn) Ink80 else Ink45, maxLines = 1)
+                    if (fieldOn || editing) Caret()
+                } else {
+                    T(q, 64f, weight = 200, maxLines = 1, color = Color.White, letterSpacingEm = -.01f)
+                    if (zone == "keys" || fieldOn || editing) Caret()
+                }
+            }
+            val results = zone == "grid" || zone == "filters"
+            androidx.compose.animation.Crossfade(results, Modifier.padding(top = 18.px), tween(180, easing = CssEase), label = "kf") { res ->
+                if (!res) Column(verticalArrangement = Arrangement.spacedBy(4.px)) {
+                    rows.forEachIndexed { r, keys ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(if (r == 2) 22.px else 0.px)) {
+                            keys.forEachIndexed { c, key ->
+                                val on = zone == "keys" && r == kr && c == minOf(kc, keys.size - 1)
+                                val label = if (key == "123" && digits) "abc" else key
+                                KeyCap(label, on, if (r == 2) 0f else 46f)
+                            }
+                        }
+                    }
+                } else Column {
+                    Row {
+                        FILTERS.forEachIndexed { n, (_, label) ->
+                            if (n > 0) Spacer(Modifier.width(36.px))
+                            val on = n == filter
+                            val foc = zone == "filters" && on
+                            val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "sf")
+                            val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "sfs")
+                            T(label, 28f, weight = 400, colorProducer = { c }, modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                        }
+                    }
+                    val n = shown.size
+                    val pages = (n + L_PER - 1) / L_PER
+                    val countText = when {
+                        n == 0 && feed.loading -> "Searching…"
+                        n == 0 -> "Nothing here"
+                        else -> "$n${if (!feed.done) "+" else ""} results" + if (pages > 1 || !feed.done) "  ·  page ${page + 1} of $pages${if (!feed.done) "+" else ""}" else ""
+                    }
+                    T(countText, 22f, color = Ink45, modifier = Modifier.padding(top = 18.px))
+                }
             }
         }
-        // hidden field that receives the TV keyboard's text; the keyboard is asked to sit on the left
+        // hidden field that receives the TV keyboard's text
         BasicTextField(
             value = q,
             onValueChange = { q = it.replace("\n", "") },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, platformImeOptions = PlatformImeOptions("horizontalAlignment=left")),
-            keyboardActions = KeyboardActions(onSearch = { stopEditing(); if (shown.isNotEmpty()) toResults() else zone = "field" }),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { stopEditing(); toGrid() }),
             modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(focus),
         )
 
-        // the focused result: logo (Settings > Title logos > Search) or title, the info line, the story
-        Column(Modifier.offset(72.px, 172.px).width(740.px)) {
-            val label = when {
-                feed.failed && shown.isEmpty() -> "Search is unavailable right now"
-                shown.isEmpty() && feed.loading -> ""
-                shown.isEmpty() && qLive.isNotEmpty() && feed.done -> "No results for “$qLive”"
+        if (focused != null) LibFocusInfo(focused, logos = Settings.logosSearch.value, entryArt = art, hideLogo = nav.logoHeld(entry))
+        else {
+            val msg = when {
+                feed.failed -> "Search is unavailable right now"
+                qLive.isNotEmpty() && feed.done && !feed.loading -> "No results for “$qLive”"
                 else -> null
             }
-            if (label != null) T(label, 30f, color = Ink60)
-            else focused?.let { ResultInfo(it, label = if (qLive.isEmpty()) "Trending this week" else null) }
+            if (msg != null) T(msg, 34f, weight = 300, modifier = Modifier.offset(L_INFO_X.px, (L_EDGE + 40f).px))
         }
 
-        // Mirror's keys, where the TV keyboard would be
-        if (mirrorKeys) Box(
-            Modifier.offset(PANEL_X.px, PANEL_Y.px).size(PANEL_W.px, PANEL_H.px).clip(RoundedCornerShape(14.px)).background(Color(0xE6202327)),
-        ) {
-            Column(Modifier.padding(start = 20.px, top = 22.px), verticalArrangement = Arrangement.spacedBy(10.px)) {
-                keyRows.forEachIndexed { r, keys ->
-                    val last = r == keyRows.size - 1
-                    val indent = if (last) 0f else (10 - keys.size) * 37.5f
-                    Row(Modifier.padding(start = indent.px), horizontalArrangement = Arrangement.spacedBy(9.px)) {
-                        keys.forEachIndexed { c, key ->
-                            val on = zone == "keys" && r == kr && c == minOf(kc, keyLen(kr) - 1)
-                            val lbl = if (key == "123" && symbols) "abc" else BOTTOM_LABEL[key] ?: key
-                            KeyCap(lbl, on, if (last) BOTTOM_W[c] else 66f, accent = key == "search")
-                        }
-                    }
-                }
-            }
-        }
-
-        // results: pages of 5 x 3 posters sliding left as you go right; more load before you reach the end
-        val tx by animateFloatAsState(-page * PAGE_STRIDE, tween(RAIL_MS + 120, easing = RailEase), label = "pg")
-        Box(Modifier.offset((GRID_X - 20f).px, (GRID_Y - 20f).px).size((COLS * STEP_X + 20f).px, (ROWS * STEP_Y + 20f).px).clipToBounds()) {
-            Box(Modifier.offset(20.px, 20.px).graphicsLayer { translationX = tx.spx }) {
-                for (pg in (page - 1)..(page + 1)) {
-                    if (pg < 0) continue
-                    for (j in 0 until PER) {
-                        val i = pg * PER + j
-                        val it = shown.getOrNull(i) ?: break
-                        val x = pg * PAGE_STRIDE + (j % COLS) * STEP_X
-                        val y = (j / COLS) * STEP_Y
-                        key(it.key) { Box(Modifier.offset(x.px, y.px).trackRect { r -> rects[i] = r }) {
-                            Poster(it, RES_W, RES_H, lit = zone == "results" && i == rc, near = abs(pg - page) <= 1, litScale = 1.05f, outlined = zone == "results" && i == rc)
-                        } }
-                    }
-                }
-            }
-        }
-        if (shown.isNotEmpty()) {
-            val midY = GRID_Y + ((ROWS - 1) * STEP_Y + RES_H) / 2
-            PageArrow(GRID_X - 34f, midY, left = true, on = page > 0 && zone == "results")
-            // the chevron stays while TMDB has more to give
-            PageArrow(1879f, midY, left = false, on = feed.hasMore((page + 1) * PER))
-        }
+        LibGrid(shown, fi, lit = zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })
     }
-}
-
-/** The left column's account of a result: logo or title, then year · type and rating chips, then the story. */
-@Composable
-private fun ResultInfo(it: Item, label: String?) {
-    if (label != null) T(label, 22f, weight = 400, color = Ink60, modifier = Modifier.padding(bottom = 10.px))
-    val logosOn = Settings.logosSearch.value && !it.isPerson
-    var logo by remember(it.key) { mutableStateOf(Tmdb.cachedLogo(it)) }
-    var known by remember(it.key) { mutableStateOf(Tmdb.logoKnown(it)) }
-    val instant = remember(it.key) { Tmdb.logoKnown(it) }
-    LaunchedEffect(it.key, logosOn) {
-        if (!logosOn || known) return@LaunchedEffect
-        logo = runCatching { Tmdb.logo(it.type, it.id) }.getOrNull(); known = true
-    }
-    Box(Modifier.heightIn(min = 52.px), contentAlignment = Alignment.BottomStart) {
-        val lg = logo
-        if (logosOn && lg != null) LateLogo(img(lg), show = true, instant = instant, maxW = 460f, maxH = 120f)
-        else if (!logosOn || known) T(it.title, 44f, weight = 500, color = Color.White, maxLines = 2, lineHeight = 1.05f)
-    }
-    var info by remember(it.key) { mutableStateOf(if (it.isPerson) null else Tmdb.peekInfo(it)) }
-    LaunchedEffect(it.key) { if (!it.isPerson && info == null) info = runCatching { Tmdb.info(it) }.getOrNull() }
-    Row(Modifier.padding(top = 14.px).height(40.px), verticalAlignment = Alignment.CenterVertically) {
-        val parts = if (it.isPerson) listOf("Person") else info?.parts ?: listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Film")
-        T(parts.joinToString(" · "), 26f, weight = 400, color = Ink80)
-        info?.ratings?.let { r -> RatingChips(r, 18f, lead = 18f) }
-    }
-    if (it.overview.isNotBlank()) T(it.overview, 23f, color = Ink60, maxLines = 4, lineHeight = 1.4f, modifier = Modifier.padding(top = 22.px))
 }
 
 @Composable
@@ -348,12 +280,14 @@ fun Caret() {
     Box(Modifier.padding(start = 6.px).size(2.px, 50.px).background(if (on) Color.White else Color.Transparent))
 }
 
-/** A key of Mirror's own keyboard, styled like the TV's: a dark rounded key, white when focused. */
+/** A key of Mirror's small keyboard: plain text, a soft pill with the grey outline when focused (w 0 = fit the word). */
 @Composable
-fun KeyCap(label: String, on: Boolean, w: Float, accent: Boolean = false) {
-    val bg by animateColorAsState(if (on) Color(0xFFF1F3F4) else if (accent) Color(0xFF8AB4F8) else Color(0xFF3A3D42), tween(140, easing = CssEase), label = "kb")
-    val fg by animateColorAsState(if (on || accent) Color(0xFF15171A) else Color(0xFFE8EAED), tween(140, easing = CssEase), label = "kc")
-    Box(Modifier.size(w.px, 54.px).clip(RoundedCornerShape(8.px)).background(bg), contentAlignment = Alignment.Center) {
-        T(label, if (label.length > 1) 22f else 26f, weight = 400, colorProducer = { fg })
+fun KeyCap(label: String, on: Boolean, w: Float) {
+    val color by animateColorAsState(if (on) Color.White else Ink60, tween(160, easing = CssEase), label = "kc")
+    val pill by animateFloatAsState(if (on) 1f else 0f, tween(160, easing = CssEase), label = "kp")
+    val m = if (w > 0f) Modifier.size(w.px, 56.px) else Modifier.height(56.px).padding(horizontal = 8.px)
+    Box(m.graphicsLayer { alpha = 1f }.clip(RoundedCornerShape(8.px)).background(Color.White.copy(.12f * pill))
+        .border(2.px, OutlineColor.copy(OutlineColor.alpha * pill), RoundedCornerShape(8.px)), contentAlignment = Alignment.Center) {
+        T(label, if (label.length > 1) 24f else 32f, weight = 300, colorProducer = { color })
     }
 }

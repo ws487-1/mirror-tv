@@ -2,6 +2,9 @@ package im.wills.mirror.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -11,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -156,6 +161,7 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
     var rows by remember { mutableStateOf(HomeExtData.peek()) }
     LaunchedEffect(Library.progress.intValue) { rows = HomeExtData.build() }
     val all = rows ?: emptyList()
+    if (variant == "D") { HomeExtLibrary(nav, entry, all); return }
     var row by remember { mutableIntStateOf(0) }
     val cols = remember { mutableStateMapOf<String, Int>() }
     var menuOpen by remember { mutableStateOf(false) }
@@ -169,8 +175,9 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
     val cur = all.getOrNull(row)
     val col = cur?.let { (cols[it.id] ?: 0).coerceIn(0, maxOf(0, it.cards.size - 1)) } ?: 0
     val card = cur?.cards?.getOrNull(col)
-    // the hero follows focus exactly (Will, round 13); the full image waits for focus to rest by itself
-    val shown = card
+    // the hero follows focus exactly (Will, round 13); the full image waits for focus to rest by itself.
+    // On an empty row (nothing watched yet) it shows the first title of the rows below instead of a blank half screen.
+    val shown = card ?: all.drop(row).firstNotNullOfOrNull { it.cards.firstOrNull() } ?: all.firstNotNullOfOrNull { it.cards.firstOrNull() }
     LaunchedEffect(all) { all.forEach { r -> r.cards.forEach { Images.warmQuick(img(it.item.backdrop)) } } }
     LaunchedEffect(cur, col, cur?.cards?.size) { cur?.feed?.near(col, 2 * per(cur)) }
     LaunchedEffect(row, col) {
@@ -229,10 +236,12 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
         val offset = heights.take(topRow).sum()
         val oy by animateFloatAsState(offset, tween(420, easing = RailEase), label = "rows")
         Box(Modifier.offset(0.px, (ROWS_Y - 20f).px).size(1920.px, (1080f - ROWS_Y + 20f).px).graphicsLayer { clip = true }) {
-            Column(Modifier.offset(0.px, 20.px).graphicsLayer { translationY = -oy.spx }) {
+            // every row keeps its full height, however far below the screen it sits (a plain Column squeezed the rows
+            // past the screen's bottom into strips: Will's v31 photos)
+            Column(Modifier.offset(0.px, 20.px).wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = -oy.spx }) {
                 all.forEachIndexed { ri, r ->
                     val vis = ri >= topRow - 1 && ri <= topRow + 2
-                    Box(Modifier.height(heights[ri].px).fillMaxWidth()) {
+                    Box(Modifier.requiredHeight(heights[ri].px).fillMaxWidth().graphicsLayer { clip = false }) {
                         if (vis) RowView(r, ri == row, (cols[r.id] ?: 0), landscape(r), mixed(r), per(r))
                     }
                 }
@@ -385,5 +394,105 @@ private fun CardMenu(items: List<String>, mi: Int) {
                 }
             }
         }
+    }
+}
+
+
+// ---------- D (round 14 mockups home-4 / home-5): the extension built like Library ----------
+private val CW_COLS = 4
+private val CW_PER = 8
+private val CW_W = (1920f - 2 * L_EDGE - (CW_COLS - 1) * L_GAP) / CW_COLS
+private val CW_H = CW_W * 9f / 16f
+
+/**
+ * "For you" laid out exactly like Library: the sections (Continue watching, Up next, Recommended, Because you
+ * watched…, Recently added, Top picks) are a list on the left where Library has its tabs; the focused title's info and
+ * art sit top right; the grid underneath is Library's posters, or 4 x 2 landscape stills for Continue watching and Up next.
+ */
+@Composable
+private fun HomeExtLibrary(nav: Nav, entry: Entry, all: List<ExtRow>) {
+    var sec by remember { mutableIntStateOf(0) }
+    var zone by remember { mutableStateOf("sections") }
+    val fis = remember { mutableStateMapOf<String, Int>() }
+    val art = remember { ArtState() }
+    if (all.isNotEmpty() && sec >= all.size) sec = all.size - 1
+    val r = all.getOrNull(sec)
+    val wide = r != null && (r.id == "cw" || r.id == "up")
+    val per = if (wide) CW_PER else L_PER
+    val cards = r?.cards ?: emptyList()
+    val fi = (r?.let { fis[it.id] } ?: 0).coerceIn(0, maxOf(0, cards.size - 1))
+    val page = fi / per
+    val card = cards.getOrNull(fi) ?: all.drop(sec).firstNotNullOfOrNull { it.cards.firstOrNull() }
+    LaunchedEffect(r, fi, cards.size) { if (r?.feed != null && fi >= cards.size - per - per / 2) r.feed.more() }
+    LaunchedEffect(r, page) { cards.drop(maxOf(0, (page - 1) * per)).take(3 * per).forEach { Images.warmQuick(img(it.item.backdrop)) }; Tmdb.warmInfo(cards.drop(page * per).take(per).map { it.item }) }
+
+    nav.handler(entry.uid) { k ->
+        if (k == Key.Back) { if (zone == "grid") zone = "sections" else nav.pop(); return@handler true }
+        if (zone == "sections") when (k) {
+            Key.Up -> if (sec == 0) nav.pop() else sec--
+            Key.Down -> if (sec < all.size - 1) sec++
+            Key.Right, Key.Ok -> if (cards.isNotEmpty()) zone = "grid"
+            else -> {}
+        } else {
+            if (k == Key.Ok || k == Key.LongOk) { cards.getOrNull(fi)?.let { nav.open(it.item, null) }; return@handler true }
+            val cols = if (wide) CW_COLS else L_COLS
+            val inPage = fi % per; val row = inPage / cols; val c = inPage % cols
+            val n: Int? = when (k) {
+                Key.Left -> if (c > 0) fi - 1 else if (page > 0) (fi - per + cols - 1).coerceAtMost(cards.size - 1) else null
+                Key.Right -> if (c < cols - 1 && fi + 1 < cards.size) fi + 1 else if ((page + 1) * per < cards.size) minOf(cards.size - 1, (page + 1) * per + row * cols) else { r?.feed?.more(); fi }
+                Key.Up -> if (row > 0) fi - cols else null
+                Key.Down -> if (row == 0 && fi + cols < cards.size) fi + cols else fi
+                else -> fi
+            }
+            if (n == null) zone = "sections" else r?.let { fis[it.id] = n }
+        }
+        true
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        BlurBackdrop(img(card?.item?.backdrop))
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 12.px), horizontalAlignment = Alignment.CenterHorizontally) {
+            NavChevron(ChevronDir.Up)
+            T("HOME", 17f, color = Ink45, letterSpacingEm = .08f)
+        }
+        Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((L_INFO_X - L_EDGE - 30f).px)) {
+            T("For you", 64f, weight = 200, letterSpacingEm = -.01f)
+            Column(Modifier.padding(top = 16.px), verticalArrangement = Arrangement.spacedBy(6.px)) {
+                all.forEachIndexed { i, row ->
+                    val on = i == sec
+                    val foc = on && zone == "sections"
+                    val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "fs")
+                    val sc by animateFloatAsState(if (foc) 1.06f else 1f, tween(250, easing = Ease), label = "fss")
+                    T(row.title, 25f, weight = if (on) 500 else 400, colorProducer = { c }, maxLines = 1, ellipsis = true,
+                        modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                }
+            }
+        }
+        card?.let { LibFocusInfo(it.item, logos = false, entryArt = art) }
+        if (r != null && cards.isEmpty()) {
+            Column(Modifier.offset(L_EDGE.px, (L_TOP + 60).px)) {
+                T("Nothing here yet", 34f, weight = 300)
+                T("Anything you start watching shows up here, ready to resume. New episodes of your shows appear under it.", 24f, color = Ink45, modifier = Modifier.padding(top = 12.px))
+            }
+        } else if (wide) {
+            val pageX by animateFloatAsState(-page * (CW_COLS * (CW_W + L_GAP) + 120f), tween(RAIL_MS + 120, easing = RailEase), label = "cwp")
+            Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * (CW_H + 60f) + 48).px).graphicsLayer { clip = true }) {
+                Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
+                    for (pg in (page - 1)..(page + 1)) {
+                        if (pg < 0) continue
+                        for (j in 0 until CW_PER) {
+                            val n = pg * CW_PER + j
+                            val c = cards.getOrNull(n) ?: break
+                            val x = pg * (CW_COLS * (CW_W + L_GAP) + 120f) + (j % CW_COLS) * (CW_W + L_GAP)
+                            val y = (j / CW_COLS) * (CW_H + 64f)
+                            androidx.compose.runtime.key(c.item.key, n) { Box(Modifier.offset(x.px, y.px)) { WideCard(c, CW_W, CW_H, zone == "grid" && n == fi) } }
+                        }
+                    }
+                }
+            }
+            val midY = L_TOP + CW_H + 30f
+            PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
+            PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * CW_PER < cards.size)
+        } else LibGrid(cards.map { it.item }, fi, lit = zone == "grid", more = r?.feed?.done == false)
     }
 }

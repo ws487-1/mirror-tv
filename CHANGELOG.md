@@ -1,5 +1,13 @@
 # Changelog
 
+## v33
+- Search rebuilt as Will's pick, mockups search-1 and search-2: laid out exactly like Library. The query sits where Library's title is, with Mirror's small keyboard under it (a-m, n-z, space, delete, 123, clear). The focused result's logo or title, info and story sit beside the art. Results use Library's 8 x 2 grid and keep loading more, with the right chevron. In the results the keys give way to All / Movies / Series / People and a count. Up from the keys reaches the query, where OK opens the TV's own keyboard (voice).
+- Home extension fixes (Will's photos): rows below the screen were squeezed into thin strips and left their arrows floating; the top half was blank when Continue watching is empty (the first title of the next rows shows now).
+- Developer settings: one described on/off toggle per mockup; turning one on switches the others in its group off.
+  - Home extension: all landscape / landscape then posters / films as posters, shows as stills / For you built like Library (round 14 home-4 and home-5).
+  - Home: resume first (round 14 home-8).
+  - Genre pages (OK on a genre in Explore): two columns (genre-1), two columns with art (genre-2), columns fold into Library (genre-3), art wall (genre-4). 19 genres including Anime; every sub-genre checked to have at least 40 titles.
+
 ## v32
 - New Search (mockup search-7): the query and the focused result (logo or title, year and type, rating chips, story) on the left, the TV's own keyboard docked bottom left (opens by itself, voice included), results as pages of 5 x 3 posters on the right. Before you type it shows what's trending.
 - Mirror's own keys (now QWERTY, styled like the TV keyboard) appear only when no TV keyboard opens, or when Settings > Appearance > Search keyboard says Mirror keys.

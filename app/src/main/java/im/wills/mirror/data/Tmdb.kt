@@ -110,7 +110,7 @@ object Tmdb {
         b.addQueryParameter("include_adult", "false")
         for ((k, v) in params) b.setQueryParameter(k, v)
         // Settings > Content > Anime hidden: discover lists leave out TMDB's "anime" keyword at the source, so pages stay full
-        if (Settings.hideAnime.value && path.startsWith("/discover")) b.setQueryParameter("without_keywords", "210024")
+        if (Settings.hideAnime.value && path.startsWith("/discover") && params["with_original_language"] != "ja") b.setQueryParameter("without_keywords", "210024")
         val url = b.build()
         val key = url.toString()
         if (!store) return withContext(Dispatchers.IO) {
@@ -410,7 +410,7 @@ object Tmdb {
         val d = get(def.path, def.params + ("page" to page.toString()))
         val items = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
-        return RowPage(screen(items, keepUnreleased = def.id == "upcoming"), page, minOf(d.optInt("total_pages", 1), Endless.MAX_PAGE))
+        return RowPage(screen(items, keepUnreleased = def.id == "upcoming", keepAnime = def.params["with_original_language"] == "ja"), page, minOf(d.optInt("total_pages", 1), Endless.MAX_PAGE))
     }
 
 
