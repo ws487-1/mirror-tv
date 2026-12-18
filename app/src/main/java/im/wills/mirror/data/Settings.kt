@@ -82,6 +82,9 @@ object Settings {
     val logosHome = p("logosHome", true)
     val logosExplore = p("logosExplore", true)
     val logosDetails = p("logosDetails", true)
+    val logosSearch = p("logosSearch", true)
+    /** Search's keyboard: false = the TV's own (Mirror's keys only if none opens), true = always Mirror's keys. */
+    val mirrorKeys = p("mirrorKeys", false)
 
     /** Hide explicit titles (see Tmdb.explicit for what counts). */
     val hideExplicit = p("hideExplicit", true)

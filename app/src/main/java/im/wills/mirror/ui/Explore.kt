@@ -167,10 +167,17 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
         x.loading = true; x.failed = false
         scope.launch {
             try {
-                val p = Tmdb.explorePage(defs, x.pages + 1)
+                // a page Mirror's filters empty entirely is skipped, up to 4 in a row (Will, round 15: lists never end early)
                 val seen = x.items.map { it.key }.toHashSet()
-                x.items += p.items.filter { seen.add(it.key) }
-                x.pages++; x.total = p.totalPages
+                var empty = 0
+                while (x.pages < x.total && empty < 4) {
+                    val p = Tmdb.explorePage(defs, x.pages + 1)
+                    val fresh = p.items.filter { seen.add(it.key) }
+                    x.items += fresh
+                    x.pages++; x.total = minOf(p.totalPages, im.wills.mirror.data.Endless.MAX_PAGE)
+                    if (fresh.isNotEmpty()) break
+                    empty++
+                }
             } catch (_: Exception) { x.failed = true }
             x.loading = false
         }

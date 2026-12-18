@@ -1,5 +1,11 @@
 # Changelog
 
+## v32
+- New Search (mockup search-7): the query and the focused result (logo or title, year and type, rating chips, story) on the left, the TV's own keyboard docked bottom left (opens by itself, voice included), results as pages of 5 x 3 posters on the right. Before you type it shows what's trending.
+- Mirror's own keys (now QWERTY, styled like the TV keyboard) appear only when no TV keyboard opens, or when Settings > Appearance > Search keyboard says Mirror keys.
+- Settings > Title logos has a Search option.
+- Endless lists: Search results, trending, Home's row, every Explore list and genre (up to TMDB's 500-page limit, was 20), Details' More like this, and the Home extension's Top picks and Because you watched keep loading more titles as you go, until TMDB has no more. A right chevron shows while more exists. Pages that Mirror's filters empty are skipped and repeats are dropped. Library is untouched.
+
 ## v31
 - Artwork keeps up with scrolling on every page (Home, Explore, Library, Search, Home extension, Details' More like this, Episodes). While you scroll fast the art swaps outright in the same frame as the focus, and the sharp full image waits until you stop; one press still gets a short soft fade.
 - Every page decodes the small art of all titles in view up front (own 10 MB cache), and full-size art for neighbours only once focus rests.

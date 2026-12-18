@@ -144,16 +144,18 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             choice("saverArt", "Screensaver artwork", "", Settings.saverArt, listOf("trending" to "Trending", "library" to "My Library")),
             choice("saverClock", "Clock on the screensaver", "", Settings.saverClock, ON_OFF),
             choice("saverTitle", "Titles on the screensaver", "", Settings.saverTitle, ON_OFF),
+            choice("mirrorKeys", "Search keyboard", "The TV's own keyboard (with voice) sits bottom left beside the results. Mirror's keys show by themselves when no keyboard opens.", Settings.mirrorKeys, listOf(false to "TV keyboard", true to "Mirror keys")),
             choice("clock24", "Clock", "On Home and in the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
             run {
-                val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value })
+                val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value }, "Search".takeIf { Settings.logosSearch.value })
                 val m = Menu("Title logos", listOf(
                     MenuItem("Home", { Settings.logosHome.value }) { Settings.logosHome.value = !Settings.logosHome.value },
                     MenuItem("Explore", { Settings.logosExplore.value }) { Settings.logosExplore.value = !Settings.logosExplore.value },
                     MenuItem("Details", { Settings.logosDetails.value }) { Settings.logosDetails.value = !Settings.logosDetails.value },
+                    MenuItem("Search", { Settings.logosSearch.value }) { Settings.logosSearch.value = !Settings.logosSearch.value },
                 ), multi = true)
                 SRow("logos", "Title logos", "Choose where logos show over artwork. Details without a logo shows the title as text.",
-                    if (on.isEmpty()) "Off" else if (on.size == 3) "Everywhere" else on.joinToString(", "), menu = m)
+                    if (on.isEmpty()) "Off" else if (on.size == 4) "Everywhere" else on.joinToString(", "), menu = m)
             },
             choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
             choice("epDetails", "Episode details", "Air date, rating and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),

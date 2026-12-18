@@ -59,7 +59,16 @@ class ExtCard(
     val item: Item, val art: String?, val label: String, val progress: Float = 0f, val badge: String? = null,
     val line: String? = null, val left: String? = null, val watched: Boolean = false,
 )
-class ExtRow(val id: String, val title: String, val cards: List<ExtCard>, val personal: Boolean = false)
+class ExtRow(val id: String, val title: String, private val cards0: List<ExtCard>, val personal: Boolean = false,
+             /** Will (round 15): lists from TMDB keep filling as you go right, until TMDB runs out. */
+             val feed: im.wills.mirror.data.Endless? = null) {
+    private var memo: List<ExtCard> = cards0
+    val cards: List<ExtCard> get() {
+        val l = feed?.items ?: return cards0
+        if (l.size != memo.size) memo = memo + l.drop(memo.size).map { ExtCard(it, it.backdrop, it.year) }
+        return memo
+    }
+}
 
 object HomeExtData {
     @Volatile private var cache: Pair<Int, List<ExtRow>>? = null
@@ -120,9 +129,10 @@ object HomeExtData {
             add(ExtRow("cw", "Continue watching", cw, personal = true))
             if (upNext.isNotEmpty()) add(ExtRow("up", "Up next and new episodes", upNext, personal = true))
             if (recs.isNotEmpty()) add(ExtRow("rec", "Recommended for you", plain(recs)))
-            if (because.isNotEmpty() && becauseOf != null) add(ExtRow("because", "Because you watched ${becauseOf.title}", plain(because)))
+            if (because.isNotEmpty() && becauseOf != null) add(ExtRow("because", "Because you watched ${becauseOf.title}", plain(because),
+                feed = im.wills.mirror.data.Endless({ p -> Tmdb.moreLikePage(becauseOf.type, becauseOf.id, p).let { rp -> rp.copy(items = rp.items.filter { it.key !in seen }) } }, because, 1)))
             if (Library.saved.isNotEmpty()) add(ExtRow("lib", "Recently added to your Library", plain(Library.saved.take(33))))
-            if (top.isNotEmpty()) add(ExtRow("top", "Top picks this week", plain(top)))
+            if (top.isNotEmpty()) add(ExtRow("top", "Top picks this week", plain(top), feed = im.wills.mirror.data.Endless({ p -> Tmdb.trendingAllPage(p) }, top, 1)))
         }
         cache = stamp to rows
         rows
@@ -162,6 +172,7 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
     // the hero follows focus exactly (Will, round 13); the full image waits for focus to rest by itself
     val shown = card
     LaunchedEffect(all) { all.forEach { r -> r.cards.forEach { Images.warmQuick(img(it.item.backdrop)) } } }
+    LaunchedEffect(cur, col, cur?.cards?.size) { cur?.feed?.near(col, 2 * per(cur)) }
     LaunchedEffect(row, col) {
         // the info line and artwork of the neighbours, ahead of time
         cur?.cards?.let { cs -> Tmdb.warmInfo(cs.drop((col / per(cur)) * per(cur)).take(per(cur) * 2).map { it.item }) }
@@ -195,7 +206,7 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
             Key.Up -> if (row == 0) nav.pop() else row--
             Key.Down -> if (row < all.size - 1) row++
             Key.Left -> if (r != null && col > 0) cols[r.id] = col - 1
-            Key.Right -> if (r != null && col < r.cards.size - 1) cols[r.id] = col + 1
+            Key.Right -> if (r != null && col < r.cards.size - 1) cols[r.id] = col + 1 else r?.feed?.more()
             Key.Ok -> card?.let { nav.open(it.item, null) }
             Key.LongOk -> if (r?.personal == true && card != null) { menuOpen = true; mi = 0 } else card?.let { nav.open(it.item, null) }
             else -> {}
@@ -303,7 +314,7 @@ private fun RowView(r: ExtRow, focused: Boolean, col0: Int, landscape: Boolean, 
                     Poster(c.item, w, h, lit = focused && i == col, near = kotlin.math.abs(i - col) <= 2 * per, litScale = 1.05f)
                 }
             }
-            PageArrow(1920f - 36f, 12f + h / 2, left = false, on = (col / per + 1) * per < r.cards.size)
+            PageArrow(1920f - 36f, 12f + h / 2, left = false, on = (col / per + 1) * per < r.cards.size || r.feed?.done == false)
             PageArrow(36f, 12f + h / 2, left = true, on = col >= per)
         }
     }

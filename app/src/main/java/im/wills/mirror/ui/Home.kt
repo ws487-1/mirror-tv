@@ -94,6 +94,18 @@ fun BottomFade(modifier: Modifier) {
     Box(modifier.fillMaxWidth().height(170.px).background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(.92f))))
 }
 
+/** Home's endless row: the first page is Tmdb.home(); later pages come from Tmdb.homePage. */
+object HomeFeed {
+    private var feed: im.wills.mirror.data.Endless? = null
+    private var base: List<Item>? = null
+    fun of(first: List<Item>): im.wills.mirror.data.Endless {
+        val f = feed
+        if (f != null && base === first) return f
+        base = first
+        return im.wills.mirror.data.Endless({ p -> Tmdb.homePage(p) }, first, 1).also { feed = it }
+    }
+}
+
 /** Home: clock and menu on the right, the featured artwork card on the left, the trending row underneath. */
 @Composable
 fun HomeScreen(nav: Nav, entry: Entry) {
@@ -115,7 +127,9 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
     LaunchedEffect(Unit) { if (items == null) load() }
 
-    val list = items
+    // Will (round 15): the row keeps filling with more trending titles as you go, until TMDB runs out (then it wraps)
+    val feed = items?.let { HomeFeed.of(it) }
+    val list: List<Item>? = feed?.items
     val n = list?.size?.coerceAtLeast(1) ?: 1
     // Round 2: the featured artwork cycles through every title in the row.
     // col and feat count along an endless row: the title is list[pos % n] (round 5: the row wraps around)
@@ -124,6 +138,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     // title in the row is kept decoded, so each step swaps it in the same frame; the full image only decodes once focus rests.
     val heroPos = pos
     val cur = heroPos % n
+    LaunchedEffect(feed, pos, list?.size) { feed?.near(pos, 3 * HOME_PER) }
     val shown: Item? = list?.getOrNull(cur)
 
     // Keep the neighbours of the focused item warm (backdrops + logos).

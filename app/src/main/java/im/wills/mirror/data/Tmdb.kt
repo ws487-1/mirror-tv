@@ -410,7 +410,7 @@ object Tmdb {
         val d = get(def.path, def.params + ("page" to page.toString()))
         val items = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
-        return RowPage(screen(items, keepUnreleased = def.id == "upcoming"), page, minOf(d.optInt("total_pages", 1), 20))
+        return RowPage(screen(items, keepUnreleased = def.id == "upcoming"), page, minOf(d.optInt("total_pages", 1), Endless.MAX_PAGE))
     }
 
 
@@ -630,9 +630,12 @@ object Tmdb {
     fun contentChanged() { homeCache = null; detailsCache.clear(); personCache.clear(); synchronized(cache) { cache.clear() } }
 
     // ---------- Search ----------
-    suspend fun search(q: String): List<Item> {
+    suspend fun search(q: String): List<Item> = searchPage(q, 1).items
+
+    /** One page of search results (people with a photo, titles with a poster). */
+    suspend fun searchPage(q: String, page: Int): RowPage {
         val g = genres()
-        val d = get("/search/multi", mapOf("query" to q))
+        val d = get("/search/multi", mapOf("query" to q, "page" to page.toString()))
         val out = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x ->
             val mt = x.optStr("media_type")
@@ -645,7 +648,48 @@ object Tmdb {
                 }
             } else if ((mt == "movie" || mt == "tv") && x.optStr("poster_path") != null) out += normalize(x, mt, g)
         }
-        return screen(out, keepAnime = true)
+        return RowPage(screen(out, keepAnime = true), page, d.optInt("total_pages", 1))
+    }
+
+    /** Trending this week, any page (page 1 is what [trendingAll] caches). */
+    suspend fun trendingAllPage(page: Int): RowPage {
+        if (page == 1) return RowPage(trendingAll(), 1, trendingTotal)
+        val g = genres()
+        val d = get("/trending/all/week", mapOf("page" to page.toString()))
+        val out = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x -> if (usable(x, null)) out += normalize(x, x.optStr("media_type"), g) }
+        return RowPage(screen(out), page, d.optInt("total_pages", 1))
+    }
+    @Volatile private var trendingTotal = Endless.MAX_PAGE
+
+    /** Home's row past its first page: trending movies and series of that page, interleaved like [home]. */
+    suspend fun homePage(page: Int): RowPage {
+        if (page == 1) return RowPage(home(), 1, Endless.MAX_PAGE)
+        val (a, b) = coroutineScope {
+            listOf(async { trendingPage("/trending/movie/week", "movie", page) }, async { trendingPage("/trending/tv/week", "tv", page) }).awaitAll()
+        }
+        val out = ArrayList<Item>()
+        for (i in 0 until maxOf(a.first.size, b.first.size)) for (it in listOf(a.first.getOrNull(i), b.first.getOrNull(i))) if (it != null) out += it
+        return RowPage(screen(out), page, maxOf(a.second, b.second))
+    }
+    private suspend fun trendingPage(path: String, type: String, page: Int): Pair<List<Item>, Int> {
+        val g = genres()
+        val d = get(path, mapOf("page" to page.toString()))
+        val out = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x -> if (usable(x, type)) out += normalize(x, type, g) }
+        return out to d.optInt("total_pages", 1)
+    }
+
+    /**
+     * More like this past the hand-picked first 16: TMDB's recommendations for the title, page by page (page 1 was
+     * already used for the picks; duplicates are dropped by [Endless]). Artwork required, poorly rated titles left out.
+     */
+    suspend fun moreLikePage(type: String, id: Int, page: Int): RowPage {
+        val g = genres()
+        val d = get("/$type/$id/recommendations", mapOf("page" to page.toString()))
+        val out = ArrayList<Item>()
+        d.optJSONArray("results")?.forEachObj { x -> if (usable(x, type) && x.optDouble("vote_average", 0.0) >= 5) out += normalize(x, type, g) }
+        return RowPage(screen(out), page, d.optInt("total_pages", 1))
     }
 
     @Volatile private var trendingAllCache: Pair<Long, List<Item>>? = null
@@ -654,6 +698,7 @@ object Tmdb {
         peekTrendingAll()?.let { return it }
         val g = genres()
         val d = get("/trending/all/week")
+        trendingTotal = d.optInt("total_pages", Endless.MAX_PAGE)
         val out = ArrayList<Item>()
         d.optJSONArray("results")?.forEachObj { x -> if (usable(x, null)) out += normalize(x, x.optStr("media_type"), g) }
         return screen(out).also { trendingAllCache = System.currentTimeMillis() to it }

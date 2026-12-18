@@ -199,13 +199,17 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
 
+    // Will (round 15): More like this keeps going past the hand-picked 16 with TMDB's further recommendations
+    val moreFeed = remember(dd?.item?.key, dd?.similar) { dd?.let { d -> im.wills.mirror.data.Endless({ p -> Tmdb.moreLikePage(d.item.type, d.item.id, p) }, d.similar, 1) } }
+    val similar: List<Item> = moreFeed?.items ?: emptyList()
+    LaunchedEffect(moreFeed, moreCol, cur) { if (cur == "more") moreFeed?.near(moreCol, 2 * ML_PER) }
     // More like this: every title's small art decoded up front, so the stage art keeps up with any speed
-    LaunchedEffect(dd) { dd?.similar?.forEach { Images.warmQuick(img(it.backdrop)) } }
+    LaunchedEffect(moreFeed, similar.size) { similar.forEach { Images.warmQuick(img(it.backdrop)) } }
     LaunchedEffect(cur, moreCol, dd) {
         if (cur == "more" && dd != null) {
             delay(150)
-            for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
-            dd.similar.getOrNull(moreCol)?.let { Images.prefetch(it) }
+            for (k in intArrayOf(0, 1, -1, 2, 3)) similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
+            similar.getOrNull(moreCol)?.let { Images.prefetch(it) }
         }
     }
 
@@ -255,11 +259,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             Key.Up -> row = (row - 1).coerceAtLeast(0)
             Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
             Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
-            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(dd.similar.size - 1)
+            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(similar.size - 1)
             // a held OK counts as OK here (only Play treats a hold differently)
             Key.Ok, Key.LongOk -> if (cur == "cast") {
                 dd.cast.getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
-            } else dd.similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
+            } else similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
             else -> {}
         }
         true
@@ -463,7 +467,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
 
                 // ---------- page 2: more like this ----------
                 Box(Modifier.offset(y = 2160.px).size(1920.px, 1080.px).then(pageMod)) {
-                    dd.similar.getOrNull(moreCol)?.let { s ->
+                    similar.getOrNull(moreCol)?.let { s ->
                         var moreTrailer by remember { mutableStateOf(false) }
                         ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, logoMaxW = 309f, logoMaxH = 107f, logoLeft = 29f, logoBottom = 25f, textSize = 45f, textMaxW = 535f,
                             logos = im.wills.mirror.data.Settings.logosDetails.value, fadeLogo = moreTrailer,
@@ -474,15 +478,15 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         T(x.title, 44f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(top = 8.px))
                     }
                     Rail(
-                        count = dd.similar.size, step = ML_STEP, focus = moreCol, per = ML_PER, width = 1728f, height = 250f,
+                        count = similar.size, step = ML_STEP, focus = moreCol, per = ML_PER, width = 1728f, height = 250f,
                         modifier = Modifier.offset(84.px, 160.px),
                     ) { i ->
                         Box(Modifier.padding(top = 8.px)) {
-                            Poster(dd.similar[i], 144f, 216f, lit = cur == "more" && i == moreCol)
+                            Poster(similar[i], 144f, 216f, lit = cur == "more" && i == moreCol)
                         }
                     }
                     PageArrow(48f, 288f, left = true, on = moreCol >= ML_PER)
-                    PageArrow(1872f, 288f, left = false, on = (moreCol / ML_PER + 1) * ML_PER < dd.similar.size)
+                    PageArrow(1872f, 288f, left = false, on = moreFeed?.hasMore((moreCol / ML_PER + 1) * ML_PER) == true)
                 }
             }
         }
