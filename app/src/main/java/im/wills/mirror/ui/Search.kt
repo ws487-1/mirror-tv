@@ -108,6 +108,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     val empty = q.isBlank()
     val list = if (empty) trending else results ?: emptyList()
     val shown = list.filter { !it.isPerson } + list.filter { it.isPerson }
+    LaunchedEffect(list) { list.take(40).forEach { if (!it.isPerson) Images.warmQuick(img(it.backdrop)) } }
     val pages = maxOf(1, (shown.size + PER_PAGE - 1) / PER_PAGE)
     val page = rc / PER_PAGE
     val recent = Library.recent

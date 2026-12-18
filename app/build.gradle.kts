@@ -18,6 +18,7 @@ val vCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
 val vName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 
 android {
+    testOptions { unitTests.isIncludeAndroidResources = true }
     namespace = "im.wills.mirror"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
@@ -86,5 +87,11 @@ dependencies {
     implementation("com.google.zxing:core:3.5.4")
     // fallback player for formats ExoPlayer or the box can't decode (DTS, TrueHD, some MKV and AVI files)
     implementation("org.videolan.android:libvlc-all:3.7.8")
+
+    // JVM tests (Robolectric): the artwork-speed check renders the real image layers and reads their pixels
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 
 }

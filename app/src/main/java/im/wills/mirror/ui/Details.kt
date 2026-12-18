@@ -199,10 +199,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
 
+    // More like this: every title's small art decoded up front, so the stage art keeps up with any speed
+    LaunchedEffect(dd) { dd?.similar?.forEach { Images.warmQuick(img(it.backdrop)) } }
     LaunchedEffect(cur, moreCol, dd) {
         if (cur == "more" && dd != null) {
-            for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
             delay(150)
+            for (k in intArrayOf(0, 1, -1, 2, 3)) dd.similar.getOrNull(moreCol + k)?.let { Images.warm(it) }
             dd.similar.getOrNull(moreCol)?.let { Images.prefetch(it) }
         }
     }

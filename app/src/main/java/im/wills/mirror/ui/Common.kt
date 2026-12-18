@@ -252,7 +252,7 @@ fun ArtCard(
     /** The trailer is showing: the logo fades out (and back in when it ends). */
     fadeLogo: Boolean = false,
     /** See [Crossfade]: Home's hero waits for focus to rest before decoding the full image. */
-    fullDelay: Long = 0,
+    fullDelay: Long = -1,
     fadeMs: Int = 420,
 ) {
     val logoFade by androidx.compose.animation.core.animateFloatAsState(if (fadeLogo) 0f else 1f, androidx.compose.animation.core.tween(500, easing = CssEase), label = "lf")

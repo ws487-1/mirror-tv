@@ -202,14 +202,16 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     LaunchedEffect(item?.key) {
         val it = item ?: return@LaunchedEffect
         info = Tmdb.peekInfo(it)
-        for (k in intArrayOf(1, -1, 4)) d.items.getOrNull(fi + k)?.let { n -> Images.warm(n) }
         if (info == null) info = Tmdb.info(it)
         delay(150)
+        for (k in intArrayOf(1, -1, 4)) d.items.getOrNull(fi + k)?.let { n -> Images.warm(n) }
         Images.prefetch(it)
     }
 
     // the info lines of this page and the pages either side, all at once, so none of them ever pops in late
     LaunchedEffect(dataKey, page, d.items.size) {
+        // every title on this page and the next: its small art decoded now, so focus can race across them
+        d.items.drop(maxOf(0, (page - 1) * PER)).take(3 * PER).forEach { Images.warmQuick(img(it.backdrop)) }
         val from = maxOf(0, (page - 1) * PER); val to = minOf(d.items.size, (page + 2) * PER)
         if (from < to) {
             Tmdb.warmInfo(d.items.subList(page * PER, minOf(d.items.size, (page + 1) * PER)))

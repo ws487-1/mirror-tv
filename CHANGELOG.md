@@ -1,5 +1,10 @@
 # Changelog
 
+## v31
+- Artwork keeps up with scrolling on every page (Home, Explore, Library, Search, Home extension, Details' More like this, Episodes). While you scroll fast the art swaps outright in the same frame as the focus, and the sharp full image waits until you stop; one press still gets a short soft fade.
+- Every page decodes the small art of all titles in view up front (own 10 MB cache), and full-size art for neighbours only once focus rests.
+- New automated check (ArtSpeedTest) that simulates a held key and reads the screen's pixels every frame.
+
 ## v30
 - Home extension (round 11 mockups): press Down on Home's posters. Continue watching, Up next and new episodes, Recommended, Because you watched, Recently added, Top picks. Hold OK on a card for its menu.
 - Hidden Developer settings: press OK 7 times on Settings > About > Credits. Switch the Home extension between mockups A, B and C (or off).

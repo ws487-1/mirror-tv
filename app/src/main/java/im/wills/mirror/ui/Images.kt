@@ -100,10 +100,29 @@ object Images {
      * The quick backdrop: TMDB's w300 file decoded small. It's in memory in a few milliseconds, so backgrounds and
      * artwork change the instant focus moves however fast you scroll; the full image fades in over it once ready.
      */
+    /** Any TMDB size of an image (original, w780...) maps to its one quick w300 file, so every page shares it. */
+    private val sizeSeg = Regex("/t/p/[a-z0-9]+/")
+    fun quickUrl(url: String) = url.replace(sizeSeg, "/t/p/w300/")
     fun quickRequest(url: String) =
-        ImageRequest.Builder(app).data(url.replace("/original/", "/w300/")).size(300, 169).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        ImageRequest.Builder(app).data(quickUrl(url)).size(300, 169).scale(Scale.FILL).precision(Precision.INEXACT).build()
 
-    fun warmQuick(url: String?) { if (url != null) scope.launch { runCatching { loader.execute(quickRequest(url)) } } }
+    // Quick images live in their own small LRU (about 50 of them in 10 MB), so a page can hand one to the screen in the
+    // same frame focus moves: no request, no callback, nothing to wait for.
+    private val quicks = object : LruCache<String, ImageBitmap>(10 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+    /** Time for telling fast scrolling apart from single steps (a test swaps in its own clock). */
+    var clock: () -> Long = { android.os.SystemClock.uptimeMillis() }
+    fun peekQuick(url: String?): ImageBitmap? = url?.let { quicks.get(quickUrl(it)) }
+    suspend fun quick(url0: String): ImageBitmap? {
+        val url = quickUrl(url0)
+        quicks.get(url)?.let { return it }
+        val r = loader.execute(quickRequest(url).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).build()) as? SuccessResult ?: return null
+        val b = r.image.toBitmap().asImageBitmap()
+        quicks.put(url, b)
+        return b
+    }
+    fun warmQuick(url: String?) { if (url != null && peekQuick(url) == null) scope.launch { runCatching { quick(url) } } }
 
     /** Warm just the logo (its file name from TMDB, then the image). */
     fun warmLogo(it: Item) {
@@ -143,7 +162,7 @@ object Images {
         val k = Canvas.pxPerUnit
         face?.let { u -> runCatching { loader.execute(posterRequest(u, (440 * k).toInt(), (620 * k).toInt())) } }
         val p = runCatching { Tmdb.person(id) }.getOrNull() ?: return
-        img(p.backdrop)?.let { u -> runCatching { loader.execute(quickRequest(u)) } }
+        img(p.backdrop)?.let { u -> runCatching { quick(u) } }
         if (face == null) img(p.profile)?.let { u -> runCatching { loader.execute(posterRequest(u, (440 * k).toInt(), (620 * k).toInt())) } }
         p.credits.take(10).forEach { c -> img(c.poster)?.let { u -> runCatching { loader.execute(posterRequest(u, (172 * k).toInt(), (258 * k).toInt())) } } }
     }
@@ -226,14 +245,15 @@ fun Crossfade(
     onReady: ((String) -> Unit)? = null,
     colorFilter: ColorFilter? = null,
     quick: Boolean = true,
-    /** Wait this long before decoding a full image that isn't ready (the quick one shows meanwhile), so fast scrolling never queues full decodes. */
-    fullDelay: Long = 0,
+    /** Wait this long before decoding a full image that isn't ready (the quick one shows meanwhile). -1 = automatic:
+     *  only while the image is changing fast (steps under 250 ms apart), so fast scrolling never queues full decodes. */
+    fullDelay: Long = -1,
     /** Fade-in time of the full image. */
     fadeMs: Int = 420,
 ) {
     val ready by rememberUpdatedState(onReady)
     val scope = rememberCoroutineScope()
-    val state = remember { object { var n = 0; var shown: String? = null; var reportedFirst = false } }
+    val state = remember { object { var n = 0; var shown: String? = null; var reportedFirst = false; var lastChange = 0L } }
     val layers = remember {
         mutableStateListOf<Layer>().also { l ->
             val b = Images.peekBackdrop(url)
@@ -241,6 +261,11 @@ fun Crossfade(
         }
     }
     LaunchedEffect(url) {
+        // Will (round 13): the art keeps up with scrolling, however fast. While focus is still moving (steps under
+        // 250 ms apart) the old full image goes at once and the new full one waits for focus to rest.
+        val now = Images.clock()
+        val rapid = now - state.lastChange < 250
+        state.lastChange = now
         if (url == null) { layers.clear(); state.shown = null; return@LaunchedEffect }
         if (state.shown == url) {
             if (!state.reportedFirst) { state.reportedFirst = true; ready?.invoke(url) }
@@ -251,18 +276,20 @@ fun Crossfade(
         if (quick && Images.peekBackdrop(url) == null && layers.isNotEmpty()) {
             val old = layers.toList()
             state.shown = null
-            scope.launch {
-                old.forEach { l -> launch { l.alpha.animateTo(0f, tween(140, easing = CssEase)) } }
+            if (rapid) layers.clear() else scope.launch {
+                old.forEach { l -> launch { l.alpha.animateTo(0f, tween(110, easing = CssEase)) } }
                 kotlinx.coroutines.delay(150)
                 layers.removeAll { it in old && it.alpha.value == 0f }
             }
         }
-        if (fullDelay > 0 && quick && Images.peekBackdrop(url) == null) kotlinx.coroutines.delay(fullDelay)
+        val wait = if (fullDelay >= 0) fullDelay else if (rapid) 200L else 0L
+        if (wait > 0 && quick && Images.peekBackdrop(url) == null) kotlinx.coroutines.delay(wait)
         val bmp = Images.backdrop(url) ?: return@LaunchedEffect
         val first = layers.isEmpty() && state.shown == null && !quick
         state.shown = url
         state.reportedFirst = true
-        val fade = !instant && !first
+        // while focus is moving, an image that's already decoded goes straight up (no fade to trail behind)
+        val fade = !instant && !first && !rapid
         val l = Layer(++state.n, url, bmp, if (fade) 0f else 1f)
         while (layers.size > 4) layers.removeAt(0)
         layers += l
@@ -271,7 +298,7 @@ fun Crossfade(
             layers.removeAll { it !== l }
         } else {
             scope.launch {
-                l.alpha.animateTo(1f, tween(fadeMs, easing = CssEase))
+                l.alpha.animateTo(1f, tween(if (rapid) minOf(fadeMs, 180) else fadeMs, easing = CssEase))
                 if (layers.lastOrNull() === l) layers.removeAll { it !== l }
             }
         }
@@ -293,14 +320,51 @@ fun Crossfade(
     }
 }
 
-/** The small, instant version of a backdrop (see [Images.quickRequest]), swapped with a short fade. */
+/**
+ * The small, instant version of a backdrop (see [Images.quickRequest]). When it's already decoded (pages warm every
+ * title in view) it swaps in the very frame the url changes. A single step fades over 110 ms; while focus is moving
+ * fast (steps under 250 ms apart) it swaps outright, so the art never trails behind the focus.
+ */
+private class QuickState {
+    var url: String? = null
+    var bmp: ImageBitmap? = null
+    var prev: ImageBitmap? = null
+    var anim: Animatable<Float, *>? = null
+    var last = 0L
+    var gen by mutableStateOf(0)
+    fun swap(u: String?, b: ImageBitmap?) {
+        val now = Images.clock()
+        val rapid = now - last < 250
+        last = now
+        prev = if (rapid || bmp == null || b == null) null else bmp
+        anim = if (prev != null) Animatable(0f) else null
+        url = u; bmp = b
+        gen++
+    }
+}
+
 @Composable
 fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
-    androidx.compose.animation.Crossfade(url, modifier, androidx.compose.animation.core.tween(110), label = "quick") { u ->
-        if (u != null) coil3.compose.AsyncImage(
-            model = Images.quickRequest(u), contentDescription = null, contentScale = ContentScale.Crop,
-            colorFilter = colorFilter, modifier = Modifier.fillMaxSize(),
-        )
+    val st = remember { QuickState() }
+    var loaded by remember { mutableStateOf(0) }
+    loaded // a finished load recomposes, which swaps the image in below
+    if (url != st.url) {
+        val b = Images.peekQuick(url)
+        if (url == null || b != null) st.swap(url, b)
+    }
+    LaunchedEffect(url) { if (url != null && st.url != url && runCatching { Images.quick(url) }.getOrNull() != null) loaded++ }
+    val gen = st.gen
+    LaunchedEffect(gen) {
+        val a = st.anim ?: return@LaunchedEffect
+        a.animateTo(1f, tween(110, easing = CssEase))
+        if (st.gen == gen) { st.prev = null; st.anim = null; loaded++ }
+    }
+    Box(modifier) {
+        st.prev?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = colorFilter) }
+        st.bmp?.let { b ->
+            val a = st.anim
+            Image(b, null, Modifier.fillMaxSize().graphicsLayer { alpha = a?.value ?: 1f }, contentScale = ContentScale.Crop, colorFilter = colorFilter)
+        }
     }
 }
 

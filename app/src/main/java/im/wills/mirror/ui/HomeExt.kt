@@ -159,9 +159,9 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
     val cur = all.getOrNull(row)
     val col = cur?.let { (cols[it.id] ?: 0).coerceIn(0, maxOf(0, it.cards.size - 1)) } ?: 0
     val card = cur?.cards?.getOrNull(col)
-    // the hero follows focus, waiting a moment while a direction is held
-    var shown by remember { mutableStateOf(card) }
-    LaunchedEffect(card?.item?.key, card?.label) { delay(if (shown == null) 0 else 160); shown = card }
+    // the hero follows focus exactly (Will, round 13); the full image waits for focus to rest by itself
+    val shown = card
+    LaunchedEffect(all) { all.forEach { r -> r.cards.forEach { Images.warmQuick(img(it.item.backdrop)) } } }
     LaunchedEffect(row, col) {
         // the info line and artwork of the neighbours, ahead of time
         cur?.cards?.let { cs -> Tmdb.warmInfo(cs.drop((col / per(cur)) * per(cur)).take(per(cur) * 2).map { it.item }) }

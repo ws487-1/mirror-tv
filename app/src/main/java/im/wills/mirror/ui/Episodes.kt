@@ -195,6 +195,8 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         else ei.coerceIn(0, maxOf(0, episodes.size - 1))
     LaunchedEffect(cur, want, episodes.size) { if (want != null && episodes.isNotEmpty()) { ei = cur; wantN = null } }
     val ep = episodes.getOrNull(cur)
+    // the small stills around focus, decoded ahead so the background keeps up however fast the list moves
+    LaunchedEffect(episodes, cur / 8) { for (k in -10..12) episodes.getOrNull(cur + k)?.still?.let { Images.warmQuick(img(it)) } }
     val x = dd?.item ?: seed
 
     // Back from Sources (or the player): the still slides back into the list.
@@ -260,14 +262,10 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         val bg = img(ep?.still ?: x.backdrop ?: x.poster)
         val blur = ((30f - .5f) / .57735f).spx
         Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.1f; scaleY = 1.1f }) {
-            // An episode's still comes from the same request as its thumbnail in the list, so it's already in memory
-            // and swaps at once, however fast the list moves (the full-size decode used before couldn't keep up).
-            if (ep?.still != null) androidx.compose.animation.Crossfade(bg, Modifier.fillMaxSize(), tween<Float>(220, easing = CssEase), label = "epbg") { u ->
-                if (u != null) AsyncImage(
-                    model = Images.posterRequest(u, LW.spx.toInt(), LH.spx.toInt()), contentDescription = null,
-                    contentScale = ContentScale.Crop, colorFilter = dimBg, modifier = Modifier.fillMaxSize(),
-                )
-            } else Crossfade(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
+            // The focused episode's small still swaps in the very frame focus moves (outright while scrolling fast),
+            // so the background never trails the list (Will, round 13). Heavily blurred, the small file looks the same.
+            if (ep?.still != null) QuickArt(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
+            else Crossfade(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)))
 

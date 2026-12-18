@@ -230,7 +230,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         var trailerOn by remember { mutableStateOf(false) }
         val trailerActive = inRail && greet == GreetPhase.Done && nav.top === entry
         Box(content) {
-            ArtCard(shown, CARD_RECT, art, fullDelay = 180, fadeMs = 260, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
+            ArtCard(shown, CARD_RECT, art, fadeMs = 260, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
                 video = { TrailerLayer(shown, trailerActive, im.wills.mirror.data.Settings.trailerHome.value, onPlaying = { trailerOn = it }) })
         }
 

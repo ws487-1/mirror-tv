@@ -86,6 +86,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         Images.prefetch(it)
     }
     LaunchedEffect(tabId, page, items.size) {
+        items.drop(maxOf(0, (page - 1) * L_PER)).take(3 * L_PER).forEach { Images.warmQuick(img(it.backdrop)) }
         Tmdb.warmInfo(items.drop(page * L_PER).take(L_PER))
         Tmdb.warmInfo(items.drop(maxOf(0, (page - 1) * L_PER)).take(3 * L_PER))
     }
