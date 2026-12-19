@@ -137,6 +137,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 img(x.logo)?.let { u -> runCatching { Images.logo(u) } }
                 // not fetched ahead: let the expanding picture finish before the page builds, so it never stutters
                 if (nav.fly?.uid == entry.uid) withTimeoutOrNull(1500) { snapshotFlow { nav.fly?.uid != entry.uid }.first { it } }
+                // Will (round 16): the Trailer button only exists when there's a trailer, decided before the page shows
+                // and never changed afterwards. The YouTube key comes with the title's details (one request), so this
+                // costs no wait; a trailer whose streams were already found unplayable counts as none.
+                noTrailer = !im.wills.mirror.data.Trailers.playable(type, seed.id)
                 d = x
                 // explicit-title check on More like this after the page is up (it sits below the fold)
                 val fine = Tmdb.refineSimilar(x)
@@ -160,11 +164,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val cur0 = rows0(d).getOrElse(row) { "actions" }
     // the trailer's stream links are fetched as soon as the Trailer button gets focus, and forgotten when Details closes
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { im.wills.mirror.data.Trailers.forget(seed.type, seed.id) } }
-    LaunchedEffect(btn == 1 && cur0 == "actions", d != null) {
-        if (btn == 1 && cur0 == "actions" && d != null) {
+    LaunchedEffect(btn == 1 && !noTrailer && cur0 == "actions", d != null) {
+        if (btn == 1 && !noTrailer && cur0 == "actions" && d != null) {
             // "No trailer" only when TMDB really lists none; a lookup that merely failed (network, YouTube) is tried again
             im.wills.mirror.data.Trailers.candidates(seed.type, seed.id, if (im.wills.mirror.data.Settings.trailerQuality.value >= 2160) 2160 else 1080)
-            noTrailer = im.wills.mirror.data.Trailers.knownNone(seed.type, seed.id)
         }
     }
     LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating) }
@@ -194,7 +197,9 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         Library.resumeAt(showKey) > 0 -> ""
         else -> null
     }
-    val nBtns = (if (tv) 3 else 2) + 1 // Play, Trailer, (Episodes), Save
+    // Play, Trailer (only when there is one), Episodes (series), Save
+    val btnIds = buildList { add("play"); if (!noTrailer) add("trailer"); if (tv) add("episodes"); add("save") }
+    val nBtns = btnIds.size
     val rows = rows0(dd)
     val cur = rows.getOrElse(row) { "actions" }
     val page = when (cur) { "cast" -> 1; "more" -> 2; else -> 0 }
@@ -242,9 +247,9 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 Key.Down -> if (btn < nBtns - 1) btn++ else if (row < rows.size - 1) { row++; if (rows[row] == "cast") castCol = 0 }
                 Key.Up -> if (btn > 0) btn--
                 Key.Ok, Key.LongOk -> when {
-                    btn == 1 -> if (!noTrailer) { TrailerFullHandoff.wanted = dd.item.key; nav.push(Screen.TrailerFull(dd.item)) }
-                    tv && btn == 2 -> nav.push(Screen.Episodes(dd.item))
-                    btn == nBtns - 1 -> Library.toggleSaved(dd.item)
+                    btnIds[btn] == "trailer" -> { TrailerFullHandoff.wanted = dd.item.key; nav.push(Screen.TrailerFull(dd.item)) }
+                    btnIds[btn] == "episodes" -> nav.push(Screen.Episodes(dd.item))
+                    btnIds[btn] == "save" -> Library.toggleSaved(dd.item)
                     else -> {
                         // holding OK on Play always opens the source list (for "Play the first source")
                         val a = lastEp?.takeIf { !it.done }?.let { sourcesForLast(it) } ?: sourcesFor(if (tv) (upNext ?: firstEp) else null)
@@ -387,7 +392,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 Column(m, verticalArrangement = Arrangement.spacedBy(6.px)) {
                     val labels = buildList {
                         add(if (resumeLabel != null) "Resume" else if (dd != null && notOut(dd)) "Not out yet" else "Play")
-                        add(if (noTrailer) "No trailer" else "Trailer")
+                        if (!noTrailer) add("Trailer")
                         if (tv) add("Episodes")
                         add(if (saved) "In Library" else "Save")
                     }

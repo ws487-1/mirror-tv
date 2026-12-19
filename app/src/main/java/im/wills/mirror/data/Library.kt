@@ -42,7 +42,7 @@ object Library {
         val o = JSONObject(prefs.getString("lastEp", "{}")!!).optJSONObject(show) ?: return null
         LastEp(o.getInt("s"), o.getInt("e"), o.optString("n"), o.optString("still").ifEmpty { null }, o.optInt("rt"), o.optBoolean("f"))
     }.getOrNull()
-    fun saveLastEpisode(show: String, e: LastEp) {
+    @Synchronized fun saveLastEpisode(show: String, e: LastEp) {
         val o = runCatching { JSONObject(prefs.getString("lastEp", "{}")!!) }.getOrDefault(JSONObject())
         o.remove(show)
         o.put(show, JSONObject().put("s", e.season).put("e", e.episode).put("n", e.name).put("still", e.still ?: "").put("rt", e.runtime).put("f", e.done))
@@ -69,6 +69,13 @@ object Library {
     fun touchHistory(it: Item, show: String) {
         saveHistory(listOf(HistoryEntry(it, show, System.currentTimeMillis(), false)) + history().filter { h -> h.item.key != it.key })
     }
+    /** Adds titles to history with their own play times (the one-off sample data), keeping what's there; newest first. */
+    @Synchronized fun addHistory(l: List<HistoryEntry>) {
+        val have = history()
+        saveHistory((have + l.filter { n -> have.none { it.item.key == n.item.key } }).sortedByDescending { it.at })
+    }
+    fun flag(name: String) = prefs.getBoolean(name, false)
+    fun setFlag(name: String) = prefs.edit().putBoolean(name, true).apply()
     fun hideFromContinue(key: String) { saveHistory(history().map { if (it.item.key == key) HistoryEntry(it.item, it.show, it.at, true) else it }) }
 
     /** Settings > Data: forget all watch progress. */
@@ -98,7 +105,7 @@ object Library {
         Progress(o.optInt("p"), o.optInt("d"), o.optInt("w"), o.optLong("t"), o.optBoolean("f"))
     }.getOrNull()
 
-    fun saveProgress(key: String, p: Progress) {
+    @Synchronized fun saveProgress(key: String, p: Progress) {
         val o = runCatching { JSONObject(prefs.getString("progress", "{}")!!) }.getOrDefault(JSONObject())
         o.remove(key)
         o.put(key, JSONObject().put("p", p.pos).put("d", p.dur).put("w", p.played).put("t", p.at).put("f", p.done))

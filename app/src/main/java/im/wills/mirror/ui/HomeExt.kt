@@ -1,6 +1,7 @@
 package im.wills.mirror.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -471,30 +472,48 @@ private fun HomeExtLibrary(nav: Nav, entry: Entry, all: List<ExtRow>) {
             }
         }
         card?.let { LibFocusInfo(it.item, logos = false, entryArt = art) }
-        if (r != null && cards.isEmpty()) {
-            Column(Modifier.offset(L_EDGE.px, (L_TOP + 60).px)) {
-                T("Nothing here yet", 34f, weight = 300)
-                T("Anything you start watching shows up here, ready to resume. New episodes of your shows appear under it.", 24f, color = Ink45, modifier = Modifier.padding(top = 12.px))
-            }
-        } else if (wide) {
-            val pageX by animateFloatAsState(-page * (CW_COLS * (CW_W + L_GAP) + 120f), tween(RAIL_MS + 120, easing = RailEase), label = "cwp")
-            Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * (CW_H + 60f) + 48).px).graphicsLayer { clip = true }) {
-                Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
-                    for (pg in (page - 1)..(page + 1)) {
-                        if (pg < 0) continue
-                        for (j in 0 until CW_PER) {
-                            val n = pg * CW_PER + j
-                            val c = cards.getOrNull(n) ?: break
-                            val x = pg * (CW_COLS * (CW_W + L_GAP) + 120f) + (j % CW_COLS) * (CW_W + L_GAP)
-                            val y = (j / CW_COLS) * (CW_H + 64f)
-                            androidx.compose.runtime.key(c.item.key, n) { Box(Modifier.offset(x.px, y.px)) { WideCard(c, CW_W, CW_H, zone == "grid" && n == fi) } }
+        // round 16: changing section slides the old grid out and the new one in (up or down with the list), no hard cut
+        androidx.compose.animation.AnimatedContent(sec, Modifier.fillMaxSize(), transitionSpec = {
+            val d = if (targetState > initialState) 1 else -1
+            val shift = (36f * Canvas.pxPerUnit).toInt()
+            (androidx.compose.animation.fadeIn(tween(240, delayMillis = 70, easing = CssEase)) +
+                androidx.compose.animation.slideInVertically(tween(340, easing = RailEase)) { d * shift }) togetherWith
+                (androidx.compose.animation.fadeOut(tween(150, easing = CssEase)) +
+                    androidx.compose.animation.slideOutVertically(tween(340, easing = RailEase)) { -d * shift })
+        }, label = "sec") { s ->
+            Box(Modifier.fillMaxSize()) {
+            val r = all.getOrNull(s)
+            val wide = r != null && (r.id == "cw" || r.id == "up")
+            val cards = r?.cards ?: emptyList()
+            val fi = (r?.let { fis[it.id] } ?: 0).coerceIn(0, maxOf(0, cards.size - 1))
+            val page = fi / (if (wide) CW_PER else L_PER)
+            val zone = if (s == sec) zone else "sections"
+            if (r != null && cards.isEmpty()) {
+                Column(Modifier.offset(L_EDGE.px, (L_TOP + 60).px)) {
+                    T("Nothing here yet", 34f, weight = 300)
+                    T("Anything you start watching shows up here, ready to resume. New episodes of your shows appear under it.", 24f, color = Ink45, modifier = Modifier.padding(top = 12.px))
+                }
+            } else if (wide) {
+                val pageX by animateFloatAsState(-page * (CW_COLS * (CW_W + L_GAP) + 120f), tween(RAIL_MS + 120, easing = RailEase), label = "cwp")
+                Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * (CW_H + 60f) + 48).px).graphicsLayer { clip = true }) {
+                    Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
+                        for (pg in (page - 1)..(page + 1)) {
+                            if (pg < 0) continue
+                            for (j in 0 until CW_PER) {
+                                val n = pg * CW_PER + j
+                                val c = cards.getOrNull(n) ?: break
+                                val x = pg * (CW_COLS * (CW_W + L_GAP) + 120f) + (j % CW_COLS) * (CW_W + L_GAP)
+                                val y = (j / CW_COLS) * (CW_H + 64f)
+                                androidx.compose.runtime.key(c.item.key, n) { Box(Modifier.offset(x.px, y.px)) { WideCard(c, CW_W, CW_H, zone == "grid" && n == fi) } }
+                            }
                         }
                     }
                 }
+                val midY = L_TOP + CW_H + 30f
+                PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
+                PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * CW_PER < cards.size)
+            } else LibGrid(cards.map { it.item }, fi, lit = zone == "grid", more = r?.feed?.done == false)
             }
-            val midY = L_TOP + CW_H + 30f
-            PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
-            PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * CW_PER < cards.size)
-        } else LibGrid(cards.map { it.item }, fi, lit = zone == "grid", more = r?.feed?.done == false)
+        }
     }
 }

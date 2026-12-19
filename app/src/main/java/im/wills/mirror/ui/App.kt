@@ -65,7 +65,6 @@ fun MirrorRoot(nav: Nav) {
                             is Screen.Player -> PlayerScreen(nav, e, s.args)
                             is Screen.TrailerFull -> TrailerScreen(nav, e, s.item)
                             Screen.HomeExt -> HomeExtScreen(nav, e)
-                            is Screen.Genre -> GenreScreen(nav, e, s.name, s.tab)
                         }
                     }
                 }
@@ -74,6 +73,7 @@ fun MirrorRoot(nav: Nav) {
             nav.morph?.let { m -> key(m) { Morph(m) } }
             if (nav.curtain.value > 0f) Box(Modifier.fillMaxSize().zIndex(4000f).graphicsLayer { alpha = nav.curtain.value }.background(androidx.compose.ui.graphics.Color.Black))
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }
+            Box(Modifier.fillMaxSize().zIndex(5500f)) { UpdatePrompt(hidden = updatePromptHidden(nav) || im.wills.mirror.ui.Greeting.phase.value != GreetPhase.Done) }
             Box(Modifier.fillMaxSize().zIndex(6000f)) { ScreensaverLayer(playing = topE.screen is Screen.Player || topE.screen is Screen.TrailerFull) }
         }
     }

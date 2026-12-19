@@ -11,6 +11,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.ui.Images
+import kotlinx.coroutines.launch
 
 class MirrorApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -18,8 +19,10 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         Images.app = this
         im.wills.mirror.data.Settings.init(this)
         Library.init(this)
+        im.wills.mirror.data.OmdbStore.init(this)
         Sound.init(this)
         im.wills.mirror.data.Addons.init(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { im.wills.mirror.data.SampleWatch.seedOnce() }
     }
 
     override fun onTrimMemory(level: Int) {

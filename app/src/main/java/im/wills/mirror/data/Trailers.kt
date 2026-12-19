@@ -85,6 +85,19 @@ object Trailers {
     /** True only when TMDB answered and lists no YouTube trailer for the title (not when a lookup merely failed). */
     fun knownNone(type: String, id: Int) = keys["$type:$id"] == ""
 
+    /** The title's details brought its YouTube trailer key along (or none): kept so no separate lookup is needed. */
+    fun noteKey(type: String, id: Int, key: String?) { if (!keys.containsKey("$type:$id")) keys["$type:$id"] = key ?: "" }
+
+    /**
+     * Whether the Trailer button shows (round 16): TMDB lists a YouTube trailer, and its streams weren't already
+     * found unplayable. Asks the network only when the key isn't known yet (details normally bring it).
+     */
+    suspend fun playable(type: String, id: Int): Boolean {
+        val key = youtubeKey(type, id) ?: return false
+        val found = synchronized(sources) { sources.entries.filter { it.key.startsWith("$key:") }.map { it.value.second } }
+        return found.isEmpty() || found.any { it.isNotEmpty() }
+    }
+
     suspend fun candidates(type: String, id: Int, maxHeight: Int, refresh: Boolean = false): List<Source> {
         val key = youtubeKey(type, id)
         if (key == null) { note("$type:$id: TMDB lists no YouTube trailer"); return emptyList() }

@@ -54,7 +54,12 @@ class MainActivity : ComponentActivity() {
             override fun run() { val app = applicationContext; Thread { Updater.guardCache(app) }.start(); Handler(Looper.getMainLooper()).postDelayed(this, 3600_000L) }
         }
         if (!Updater.guardStarted) { Updater.guardStarted = true; guard.run() }
-        Handler(Looper.getMainLooper()).postDelayed({ Updater.check(this, manual = false) }, 4000)
+        // and again every 6 hours while it stays open (automatic downloads, or just the pop-up)
+        if (!updateLoop) {
+            updateLoop = true
+            val again = object : Runnable { override fun run() { Updater.check(applicationContext, manual = false); Handler(Looper.getMainLooper()).postDelayed(this, 6 * 3600_000L) } }
+            Handler(Looper.getMainLooper()).postDelayed(again, 4000)
+        }
     }
 
     /** The 1920x1080 canvas scaled to fit the screen (letterboxed if the shape differs). */
@@ -132,6 +137,16 @@ class MainActivity : ComponentActivity() {
     private fun send(n: Nav, k: Key) {
         // The launch greeting swallows keys; any key skips it.
         if (Greeting.phase.value != GreetPhase.Done) { Greeting.skip(); return }
+        // the update pop-up takes the keys while it shows (never over the player)
+        if (Updater.offer.value != null && !im.wills.mirror.ui.updatePromptHidden(n)) {
+            when (k) {
+                Key.Left, Key.Right -> { val c = if (k == Key.Left) 0 else 1; if (Updater.progress.value == null && Updater.choice.intValue != c) { Updater.choice.intValue = c; Sound.play() } }
+                Key.Ok -> { Sound.play(); if (Updater.choice.intValue == 0) Updater.accept(this) else Updater.later() }
+                Key.Back -> { Sound.play(); Updater.later() }
+                else -> {}
+            }
+            return
+        }
         var writes = 0
         val obs = Snapshot.registerGlobalWriteObserver { writes++ }
         val used = try { n.key(k) } finally { obs.dispose() }
@@ -139,5 +154,5 @@ class MainActivity : ComponentActivity() {
         if ((writes > 0 || k == Key.Back) && n.top.screen !is Screen.Player) Sound.play()
     }
 
-    companion object { const val LONG_OK_MS = 350L }
+    companion object { const val LONG_OK_MS = 350L; @Volatile var updateLoop = false }
 }

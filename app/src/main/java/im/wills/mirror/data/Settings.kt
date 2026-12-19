@@ -57,6 +57,8 @@ object Settings {
     val clock24 = p("clock24", true)
     /** Screensaver: minutes without a key before it starts (0 = off), seconds per picture, art, clock, titles. */
     val saverAfter = p("saverAfter", 5)
+    /** Download new builds by themselves (checked at launch and every 6 hours); the pop-up then only asks to install. */
+    val autoUpdate = p("autoUpdate", false)
     val saverEvery = p("saverEvery", 12)
     val saverArt = p("saverArt", "trending")
     val saverClock = p("saverClock", true)
@@ -98,8 +100,6 @@ object Settings {
     val devHomeExt = p("devHomeExt", "B")
     /** Round 14 A/B: "classic" or "resume" (home-8). */
     val devHome = p("devHome", "classic")
-    /** Round 14 A/B: genre page off, "1" (genre-1) or "3" (genre-3). */
-    val devGenres = p("devGenres", "1")
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")

@@ -232,6 +232,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             SRow("name", "Your name", "Used in the greeting.", Library.name.value, ok = { draft = Library.name.value; nk = 0; editing = true }),
         ),
         "About" to listOf(
+            choice("autoUpdate", "Download updates automatically", "Mirror looks for a new build when it opens and every 6 hours, downloads it in the background, then asks before installing.", Settings.autoUpdate, ON_OFF) { if (it == true) Updater.check(ctx, manual = false) },
             SRow("update", "Check for updates", "Mirror also checks by itself when it opens.", upd.ifEmpty { Updater.version }, ok = { Updater.check(ctx, manual = true) }),
             SRow("trailertest", "Trailer test", "Plays two known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
@@ -247,10 +248,6 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         variant("dvExtC", "Home extension: films as posters, shows as stills", "Round 11 mockup C. Continue watching mixes posters and episode stills.", Settings.devHomeExt, "C", "off"),
         variant("dvExtD", "Home extension: For you, built like Library", "Round 14 home-4 / home-5. Sections listed on the left, Library's grid; Continue watching as landscape stills.", Settings.devHomeExt, "D", "off"),
         variant("dvHome8", "Home: resume first", "Round 14 home-8. Home's row starts with what you're watching, then a divider, then the picks.", Settings.devHome, "resume", "classic"),
-        variant("dvG1", "Genre pages: two columns", "Round 14 genre-1, now the standard page. OK on a genre in Explore: Genres, then sub-genres under Movies / Series / All, and a 5-wide grid.", Settings.devGenres, "1", "1"),
-        variant("dvG2", "Genre pages: two columns with art", "Round 14 genre-2. The same columns with art and info over a smaller grid.", Settings.devGenres, "2", "1"),
-        variant("dvG3", "Genre pages: columns fold into Library", "Round 14 genre-3. Moving into the results turns the page into Library's layout; Left brings the columns back.", Settings.devGenres, "3", "1"),
-        variant("dvG4", "Genre pages: art wall", "Round 14 genre-4. A wall of genre tiles with their sub-genres; OK opens a genre's columns.", Settings.devGenres, "4", "1"),
         choice("devMode", "Developer settings", "Hide this section again (OK on Credits 7 times brings it back).", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) sec = 0 },
     ))
     val rows = sections[sec.coerceIn(0, sections.size - 1)].second

@@ -42,7 +42,7 @@ import im.wills.mirror.data.Item
  * grid that pages sideways.
  */
 @Composable
-fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boolean = false) {
+fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boolean = false, infoX: Float = L_INFO_X) {
     ArtCard(item, L_ART, entryArt, hideLogo = hideLogo, radius = 6f, showLogo = false, res = "w780")
     var info by remember(item.key) { mutableStateOf(Tmdb.peekInfo(item)) }
     LaunchedEffect(item.key) {
@@ -56,8 +56,8 @@ fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boole
     LaunchedEffect(item.key, logos) {
         if (logos && !logoDone) { logoPath = runCatching { Tmdb.logo(item.type, item.id) }.getOrNull(); logoDone = true }
     }
-    val colW = L_ART.x - L_GAP - L_INFO_X
-    Column(Modifier.offset(L_INFO_X.px, L_EDGE.px).width(colW.px)) {
+    val colW = L_ART.x - L_GAP - infoX
+    Column(Modifier.offset(infoX.px, L_EDGE.px).width(colW.px)) {
         Box(Modifier.height(L_LOGO_H.px).width(colW.px), contentAlignment = Alignment.BottomStart) {
             val lp = logoPath
             if (logos && lp != null) LateLogo(img(lp), show = true, instant = true, maxW = 520f, maxH = L_LOGO_H, shadowAlpha = 0f)

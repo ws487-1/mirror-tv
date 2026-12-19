@@ -1,5 +1,16 @@
 # Changelog
 
+## v35
+- Explore is now genre-12 (Will's pick, round 16): Genres on the left, All / Movies / Series over the sorts and sub-genres, the focused title's logo (or name), info and story beside its art, and a 6 x 2 grid of posters sized and spaced like Library. The grid never ends: Down past the second row slides the next 6 x 2 page up, already loaded and decoded. No page counter, no "Action / Kung fu" heading. A chevron under the posters shows while there's more. The art opens into Details with the usual expand, and closes back into it.
+- Lists move like a grid: Right from a genre lands on the sub-genre level with it (or the nearest), Left goes back the same way. Outlines and the chosen background change at once, without animation, so fast scrolling never loses them. Every genre's first list loads when Explore opens (its first art ready for the blurred background, which keeps the last art instead of going black), and every sub-genre of the genre you're on loads after a short pause.
+- The old Explore and genre pages are gone, with their Developer toggles.
+- Search: the keyboard is no longer hidden under the title info (the info moved right).
+- Ratings: OMDb's free key allows 1,000 calls a day. Once used up, its "limit reached" answer was taken as "no ratings" and kept for the whole session, so IMDb vanished; TMDB vanished where the list data had no score. Now OMDb errors are never kept (and OMDb is left alone for 30 minutes), successful ratings are stored on the box for 14 days, and TMDB's score comes from the title's own details.
+- Details: the Trailer button only exists when the title has a trailer that plays. It's decided before the page shows, so it never appears or disappears.
+- Sample watch history, once: 6 series and 6 films part-way through, 15 finished titles (your Library is untouched).
+- Settings > About > Download updates automatically (off by default): looks for a new build at launch and every 6 hours, downloads it in the background, then asks "ready to install". Without it, a pop-up offers "Download and install" (progress shown) or Later. Later waits until Mirror next opens. Never over the player.
+- Home extension (For you): changing section slides the old grid out and the new one in.
+
 ## v34
 - Genre pages are now standard: OK on any genre in Explore (All included) opens the two-columns page (genre-1): Genres, then sorts and sub-genres under Movies / Series / All, posters on the right. Developer settings can still switch to genre-2, 3 or 4.
 - Will's rule: no row or grid ever runs off the screen. The genre grid shows three whole rows of five and moves a whole row at a time; genre-2 shows two whole rows; the genre wall two rows of tiles; the Home extension's clip fits exactly the two rows on screen, so the next row never peeks in.

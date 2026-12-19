@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 ./gradlew --no-daemon -q :app:assembleRelease -PversionCode="$N" -PversionName="$N"
 mkdir -p updates
 cp app/build/outputs/apk/release/app-release.apk "updates/mirror-v$N.apk"
-printf '{"versionCode": %s, "versionName": "v%s", "apkUrl": "https://raw.githubusercontent.com/%s/main/updates/mirror-v%s.apk"}\n' "$N" "$N" "$REPO" "$N" > updates/version.json
+SIZE=$(stat -c %s "updates/mirror-v$N.apk")
+printf '{"versionCode": %s, "versionName": "v%s", "size": %s, "apkUrl": "https://raw.githubusercontent.com/%s/main/updates/mirror-v%s.apk"}\n' "$N" "$N" "$SIZE" "$REPO" "$N" > updates/version.json
 # keep the three newest APKs in the tree (older ones stay in git history)
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r rm -f

@@ -38,6 +38,9 @@ import kotlin.math.abs
 // Layout: two rows of eight large posters along the bottom with the same 72 px margin left, right and bottom and one
 // even gap between posters; "Library" and the All / Movies / Series tabs top left; the focused title's artwork top
 // right, ending one poster gap above the posters, with its details to the left of it.
+/** All / Movies / Series (Library's tabs; Explore uses the same ids). */
+val EXPLORE_TABS = listOf("all" to "All", "movie" to "Movies", "tv" to "Series")
+
 internal const val L_EDGE = 72f
 internal const val L_COLS = 8
 internal const val L_PER = 16

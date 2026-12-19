@@ -73,7 +73,8 @@ data class Details(
 )
 
 /** Rating texts ("7.8", "93%", "74", "7.6"); null where a source has none. */
-data class Ratings(val imdb: String? = null, val rt: String? = null, val mc: String? = null, val tmdb: String? = null)
+/** [ok] false: OMDb couldn't answer (daily limit, network); the result isn't kept, so the title is asked again later. */
+data class Ratings(val imdb: String? = null, val rt: String? = null, val mc: String? = null, val tmdb: String? = null, val ok: Boolean = true)
 
 data class Person(
     val id: Int, val name: String, val bio: String, val born: String, val died: String, val place: String,
@@ -262,8 +263,19 @@ object Tmdb {
 
     suspend fun details(type: String, id: Int): Details {
         detailsCache["$type:$id"]?.let { return it }
-        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids" else "credits,images,recommendations,similar,content_ratings,external_ids"
-        val d = get("/$type/$id", mapOf("append_to_response" to append, "include_image_language" to "en,null"))
+        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids,videos" else "credits,images,recommendations,similar,content_ratings,external_ids,videos"
+        val d = get("/$type/$id", mapOf("append_to_response" to append, "include_image_language" to "en,null", "include_video_language" to "en,null"))
+        // the trailer key rides along with the details, so Details knows at once whether to show its Trailer button
+        run {
+            val vids = ArrayList<JSONObject>()
+            d.optJSONObject("videos")?.optJSONArray("results")?.forEachObj { if (it.optString("site") == "YouTube" && it.optString("key").isNotEmpty()) vids += it }
+            val best = vids.sortedWith(compareBy(
+                { if (it.optString("type") == "Trailer") 0 else if (it.optString("type") == "Teaser") 1 else 2 },
+                { if (it.optBoolean("official")) 0 else 1 },
+                { -(it.optInt("size")) },
+            )).firstOrNull { it.optString("type") in setOf("Trailer", "Teaser") }
+            if (d.has("videos")) Trailers.noteKey(type, id, best?.optString("key"))
+        }
         val base = normalize(d, type)
         val gs = ArrayList<String>(); val gids = ArrayList<Int>()
         d.optJSONArray("genres")?.forEachObj { gs += it.optString("name"); gids += it.getInt("id") }
@@ -414,69 +426,7 @@ object Tmdb {
     }
 
 
-    // ---------- Explore (round 4): one list of sections for All / Movies / Series ----------
-    /** isList: a list (Popular, Trending...), shown on the row above the genres. */
-    class Section(val name: String, val movie: RowDef?, val tv: RowDef?, val isList: Boolean = false) {
-        fun defs(tab: String) = when (tab) { "movie" -> listOfNotNull(movie); "tv" -> listOfNotNull(tv); else -> listOfNotNull(movie, tv) }
-    }
-
-    private val EXPLORE_GENRES = listOf(
-        "Action" to (28 to 10759), "Adventure" to (12 to 10759), "Animation" to (16 to 16), "Comedy" to (35 to 35),
-        "Crime" to (80 to 80), "Documentary" to (99 to 99), "Drama" to (18 to 18), "Family" to (10751 to 10751),
-        "Fantasy" to (14 to 10765), "Horror" to (27 to null), "Mystery" to (9648 to 9648), "Romance" to (10749 to null),
-        "Sci-Fi" to (878 to 10765), "Thriller" to (53 to null), "War" to (10752 to 10768), "Western" to (37 to 37),
-    )
-
-    /** A genre on Explore's genre row: its TMDB ids for films and series (null: TMDB has no series genre for it). */
-    class Genre(val name: String, val movie: Int, val tv: Int?)
-    val exploreGenres: List<Genre> = EXPLORE_GENRES.map { (n, ids) -> Genre(n, ids.first, ids.second) }
-    fun genresFor(tab: String) = if (tab == "tv") exploreGenres.filter { it.tv != null } else exploreGenres
-
-    /** The lists row (Popular, Trending...); every list combines with any genre. */
-    val exploreLists: List<Section> by lazy {
-        val us = mapOf("region" to "US")
-        val today = java.time.LocalDate.now().toString()
-        listOf(
-            Section("Popular", RowDef("popular", "Popular", "/movie/popular", "movie", us), RowDef("popular", "Popular", "/tv/popular", "tv"), true),
-            Section("Trending", RowDef("trending", "Trending", "/trending/movie/week", "movie"), RowDef("trending", "Trending", "/trending/tv/week", "tv"), true),
-            Section("Now playing", RowDef("now", "Now playing", "/movie/now_playing", "movie", us), RowDef("onair", "On the air", "/tv/on_the_air", "tv"), true),
-            Section("Top rated", RowDef("top", "Top rated", "/movie/top_rated", "movie", us), RowDef("top", "Top rated", "/tv/top_rated", "tv"), true),
-            Section("Upcoming", RowDef("upcoming", "Upcoming", "/movie/upcoming", "movie", us), null, true),
-            Section("New releases",
-                RowDef("new", "New releases", "/discover/movie", "movie", mapOf("sort_by" to "primary_release_date.desc", "primary_release_date.lte" to today, "vote_count.gte" to "25", "region" to "US")),
-                RowDef("new", "New releases", "/discover/tv", "tv", mapOf("sort_by" to "first_air_date.desc", "first_air_date.lte" to today, "vote_count.gte" to "15")), true),
-            Section("Hidden gems",
-                RowDef("gems", "Hidden gems", "/discover/movie", "movie", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.4", "vote_count.gte" to "150", "vote_count.lte" to "1500")),
-                RowDef("gems", "Hidden gems", "/discover/tv", "tv", mapOf("sort_by" to "vote_average.desc", "vote_average.gte" to "7.6", "vote_count.gte" to "80", "vote_count.lte" to "800")), true),
-        )
-    }
-
-    /**
-     * A list narrowed to a genre. TMDB's list endpoints (popular, trending, now playing...) can't filter by genre, so
-     * those become /discover queries that match them: same sort, same date window, plus the genre.
-     */
-    private fun withGenre(d: RowDef, g: Genre): RowDef? {
-        val gid = (if (d.type == "movie") g.movie else g.tv) ?: return null
-        val now = java.time.LocalDate.now()
-        val movie = d.type == "movie"
-        val path = if (movie) "/discover/movie" else "/discover/tv"
-        val p: Map<String, String> = when (d.id) {
-            "popular" -> if (movie) mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "50") else mapOf("sort_by" to "popularity.desc", "vote_count.gte" to "30")
-            // trending this week: the most popular of recent releases (films out in the last 4 months, series with an episode this month)
-            "trending" -> if (movie) mapOf("sort_by" to "popularity.desc", "primary_release_date.gte" to now.minusDays(120).toString(), "primary_release_date.lte" to now.toString())
-                else mapOf("sort_by" to "popularity.desc", "air_date.gte" to now.minusDays(30).toString(), "air_date.lte" to now.toString())
-            "now" -> mapOf("sort_by" to "popularity.desc", "with_release_type" to "2|3", "release_date.gte" to now.minusDays(42).toString(), "release_date.lte" to now.toString(), "region" to "US")
-            "onair" -> mapOf("sort_by" to "popularity.desc", "air_date.gte" to now.toString(), "air_date.lte" to now.plusDays(7).toString())
-            "top" -> if (movie) mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "300") else mapOf("sort_by" to "vote_average.desc", "vote_count.gte" to "200")
-            "upcoming" -> mapOf("sort_by" to "popularity.desc", "with_release_type" to "2|3", "release_date.gte" to now.plusDays(1).toString(), "region" to "US")
-            else -> d.params // already a /discover query
-        }
-        return RowDef(d.id, d.title, path, d.type, p + ("with_genres" to "$gid"))
-    }
-
-    fun exploreDefs(list: Section, genre: Genre?, tab: String): List<RowDef> =
-        list.defs(tab).mapNotNull { if (genre == null) it else withGenre(it, genre) }
-
+    // ---------- Explore (round 16): genre and sub-genre lists, see Genres.kt ----------
     /** One TMDB page of a list (and genre); All interleaves the movie and series pages (by popularity, like Home). */
     suspend fun explorePage(defs: List<RowDef>, page: Int): RowPage = coroutineScope {
         if (defs.isEmpty()) return@coroutineScope RowPage(emptyList(), page, 0)
@@ -504,10 +454,12 @@ object Tmdb {
     suspend fun info(it: Item): Info {
         peekInfo(it)?.let { return it }
         val dt = runCatching { details(it.type, it.id) }.getOrNull()
-        val r = if (dt != null) ratings(dt.imdbId, it.rating) else null
+        // TMDB's score from the title's own page when the list didn't carry one (Library and history items, new titles)
+        val vote = dt?.item?.rating?.takeIf { v -> v > 0 } ?: it.rating
+        val r = if (dt != null) ratings(dt.imdbId, vote) else null
         val runtime = dt?.runtime?.takeIf { r2 -> r2 > 0 }?.let { m -> if (m >= 60) ("${m / 60}h " + (if (m % 60 != 0) "${m % 60}m" else "")).trim() else "${m}m" }
         val inf = Info(listOfNotNull(it.year.ifEmpty { null }, runtime, dt?.cert?.ifEmpty { null }), r)
-        if (dt != null) synchronized(infoCache) { infoCache[it.key] = inf }
+        if (dt != null && r?.ok != false) synchronized(infoCache) { infoCache[it.key] = inf }
         return inf
     }
 
@@ -755,16 +707,30 @@ object Tmdb {
     private val ratingCache = ConcurrentHashMap<String, Ratings>()
     private fun tmdbText(vote: Double) = if (vote > 0) String.format(java.util.Locale.US, "%.1f", vote) else null
     fun peekRatings(imdbId: String?, vote: Double = 0.0): Ratings? =
-        (imdbId?.let { ratingCache[it] } ?: if (imdbId.isNullOrEmpty()) Ratings() else null)?.copy(tmdb = tmdbText(vote))
+        (imdbId?.let { ratingCache[it] ?: OmdbStore.get(it)?.also { r -> ratingCache[it] = r } } ?: if (imdbId.isNullOrEmpty()) Ratings() else null)?.copy(tmdb = tmdbText(vote))
+
+    /**
+     * Why IMDb (or TMDB) chips went missing (round 16): OMDb's free key allows 1,000 calls a day, and Mirror warms a
+     * whole page of info lines at a time, so the limit ran out mid-day. OMDb then answers "Request limit reached!",
+     * which was read as "no ratings", and that empty answer was kept for the whole session, so those titles never got
+     * their IMDb chip. Now OMDb answers are kept on the box for 14 days (most titles cost one call a fortnight), a
+     * refusal is never kept, and after one Mirror waits 30 minutes before asking OMDb again.
+     */
+    @Volatile private var omdbPauseUntil = 0L
 
     /** Every rating for a title. One OMDb call (cached) covers IMDb, Rotten Tomatoes and Metacritic; TMDB comes from [vote]. */
     suspend fun ratings(imdbId: String?, vote: Double = 0.0): Ratings {
         peekRatings(imdbId, vote)?.let { return it }
+        if (System.currentTimeMillis() < omdbPauseUntil) return Ratings(tmdb = tmdbText(vote), ok = false)
         val r = withContext(Dispatchers.IO) {
             try {
                 val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId).addQueryParameter("apikey", OMDB_KEY).build()
                 http.newCall(Request.Builder().url(url).build()).execute().use { res ->
                     val o = JSONObject(res.body.string())
+                    if (!res.isSuccessful || o.optString("Response") == "False" && o.optString("Error").contains("limit", true) || o.has("Error") && o.optString("Error").contains("key", true)) {
+                        omdbPauseUntil = System.currentTimeMillis() + 30 * 60_000L
+                        return@use Ratings(ok = false)
+                    }
                     fun na(v: String?) = v?.takeIf { it.isNotBlank() && it != "N/A" }
                     var rt: String? = null; var mc: String? = null
                     o.optJSONArray("Ratings")?.forEachObj { x ->
@@ -774,9 +740,9 @@ object Tmdb {
                         }
                     }
                     if (mc == null) mc = na(o.optStr("Metascore"))
-                    Ratings(imdb = na(o.optStr("imdbRating")), rt = rt, mc = mc).also { if (ratingCache.size > 400) ratingCache.clear(); ratingCache[imdbId!!] = it }
+                    Ratings(imdb = na(o.optStr("imdbRating")), rt = rt, mc = mc).also { if (ratingCache.size > 400) ratingCache.clear(); ratingCache[imdbId!!] = it; OmdbStore.put(imdbId, it) }
                 }
-            } catch (e: Exception) { Ratings() }
+            } catch (e: Exception) { Ratings(ok = false) }
         }
         return r.copy(tmdb = tmdbText(vote))
     }
@@ -815,3 +781,23 @@ inline fun JSONArray.forEachObj(f: (JSONObject) -> Unit) { for (i in 0 until len
 inline fun JSONArray.findObj(f: (JSONObject) -> Boolean): JSONObject? { for (i in 0 until length()) { val o = optJSONObject(i) ?: continue; if (f(o)) return o }; return null }
 fun JSONArray.ints(): List<Int> = (0 until length()).map { optInt(it) }
 
+
+
+/** OMDb answers kept on the box (14 days, up to 3,000 titles), so the free key's 1,000 calls a day go a long way. */
+object OmdbStore {
+    private var prefs: android.content.SharedPreferences? = null
+    private const val TTL = 14L * 24 * 3600_000L
+    fun init(ctx: android.content.Context) { prefs = ctx.getSharedPreferences("omdb", android.content.Context.MODE_PRIVATE) }
+    fun get(id: String): Ratings? {
+        val v = prefs?.getString(id, null) ?: return null
+        val p = v.split('|')
+        if (p.size < 4 || System.currentTimeMillis() - (p[0].toLongOrNull() ?: 0L) > TTL) return null
+        fun f(x: String) = x.ifEmpty { null }
+        return Ratings(imdb = f(p[1]), rt = f(p[2]), mc = f(p[3]))
+    }
+    fun put(id: String, r: Ratings) {
+        val pr = prefs ?: return
+        if (pr.all.size > 3000) pr.edit().clear().apply()
+        pr.edit().putString(id, "${System.currentTimeMillis()}|${r.imdb ?: ""}|${r.rt ?: ""}|${r.mc ?: ""}").apply()
+    }
+}

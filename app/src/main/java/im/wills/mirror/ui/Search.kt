@@ -62,6 +62,7 @@ private val ROW2 = "nopqrstuvwxyz".map { it.toString() }
 private val DIG1 = "1234567890-'&".map { it.toString() }
 private val DIG2 = ".,:!?()/+#@*%".map { it.toString() }
 private val WORDS = listOf("space", "delete", "123", "clear")
+private const val SEARCH_INFO_X = 760f
 private val FILTERS = listOf("all" to "All", "movie" to "Movies", "tv" to "Series", "person" to "People")
 
 /** Typing through the TV's own keyboard: while it is up, keys go to Android instead of the app's remote handling. */
@@ -204,7 +205,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
         BlurBackdrop(img(focused?.backdrop))
 
         // the query where Library's title is, then the keys (or, in the results, the filters and the count)
-        Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((L_INFO_X - L_EDGE - 40f).px)) {
+        // search-1: the keys need 13 across, so the result's info starts further right than Library's (x 760)
+        Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((SEARCH_INFO_X - L_EDGE - 30f).px)) {
             val fieldOn = zone == "field"
             Row(Modifier.height(90.px), verticalAlignment = Alignment.CenterVertically) {
                 if (q.isEmpty()) {
@@ -259,14 +261,14 @@ fun SearchScreen(nav: Nav, entry: Entry) {
             modifier = Modifier.size(1.dp).graphicsLayer { alpha = 0f }.focusRequester(focus),
         )
 
-        if (focused != null) LibFocusInfo(focused, logos = Settings.logosSearch.value, entryArt = art, hideLogo = nav.logoHeld(entry))
+        if (focused != null) LibFocusInfo(focused, logos = Settings.logosSearch.value, entryArt = art, hideLogo = nav.logoHeld(entry), infoX = SEARCH_INFO_X)
         else {
             val msg = when {
                 feed.failed -> "Search is unavailable right now"
                 qLive.isNotEmpty() && feed.done && !feed.loading -> "No results for “$qLive”"
                 else -> null
             }
-            if (msg != null) T(msg, 34f, weight = 300, modifier = Modifier.offset(L_INFO_X.px, (L_EDGE + 40f).px))
+            if (msg != null) T(msg, 34f, weight = 300, modifier = Modifier.offset(SEARCH_INFO_X.px, (L_EDGE + 40f).px))
         }
 
         LibGrid(shown, fi, lit = zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })

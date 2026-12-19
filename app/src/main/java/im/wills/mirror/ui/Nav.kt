@@ -103,8 +103,6 @@ sealed class Screen {
     data class TrailerFull(val item: Item) : Screen()
     /** Home's extension page (Down from Home's posters). */
     data object HomeExt : Screen()
-    /** Genre pages (round 14, Developer settings): opened from Explore's genre row. */
-    data class Genre(val name: String?, val tab: String) : Screen()
 }
 
 class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)

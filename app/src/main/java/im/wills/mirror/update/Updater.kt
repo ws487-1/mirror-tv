@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.compose.runtime.mutableStateOf
 import im.wills.mirror.BuildConfig
 import im.wills.mirror.data.Tmdb
+import im.wills.mirror.data.Settings as MSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,7 +43,8 @@ object Updater {
      * they piled up in the cache (most of the 400+ MB). On every launch, and before each download, all are removed.
      */
     fun cleanUp(ctx: Context) {
-        runCatching { File(ctx.applicationContext.cacheDir, "updates").listFiles()?.forEach { it.delete() } }
+        val keep = keepApk.takeIf { offer.value?.ready != null }
+        runCatching { File(ctx.applicationContext.cacheDir, "updates").listFiles()?.forEach { if (it.name != keep) it.delete() } }
     }
 
     /**
@@ -56,12 +58,41 @@ object Updater {
         if (running) return // an update may be downloading
         cleanUp(ctx)
         runCatching {
-            val other = ctx.applicationContext.cacheDir.walkTopDown().filter { it.isFile && !it.path.contains("/img/") }.sortedBy { it.lastModified() }.toMutableList()
+            val other = ctx.applicationContext.cacheDir.walkTopDown().filter { it.isFile && !it.path.contains("/img/") && !it.path.contains("/updates/") }.sortedBy { it.lastModified() }.toMutableList()
             var total = other.sumOf { it.length() }
             while (total > 40L * 1024 * 1024 && other.isNotEmpty()) { val f = other.removeAt(0); total -= f.length(); f.delete() }
         }
     }
 
+    /**
+     * A newer build found by the background check, shown as the update pop-up (outside the player). [ready] is the
+     * downloaded APK when "Download updates automatically" is on; otherwise OK downloads it, then installs at once.
+     */
+    class Offer(val code: Int, val apkUrl: String, val sizeMb: Int, val ready: File?)
+    val offer = mutableStateOf<Offer?>(null)
+    /** The pop-up's focused button: 0 = install / download, 1 = Later. */
+    val choice = androidx.compose.runtime.mutableIntStateOf(0)
+    /** Download progress inside the pop-up (null = not downloading). */
+    val progress = mutableStateOf<Int?>(null)
+    /** "Later" hides that build's pop-up until Mirror next opens. */
+    @Volatile private var laterCode = 0
+    @Volatile private var keepApk: String? = null
+
+    private suspend fun latest(): JSONObject = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(VERSION_URL).cacheControl(CacheControl.FORCE_NETWORK).build()
+        Tmdb.http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw RuntimeException("HTTP ${r.code}")
+            JSONObject(r.body.string())
+        }
+    }
+
+    private fun apkFile(app: Context, code: Int) = File(app.cacheDir, "updates").apply { mkdirs() }.let { File(it, "mirror-v$code.apk") }
+
+    /**
+     * [manual] (Settings > Check for updates): downloads and installs straight away. Otherwise (launch, every 6 hours,
+     * turning automatic downloads on): with automatic downloads it downloads quietly first; either way it then shows
+     * the pop-up, unless that build was put off with Later.
+     */
     fun check(ctx: Context, manual: Boolean) {
         if (running) return
         running = true
@@ -69,37 +100,81 @@ object Updater {
         scope.launch {
             try {
                 if (manual) status.value = "Checking"
-                val info = withContext(Dispatchers.IO) {
-                    val req = Request.Builder().url(VERSION_URL).cacheControl(CacheControl.FORCE_NETWORK).build()
-                    Tmdb.http.newCall(req).execute().use { r ->
-                        if (!r.isSuccessful) throw RuntimeException("HTTP ${r.code}")
-                        JSONObject(r.body.string())
-                    }
-                }
+                val info = latest()
                 val code = info.getInt("versionCode")
                 if (code <= BuildConfig.VERSION_CODE) {
                     if (manual) { status.value = "Up to date"; delay(2500); status.value = "" }
                     return@launch
                 }
-                if (!app.packageManager.canRequestPackageInstalls()) {
-                    // Android asks once for permission to install updates from Mirror.
-                    status.value = "Allow installs, then try again"
-                    val i = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { app.startActivity(i) }
+                val url = info.getString("apkUrl")
+                val mb = (info.optLong("size", 49L shl 20) shr 20).toInt()
+                if (manual) {
+                    offer.value = null
+                    if (!installAllowed(app)) return@launch
+                    status.value = "Downloading v$code"
+                    val apk = fetch(app, code, url) { p -> status.value = "Downloading v$code  $p%" }
+                    status.value = "Installing v$code"
+                    withContext(Dispatchers.IO) { install(app, apk) }
                     return@launch
                 }
-                status.value = "Downloading v$code"
-                cleanUp(app)
-                val apk = File(app.cacheDir, "updates").apply { mkdirs() }.let { File(it, "mirror-v$code.apk") }
-                withContext(Dispatchers.IO) { download(info.getString("apkUrl"), apk) { p -> status.value = "Downloading v$code  $p%" } }
-                status.value = "Installing v$code"
-                withContext(Dispatchers.IO) { install(app, apk) }
+                if (code == laterCode || offer.value?.let { it.code == code && (it.ready != null || !MSettings.autoUpdate.value) } == true) return@launch
+                val ready = if (MSettings.autoUpdate.value) fetch(app, code, url) {} else null
+                choice.intValue = 0
+                offer.value = Offer(code, url, mb, ready)
             } catch (e: Exception) {
                 if (manual) { status.value = "Can't check right now"; delay(3000); status.value = "" }
             } finally {
                 running = false
             }
         }
+    }
+
+    private suspend fun fetch(app: Context, code: Int, url: String, progress: (Int) -> Unit): File {
+        val apk = apkFile(app, code)
+        keepApk = apk.name
+        if (apk.exists() && apk.length() > 0) return apk
+        cleanUp(app)
+        withContext(Dispatchers.IO) { download(url, apk, progress) }
+        return apk
+    }
+
+    private fun installAllowed(app: Context): Boolean {
+        if (app.packageManager.canRequestPackageInstalls()) return true
+        // Android asks once for permission to install updates from Mirror.
+        status.value = "Allow installs, then try again"
+        val i = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { app.startActivity(i) }
+        return false
+    }
+
+    /** The pop-up's main button: install the downloaded build, or download it (progress in the pop-up) and install. */
+    fun accept(ctx: Context) {
+        val o = offer.value ?: return
+        if (progress.value != null || running) return
+        val app = ctx.applicationContext
+        if (!installAllowed(app)) return
+        running = true
+        scope.launch {
+            try {
+                val apk = o.ready?.takeIf { it.exists() } ?: run {
+                    progress.value = 0
+                    fetch(app, o.code, o.apkUrl) { p -> progress.value = p }
+                }
+                progress.value = 100
+                withContext(Dispatchers.IO) { install(app, apk) }
+            } catch (e: Exception) {
+                status.value = "Update didn't download"
+            } finally {
+                progress.value = null
+                offer.value = null
+                running = false
+            }
+        }
+    }
+
+    fun later() {
+        offer.value?.let { laterCode = it.code }
+        if (progress.value == null) offer.value = null
     }
 
     private fun download(url: String, to: File, progress: (Int) -> Unit) {
