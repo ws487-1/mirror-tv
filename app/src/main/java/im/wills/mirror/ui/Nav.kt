@@ -82,9 +82,13 @@ class SourcesArgs(
     val alts: List<im.wills.mirror.data.Stream> = emptyList(),
     /** The title itself (for watch history: Home's Continue watching). */
     val item: Item? = null,
+    /** Player: start here (seconds) instead of the saved resume point; -1 = resume as usual. Streams panel switches. */
+    val startAt: Int = -1,
+    /** Sources: the player's next / previous episode. Plays the first source straight away, from this addon if it has one. */
+    val binge: String? = null,
 ) {
-    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList()) =
-        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item)
+    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList(), startAt: Int = -1) =
+        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item, startAt)
     fun manual() = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, true, alts, item)
 }
 

@@ -117,13 +117,18 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var autoDone by remember { mutableStateOf(false) }
     /** Nothing playable turned up: the list shows after all, so you can see why. */
     var autoFailed by remember { mutableStateOf(false) }
-    val auto = real && Settings.autoSource.value && !args.manual
+    val auto = real && (Settings.autoSource.value || args.binge != null) && !args.manual
     LaunchedEffect(auto, round) {
         if (!auto || autoDone) return@LaunchedEffect
         val t0 = System.currentTimeMillis()
         while (true) {
             val ok = streams.filter { it.playable }
-            if (ok.isNotEmpty() && (pending == 0 || System.currentTimeMillis() - t0 > 8000)) { autoDone = true; play(ok[0], ok.drop(1)); break }
+            if (ok.isNotEmpty() && (pending == 0 || System.currentTimeMillis() - t0 > 8000)) {
+                autoDone = true
+                // next / previous episode from the player: the same addon as the episode before, when it has one
+                val first = ok.firstOrNull { it.addon == args.binge } ?: ok[0]
+                play(first, ok.filter { it !== first }); break
+            }
             if (pending == 0 && ok.isEmpty()) { autoFailed = true; break }
             kotlinx.coroutines.delay(100)
         }

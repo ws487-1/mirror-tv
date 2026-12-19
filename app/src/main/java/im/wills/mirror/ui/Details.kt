@@ -157,7 +157,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     LaunchedEffect(row, castCol, d) {
         val dd0 = d ?: return@LaunchedEffect
         if (rows0(dd0).getOrNull(row) != "cast") return@LaunchedEffect
-        val c = dd0.cast.getOrNull(castCol) ?: return@LaunchedEffect
+        val c = (dd0.leads + dd0.cast).getOrNull(castCol) ?: return@LaunchedEffect
         delay(250)
         Images.prefetchPerson(c.id, img(c.photo))
     }
@@ -264,10 +264,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             Key.Up -> row = (row - 1).coerceAtLeast(0)
             Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
             Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
-            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(similar.size - 1)
+            Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.leads.size + dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(similar.size - 1)
             // a held OK counts as OK here (only Play treats a hold differently)
             Key.Ok, Key.LongOk -> if (cur == "cast") {
-                dd.cast.getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
+                (dd.leads + dd.cast).getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
             } else similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
             else -> {}
         }
@@ -429,24 +429,31 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         T("Cast & details", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
                         T(x.title, 56f, weight = 400, lineHeight = 1.1f, modifier = Modifier.padding(vertical = 14.px))
                         T(meta.joinToString(" · ") + (if (genres.isNotEmpty()) " · $genres" else ""), 24f, color = Ink60)
-                        T("Cast", 24f, weight = 400, modifier = Modifier.padding(top = 54.px, bottom = 12.px))
-                        if (dd.cast.isEmpty()) Box(Modifier.height(330.px).padding(top = 8.px)) {
+                        // Will (round 17, mockup crew-B): the director(s) (a series' creators) lead the row, then a thin line, then the cast
+                        val people = dd.leads + dd.cast
+                        val nl = dd.leads.size
+                        T(if (nl > 0 && dd.cast.isNotEmpty()) "Cast & crew" else if (nl > 0) "Crew" else "Cast", 24f, weight = 400, modifier = Modifier.padding(top = 54.px, bottom = 12.px))
+                        if (people.isEmpty()) Box(Modifier.height(330.px).padding(top = 8.px)) {
                             T("Cast information isn't available for this title.", 24f, weight = 300, color = Ink45)
                         } else Box {
                             Rail(
-                            count = dd.cast.size, step = 200f, focus = castCol, per = CAST_PER, width = 1180f, height = 282f, pad = 24f,
+                            count = people.size, step = 200f, focus = castCol, per = CAST_PER, width = 1180f, height = 282f, pad = 24f,
                             // room around the photos for the grown, outlined focus (it was clipped at the top)
                             modifier = Modifier.offset((-24).px, (-12).px),
                         ) { i ->
-                            val c = dd.cast[i]
-                            CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = cur == "cast" && i == castCol)
+                            val c = people[i]
+                            Box {
+                                CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = cur == "cast" && i == castCol)
+                                if (i == nl && nl > 0) Box(Modifier.offset((-20).px, 27.px).size(1.5f.px, 110.px).background(Color.White.copy(.18f)))
+                            }
                         }
                             PageArrow(-42f, 94f, left = true, on = castCol >= CAST_PER)
-                            PageArrow(1180f + 14f, 94f, left = false, on = (castCol / CAST_PER + 1) * CAST_PER < dd.cast.size)
+                            PageArrow(1180f + 14f, 94f, left = false, on = (castCol / CAST_PER + 1) * CAST_PER < people.size)
                         }
                         T("Details", 24f, weight = 400, modifier = Modifier.padding(top = 2.px, bottom = 24.px))
                         val facts = listOf(
-                            (if (tv) "Created by" else "Directed by") to dd.directors.joinToString(", "),
+                            // directors (creators) are in the row above now; Details keeps the director only when there's no photo row
+                            *(if (dd.leads.isEmpty()) arrayOf((if (tv) "Created by" else "Directed by") to dd.directors.joinToString(", ")) else emptyArray()),
                             "Written by" to dd.writers.joinToString(", "),
                             "Genres" to genres,
                             (if (tv) "Episodes run" else "Runtime") to runtimeText(dd.runtime),

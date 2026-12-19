@@ -58,7 +58,7 @@ private val NEXT_AFTER = listOf(0 to "Off") + (5..60 step 5).map { it to if (it 
 private val PLAYERS = listOf("exo" to "ExoPlayer", "vlc" to "libVLC", "external" to "External")
 private val TRAILER_START = listOf(-1 to "Off", 0 to "Instant") + (1..30).map { it to "After $it s" }
 private val SOUNDS = listOf("normal" to "Normal", "quiet" to "Quiet", "off" to "Off")
-private val SUBS = listOf(0 to "Small", 1 to "Medium", 2 to "Large")
+private val SUBS = listOf(0 to "Small", 1 to "Medium", 2 to "Large", 3 to "Largest")
 
 /** A row: a choice (Left/Right or OK steps through [options]) or an action (OK). */
 private class SRow(
@@ -112,6 +112,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var cacheMb by remember { mutableIntStateOf(-1) }
     var menu by remember { mutableStateOf<Menu?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var crashLines by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
     var devTaps by remember { mutableIntStateOf(0) }
@@ -184,7 +185,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("skipSegments", "Skip intros and recaps", "Uses IntroDB's community timings, where a title has them.", Settings.skipSegments, listOf("button" to "Show a button", "auto" to "Automatically", "off" to "Off")))
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
-            add(choice("subSize", "Subtitle size", "", Settings.subSize, SUBS))
+            add(choice("subSize", "Subtitle size", "Also in the player's Subtitles panel, with position and background.", Settings.subSize, SUBS))
+            add(choice("audioOut", "Audio output", "Passthrough sends Dolby and DTS to the TV as they are. Decode on the box turns them into plain sound first, which can cure a soundbar's lag. Also in the player's Audio panel.", Settings.audioOut, listOf("passthrough" to "Passthrough", "decode" to "Decode on the box")))
+            add(choice("autoNextEp", "Up next", "In an episode's credits, the next episode starts after a 10 second countdown.", Settings.autoNextEp, listOf(true to "Plays by itself", false to "Wait for me")))
         },
         "Trailers" to listOf(
             choice("trailerHome", "On Home", "Plays in the artwork while focus rests on a poster.", Settings.trailerHome, TRAILER_START),
@@ -234,6 +237,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         "About" to listOf(
             choice("autoUpdate", "Download updates automatically", "Mirror looks for a new build when it opens and every 6 hours, downloads it in the background, then asks before installing.", Settings.autoUpdate, ON_OFF) { if (it == true) Updater.check(ctx, manual = false) },
             SRow("update", "Check for updates", "Mirror also checks by itself when it opens.", upd.ifEmpty { Updater.version }, ok = { Updater.check(ctx, manual = true) }),
+            SRow("crashes", "Crash report", "Why Mirror last closed, according to Android (a crash, running out of memory...), and what the player was doing then. Take a photo and send it over.", "", ok = {
+                crashLines = runCatching { im.wills.mirror.data.Crashes.report(ctx) }.getOrElse { listOf("Couldn't read the report: ${it.message}") }
+            }),
             SRow("trailertest", "Trailer test", "Plays two known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
@@ -276,6 +282,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             return@handler true
         }
         if (testing) { if (k == Key.Back || k == Key.Ok) testing = false; return@handler true }
+        if (crashLines != null) { if (k == Key.Back || k == Key.Ok) crashLines = null; return@handler true }
         confirm?.let { c ->
             when (k) {
                 Key.Left -> ci = 0
@@ -396,6 +403,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         if (editing) NameEditor(draft, nk)
         confirm?.let { ConfirmDialog(it, ci) }
         if (testing) TrailerLog()
+        crashLines?.let { CrashLog(it) }
         apps?.let { AppPicker(it, ai) }
     }
 }
@@ -459,6 +467,17 @@ private fun TrailerLog() {
             T("Trailer test", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
             T("Take a photo of this screen and send it over. Back closes it.", 26f, color = Ink80, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
             lines.takeLast(22).forEach { T(it, 20f, color = Ink80, maxLines = 2, lineHeight = 1.3f, modifier = Modifier.padding(top = 4.px)) }
+        }
+    }
+}
+
+@Composable
+private fun CrashLog(lines: List<String>) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(.94f))) {
+        Column(Modifier.padding(start = 96.px, top = 72.px, end = 96.px)) {
+            T("Crash report", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
+            T("Take a photo of this screen and send it over. Back closes it.", 26f, color = Ink80, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
+            lines.take(26).forEach { T(it, 20f, color = Ink80, maxLines = 2, lineHeight = 1.3f, modifier = Modifier.padding(top = 4.px)) }
         }
     }
 }

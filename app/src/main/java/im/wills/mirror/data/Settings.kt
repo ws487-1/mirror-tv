@@ -69,6 +69,15 @@ object Settings {
     val skipSegments = p("skipSegments", "button")
     val playerClock = p("playerClock", true)
     val subSize = p("subSize", 1)
+    /** Subtitles panel: lift from the bottom edge in steps (0-10) and background ("shadow", "box", "none"). */
+    val subPos = p("subPos", 0)
+    val subBg = p("subBg", "shadow")
+    /** Audio panel: "passthrough" (Dolby / DTS go to the TV as they are) or "decode" (the box turns them into PCM). */
+    val audioOut = p("audioOut", "passthrough")
+    /** Audio panel: ms, remembered on this box; negative = sound earlier (soundbars that lag). */
+    val audioDelay = p("audioDelay", 0)
+    /** Up next: the next episode starts by itself after the countdown in the credits. */
+    val autoNextEp = p("autoNextEp", true)
 
     // Trailers: per place, seconds of rest before the trailer starts (-1 = off, 0 = as soon as it's ready)
     val trailerHome = p("trailerHome", 3)

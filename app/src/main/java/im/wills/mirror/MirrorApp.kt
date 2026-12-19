@@ -17,6 +17,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         Images.app = this
+        im.wills.mirror.data.Crashes.install(this)
         im.wills.mirror.data.Settings.init(this)
         Library.init(this)
         im.wills.mirror.data.OmdbStore.init(this)

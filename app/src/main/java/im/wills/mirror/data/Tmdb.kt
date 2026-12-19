@@ -50,6 +50,9 @@ data class Item(
     val key get() = "$type:$id"
 }
 
+/** Cast shown on Cast & details: 30 (5 pages of 6). Photos load a page at a time, so more costs nothing up front. */
+const val CAST_MAX = 30
+
 data class CastMember(val id: Int, val name: String, val role: String, val photo: String?)
 data class Season(val id: Int, val number: Int, val name: String)
 data class Episode(val n: Int, val season: Int, val name: String, val still: String?, val overview: String, val runtime: Int, val airDate: String = "", val vote: Double = 0.0)
@@ -66,6 +69,8 @@ data class Details(
     val language: String,
     val cast: List<CastMember>,
     val directors: List<String>,
+    /** The director(s), or a series' creators, shown first in the cast row. */
+    val leads: List<CastMember> = emptyList(),
     val writers: List<String>,
     val similar: List<Item>,
     val seasons: List<Season>,
@@ -263,7 +268,7 @@ object Tmdb {
 
     suspend fun details(type: String, id: Int): Details {
         detailsCache["$type:$id"]?.let { return it }
-        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids,videos" else "credits,images,recommendations,similar,content_ratings,external_ids,videos"
+        val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids,videos" else "credits,aggregate_credits,images,recommendations,similar,content_ratings,external_ids,videos"
         val d = get("/$type/$id", mapOf("append_to_response" to append, "include_image_language" to "en,null", "include_video_language" to "en,null"))
         // the trailer key rides along with the details, so Details knows at once whether to show its Trailer button
         run {
@@ -282,13 +287,21 @@ object Tmdb {
         val credits = d.optJSONObject("credits")
         val crew = ArrayList<JSONObject>(); credits?.optJSONArray("crew")?.forEachObj { crew += it }
         val cast = ArrayList<CastMember>()
-        // billed order; people with a photo first, topped up with the rest if there are fewer than 12
+        // Series: the whole run's cast (aggregate_credits). "credits" only has the latest season's regulars, which is
+        // empty for anthologies like Black Mirror. Billed order; people with a photo first, topped up with the rest.
         val all = ArrayList<CastMember>()
-        credits?.optJSONArray("cast")?.forEachObj { c -> all += CastMember(c.getInt("id"), c.optString("name").ifEmpty { c.optString("original_name") }, c.optString("character"), c.optStr("profile_path")) }
-        cast += all.filter { it.photo != null }.take(12)
-        if (cast.size < 12) cast += all.filter { it.photo == null && it.name.isNotEmpty() }.take(12 - cast.size)
-        val directors = if (type == "movie") crew.filter { it.optString("job") == "Director" }.map { it.optString("name") }.distinct()
-            else ArrayList<String>().also { l -> d.optJSONArray("created_by")?.forEachObj { l += it.optString("name") } }
+        d.optJSONObject("aggregate_credits")?.optJSONArray("cast")?.forEachObj { c ->
+            val role = c.optJSONArray("roles")?.optJSONObject(0)?.optString("character").orEmpty()
+            all += CastMember(c.getInt("id"), c.optString("name").ifEmpty { c.optString("original_name") }, role, c.optStr("profile_path"))
+        }
+        if (all.isEmpty()) credits?.optJSONArray("cast")?.forEachObj { c -> all += CastMember(c.getInt("id"), c.optString("name").ifEmpty { c.optString("original_name") }, c.optString("character"), c.optStr("profile_path")) }
+        cast += all.filter { it.photo != null }.take(CAST_MAX)
+        if (cast.size < CAST_MAX) cast += all.filter { it.photo == null && it.name.isNotEmpty() }.take(CAST_MAX - cast.size)
+        // Will (round 17): the director(s) lead the cast row (series: their creators), split off by a thin line
+        val leads = ArrayList<CastMember>()
+        if (type == "movie") crew.filter { it.optString("job") == "Director" }.forEach { c -> if (leads.none { it.id == c.getInt("id") }) leads += CastMember(c.getInt("id"), c.optString("name"), "Director", c.optStr("profile_path")) }
+        else d.optJSONArray("created_by")?.forEachObj { c -> leads += CastMember(c.getInt("id"), c.optString("name"), "Creator", c.optStr("profile_path")) }
+        val directors = leads.map { it.name }
         val writers = crew.filter { it.optString("department") == "Writing" }.map { it.optString("name") }.distinct().take(3)
         val allSeasons = ArrayList<Season>(); val seasons = ArrayList<Season>()
         d.optJSONArray("seasons")?.forEachObj { x ->
@@ -308,6 +321,7 @@ object Tmdb {
             language = d.optJSONArray("spoken_languages")?.optJSONObject(0)?.optStr("english_name") ?: "",
             cast = cast,
             directors = directors,
+            leads = leads.take(4),
             writers = writers,
             similar = pickMoreLike(d, type, genres()),
             seasons = if (seasons.isNotEmpty()) seasons else allSeasons,

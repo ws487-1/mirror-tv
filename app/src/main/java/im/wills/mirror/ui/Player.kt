@@ -5,7 +5,9 @@ import android.os.Looper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -33,6 +36,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,22 +54,30 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.viewinterop.AndroidView
+import coil3.compose.AsyncImage
+import im.wills.mirror.data.Addons
+import im.wills.mirror.data.Crashes
+import im.wills.mirror.data.Episode
 import im.wills.mirror.data.Library
-import im.wills.mirror.data.WatchRules
 import im.wills.mirror.data.Settings
+import im.wills.mirror.data.Stream
+import im.wills.mirror.data.Tmdb
+import im.wills.mirror.data.WatchRules
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.scale
+import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 private fun clock(sec: Int): String {
     val s = sec.coerceAtLeast(0)
@@ -74,31 +86,48 @@ private fun clock(sec: Int): String {
 }
 
 private val frameDim = ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(.78f, .78f, .78f, 1f) })
-private val hhmm = DateTimeFormatter.ofPattern("HH:mm")
-private val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, .75f)
-private val SUB_SIZES = listOf(38f, 48f, 60f)
-private val SUB_SIZE_NAMES = listOf("Small", "Medium", "Large")
+val SPEEDS = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f)
+private const val SPEED_1X = 2
+private fun speedText(s: Float) = (if (s == s.toInt().toFloat()) "${s.toInt()}" else "$s") + "×"
+private fun signed(ms: Int) = if (ms == 0) "0 s" else (if (ms > 0) "+" else "−") + "%.2f".format(kotlin.math.abs(ms) / 1000f).trimEnd('0').trimEnd('.') + " s"
 
-// Bottom row, left to right: Audio, Subtitles | back 10 s, play/pause, forward 10 s (centred on the screen) | Fit, Speed, Sources
-private const val B_AUDIO = 0
-private const val B_SUBS = 1
-private const val B_BACK = 2
-private const val B_PLAY = 3
-private const val B_FWD = 4
-private const val B_FIT = 5
-private const val B_SPEED = 6
-private const val B_SOURCES = 7
+/** Tests drive the player with a stand-in engine (no stream or decoder needed). */
+object PlayerHooks {
+    var engine: ((android.content.Context, Stream?) -> Engine?)? = null
+}
 
-/** A side panel: audio or subtitle choices. */
-private class Panel(val kind: String, val title: String, val rows: List<TrackOpt>)
+// ---------- the button row (lucide icons, Will's order) ----------
+
+private class Btn(val id: String, val icon: String, val label: String)
+
+private const val CC = "closed-caption"
+
+// ---------- panels: columns of options, steppers and choice rows ----------
+
+private sealed class PItem {
+    /** One choice in a list (a track, a stream). */
+    class Option(val label: String, val detail: String, val selected: Boolean, val act: () -> Unit) : PItem()
+    /** − value + */
+    class Step(val title: String, val value: String, val minus: () -> Unit, val plus: () -> Unit) : PItem()
+    /** A row of pills, one selected. */
+    class Choice(val title: String, val options: List<String>, val selected: Int, val pick: (Int) -> Unit) : PItem()
+    val cells get() = when (this) { is Option -> 1; is Step -> 2; is Choice -> options.size }
+}
+
+private class PCol(val width: Float, val items: List<PItem>, val note: String? = null, val empty: String? = null)
+private class PanelSpec(val title: String, val width: Float, val cols: List<PCol>)
 
 /**
  * Player. ExoPlayer by default; when ExoPlayer or the box can't decode a stream (no playable audio or video track,
  * a decoder or format error) it hands over to libVLC at the same point. Settings > Player can pick VLC outright.
  * Without a stream it's the mock (the backdrop as a paused frame).
  *
- * Keys with the controls hidden: Left/Right skip 10 s, OK pauses, anything else shows the controls.
- * With them shown: Up = progress bar (Left/Right seek, faster while held), Down = the button row.
+ * Round 18 layout (Will): logo and episode top left, clock / ends at / what's playing top right; the bar, then one
+ * row of icons: play-pause, next episode, previous episode | subtitles, audio, streams, another app, info, and the
+ * playback cog on the right. Each icon opens its panel in place.
+ *
+ * Keys with the controls hidden: Left/Right skip 10 s, OK pauses (or skips the intro / plays Up next when those
+ * show), anything else shows the controls. With them: Up = the bar (Left/Right seek, faster while held), Down = the row.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -108,7 +137,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val main = remember { Handler(Looper.getMainLooper()) }
     val stream = args.stream?.takeIf { it.playable }
     val resumeKey = remember { Library.progressKey(args.imdb ?: args.title, args.season, args.episode) }
-    val resumeAt = remember { if (stream != null) Library.resumeAt(resumeKey) else 0 }
+    val resumeAt = remember { if (stream == null) 0 else if (args.startAt >= 0) args.startAt else Library.resumeAt(resumeKey) }
     val isEpisode = args.season > 0
     // seconds really played (not seeked) before this session and in it; see WatchRules
     val playedBefore = remember { Library.progressOf(resumeKey)?.played ?: 0 }
@@ -118,28 +147,48 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     LaunchedEffect(Unit) { if (stream != null) segs = im.wills.mirror.data.IntroDb.segments(args.imdb, args.season, args.episode) }
 
     var engine by remember {
-        mutableStateOf<Engine?>(stream?.let { if (Settings.player.value == "vlc") VlcEngine(ctx, it, resumeAt * 1000L) else ExoEngine(ctx, it) })
+        mutableStateOf(PlayerHooks.engine?.invoke(ctx, stream) ?: stream?.let {
+            if (Settings.player.value == "vlc") VlcEngine(ctx, it, resumeAt * 1000L) else ExoEngine(ctx, it)
+        })
     }
+    /** Engines already saved and released by a hand-over (their onDispose must not save position 0). */
+    val handedOver = remember { HashSet<Engine>() }
     var total by remember { mutableIntStateOf((if (args.runtime > 0) args.runtime else 110) * 60) }
-    var pos by remember { mutableIntStateOf(if (stream != null) 0 else (total * .32f).toInt()) }
+    var pos by remember { mutableIntStateOf(if (engine != null) 0 else (total * .38f).toInt()) }
+    var bufferedTo by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(true) }
-    var buffering by remember { mutableStateOf(stream != null) }
+    var buffering by remember { mutableStateOf(engine != null) }
     var firstFrame by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     var noteAt by remember { mutableLongStateOf(0L) }
-    var cues by remember { mutableStateOf("") }
+    var cues by remember { mutableStateOf<List<SubCue>>(emptyList()) }
     var aspect by remember { mutableFloatStateOf(0f) }
     var fit by remember { mutableIntStateOf(0) }
-    var speed by remember { mutableIntStateOf(0) }
+    var speed by remember { mutableIntStateOf(SPEED_1X) }
+    var subDelay by remember { mutableIntStateOf(0) }
+    var audioDelay by remember { mutableIntStateOf(Settings.audioDelay.value) }
+    var info by remember { mutableStateOf<PlayInfo?>(null) }
     var shown by remember { mutableStateOf(true) }
-    var focus by remember { mutableIntStateOf(B_PLAY) } // -1 = bar
+    var focus by remember { mutableStateOf("play") } // "bar" = the progress bar
     var bump by remember { mutableIntStateOf(0) }
-    var panel by remember { mutableStateOf<Panel?>(null) }
-    var pi by remember { mutableIntStateOf(0) }
-    var resumed by remember { mutableStateOf(resumeAt <= 0 || Settings.player.value == "vlc") }
+    var panel by remember { mutableStateOf<String?>(null) }
+    var pc by remember { mutableIntStateOf(0) }
+    var pr by remember { mutableIntStateOf(0) }
+    var px by remember { mutableIntStateOf(0) }
+    var infoOpen by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(resumeAt <= 0 || engine is VlcEngine) }
     var lastSeek by remember { mutableLongStateOf(0L) }
     var seekRun by remember { mutableIntStateOf(0) }
+    var seekShownAt by remember { mutableLongStateOf(0L) }
+    // series: the episodes either side (aired ones only), for the row and Up next
+    var nextEp by remember { mutableStateOf<Episode?>(null) }
+    var prevEp by remember { mutableStateOf<Episode?>(null) }
+    var upDismissed by remember { mutableStateOf(false) }
+    var upLeft by remember { mutableIntStateOf(10) }
+    // the Streams panel's list, loaded when it first opens
+    val streams = remember { mutableStateListOf<Stream>() }
+    var streamsPending by remember { mutableIntStateOf(-1) }
 
     fun say(s: String) { note = s; noteAt = System.currentTimeMillis() }
     val exit = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -171,6 +220,23 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (isEpisode) Library.saveLastEpisode(show, Library.LastEp(args.season, args.episode, args.sub, args.still, args.runtime, done))
         args.item?.let { Library.touchHistory(it, show) }
     }
+    /** Saves and releases the engine playing now, so another can start (VLC hand-over, Player or Output change). */
+    fun handOver(): Long {
+        val e = engine ?: return 0L
+        val at = e.positionMs()
+        if (at > 0) record((at / 1000).toInt(), (e.durationMs() / 1000).toInt(), false)
+        handedOver += e
+        e.release()
+        firstFrame = false; cues = emptyList(); buffering = true; info = null
+        return at
+    }
+    /** Playback > Player, Audio > Output: a fresh engine at the same point. */
+    fun rebuild(vlc: Boolean) {
+        val s = stream ?: return say("Nothing playing in the preview")
+        val at = handOver().takeIf { it > 0 } ?: (resumeAt * 1000L)
+        resumed = true
+        engine = if (vlc) VlcEngine(ctx, s, at) else ExoEngine(ctx, s, at)
+    }
     LaunchedEffect(engine) {
         val wait = Settings.nextAfter.value
         if (engine == null || wait <= 0) return@LaunchedEffect
@@ -182,22 +248,30 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         val e = engine
         if (e != null) {
             e.onFirstFrame = { main.post { firstFrame = true } }
-            e.onCues = { c -> main.post { cues = c } }
+            e.onCues = { c -> main.post { if (engine === e) cues = c } }
             e.onError = { msg, fallback -> main.post {
                 if (engine !== e) return@post
                 if (fallback && e is ExoEngine && stream != null) {
-                    val at = e.positionMs().takeIf { it > 0 } ?: (resumeAt * 1000L)
-                    firstFrame = false; cues = ""; buffering = true
+                    // Release ExoPlayer first: two players holding decoders and buffers at once is too much for a
+                    // 2 GB box with a 60-80 GB REMUX (round 18 crash).
+                    val at = handOver().takeIf { it > 0 } ?: (resumeAt * 1000L)
+                    resumed = true
+                    Crashes.player("ExoPlayer: $msg. Handing over to VLC at ${clock((at / 1000).toInt())} · ${stream.sizeText}")
                     engine = VlcEngine(ctx, stream, at)
                     say("$msg, so it's playing in VLC")
                 } else if (Settings.nextAfter.value <= 0 || !next()) error = msg
             } }
+            e.setAudioDelay(audioDelay)
+            e.setSubDelay(subDelay)
+            Crashes.player("${e.name} starting · ${stream?.sizeText ?: "preview"}")
         }
         view.keepScreenOn = e != null
         onDispose {
             e?.let { x ->
-                val p = (x.positionMs() / 1000).toInt(); val t = (x.durationMs() / 1000).toInt()
-                record(p, t, t > 0 && p >= t - 2)
+                if (x !in handedOver) {
+                    val p = (x.positionMs() / 1000).toInt(); val t = (x.durationMs() / 1000).toInt()
+                    record(p, t, t > 0 && p >= t - 2)
+                }
                 x.release()
             }
             view.keepScreenOn = false
@@ -211,6 +285,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             var n = 0
             var lastMs = e.positionMs()
             val skipped = HashSet<String>()
+            var noted = false
             while (true) {
                 val nowMs = e.positionMs()
                 // really played: moving forward at about normal speed, not a seek
@@ -219,30 +294,60 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 lastMs = nowMs
                 pos = (nowMs / 1000).toInt()
                 // Settings > Skip intros: Automatic
-                if (Settings.skipSegments.value == "auto") activeSegment(segs, pos)?.let { (name, sg) ->
+                if (Settings.skipSegments.value == "auto" && firstFrame) activeSegment(segs, pos)?.let { (name, sg) ->
                     if (skipped.add(name)) { e.seekTo((sg.end * 1000).toLong()); say(if (name == "recap") "Skipped the recap" else "Skipped the intro") }
                 }
                 val d = (e.durationMs() / 1000).toInt()
                 if (d > 0) total = d
                 buffering = e.buffering()
                 aspect = e.aspect()
+                if (n % 4 == 0) {
+                    val i = e.info(); info = i
+                    bufferedTo = (i.bufferedPosMs / 1000).toInt()
+                    if (!noted && i.width > 0) {
+                        noted = true
+                        Crashes.player("${e.name} playing · ${listOfNotNull(resolutionText(i.width, i.height), i.videoCodec, i.hdr, i.audioCodec, channelsText(i.channels)).joinToString(" ")} · ${stream?.sizeText ?: ""}")
+                    }
+                }
                 if (!resumed && d > 0) {
                     resumed = true
-                    if (resumeAt > 30 && resumeAt < WatchRules.finishAt(d, isEpisode, segs?.outro?.start)) { e.seekTo(resumeAt * 1000L); pos = resumeAt; say("Resumed at ${clock(resumeAt)}") }
+                    if (resumeAt > 30 && (args.startAt >= 0 || resumeAt < WatchRules.finishAt(d, isEpisode, segs?.outro?.start))) {
+                        e.seekTo(resumeAt * 1000L); pos = resumeAt
+                        if (args.startAt < 0) say("Resumed at ${clock(resumeAt)}")
+                    }
                 }
                 if (++n % 60 == 0) record(pos, d, false) // every 15 s
                 delay(250)
             }
         } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
     }
-    LaunchedEffect(shown, playing, bump, panel) {
-        if (shown && playing && panel == null) { delay(4500); shown = false }
+    LaunchedEffect(shown, playing, bump, panel, focus) {
+        if (shown && playing && panel == null) { delay(if (focus == "bar") 3000 else 5000); shown = false }
     }
     LaunchedEffect(noteAt) { if (note != null) { delay(5000); note = null } }
+
+    // series: the next and previous aired episodes (crossing seasons, never into specials)
+    LaunchedEffect(Unit) {
+        val id = args.item?.id ?: return@LaunchedEffect
+        if (!isEpisode) return@LaunchedEffect
+        runCatching {
+            val today = LocalDate.now().toString()
+            fun aired(e: Episode) = e.airDate.isNotEmpty() && e.airDate <= today
+            val eps = Tmdb.season(id, args.season)
+            val lastInSeason = eps.none { it.n > args.episode }
+            val firstInSeason = args.episode <= (eps.minOfOrNull { it.n } ?: 1)
+            val seasons = if (lastInSeason || firstInSeason) Tmdb.details("tv", id).seasons.map { it.number }.filter { it > 0 }.sorted() else emptyList()
+            nextEp = eps.firstOrNull { it.n == args.episode + 1 }?.takeIf(::aired)
+                ?: if (lastInSeason) seasons.firstOrNull { it > args.season }?.let { Tmdb.season(id, it).firstOrNull()?.takeIf(::aired) } else null
+            prevEp = eps.firstOrNull { it.n == args.episode - 1 }
+                ?: if (firstInSeason) seasons.lastOrNull { it < args.season }?.let { Tmdb.season(id, it).lastOrNull() } else null
+        }
+    }
 
     fun seek(d: Int) {
         pos = (pos + d).coerceIn(0, total)
         engine?.seekTo(pos * 1000L)
+        seekShownAt = System.currentTimeMillis()
     }
     /** Held arrows on the bar: 10 s steps, then 30 s, then a minute. */
     fun seekHeld(dir: Int) {
@@ -255,74 +360,206 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         playing = !playing
         engine?.playing = playing
     }
+    /** Next / previous episode: its sources, playing the first one straight away (from the same addon if it can). */
+    fun goEpisode(ep: Episode) {
+        val still = ep.still?.let { "https://image.tmdb.org/t/p/w1280$it" }
+        nav.replace(Screen.Sources(SourcesArgs(still ?: args.backdrop, args.title, "S${ep.season} E${ep.n} · ${ep.name}",
+            ep.runtime.takeIf { it > 0 } ?: args.runtime, logo = args.logo, still = im.wills.mirror.data.img(ep.still), type = "tv", imdb = args.imdb,
+            season = ep.season, episode = ep.n, item = args.item, binge = stream?.addon ?: "")))
+    }
+    fun loadStreams() {
+        if (streamsPending >= 0) return
+        val imdb = args.imdb
+        val addons = Addons.list.toList()
+        if (imdb == null || addons.isEmpty()) { streamsPending = 0; return }
+        val id = Addons.streamId(args.type, imdb, args.season, args.episode)
+        streamsPending = addons.size
+        addons.forEach { a ->
+            scope.launch {
+                val got = runCatching { Addons.streams(a, args.type, id) }.getOrDefault(emptyList())
+                streams += got.filter { it.playable }
+                streamsPending--
+            }
+        }
+    }
+    fun switchTo(s: Stream) {
+        if (s.url == stream?.url) { panel = null; return }
+        val at = engine?.positionMs()?.let { (it / 1000).toInt() } ?: 0
+        nav.replace(Screen.Player(args.with(s, alts = streams.filter { it !== s }, startAt = at)))
+    }
+
+    val btns = buildList {
+        add(Btn("play", if (playing) "pause" else "play", if (playing) "Pause" else "Play"))
+        if (nextEp != null) add(Btn("next", "skip-forward", "Next episode"))
+        if (prevEp != null) add(Btn("prev", "rewind", "Previous episode"))
+        add(Btn("subs", CC, "Subtitles"))
+        add(Btn("audio", "audio-lines", "Audio"))
+        add(Btn("streams", "cloud", "Streams"))
+        add(Btn("external", "external-link", "Open in another app"))
+        add(Btn("info", "info", "Info"))
+        add(Btn("cog", "settings", "Playback"))
+    }
+
+    fun panelSpec(kind: String): PanelSpec {
+        val e = engine
+        val vlc = e is VlcEngine
+        return when (kind) {
+            "subs" -> PanelSpec("Subtitles", 1600f, listOf(
+                PCol(640f, e?.subs().orEmpty().map { t -> PItem.Option(t.label, t.detail, t.selected) { e?.selectSub(t.id) } },
+                    empty = if (e == null) "No subtitles in the preview" else "Looking for subtitles…"),
+                PCol(720f, listOf(
+                    PItem.Step("Delay", signed(subDelay), { subDelay = (subDelay - 100).coerceAtLeast(if (vlc) -10_000 else 0); e?.setSubDelay(subDelay); if (!vlc && subDelay == 0) say("ExoPlayer can only show subtitles later. VLC can show them earlier (Playback > Player)") },
+                        { subDelay = (subDelay + 100).coerceAtMost(10_000); e?.setSubDelay(subDelay) }),
+                    PItem.Step("Size", SUB_SIZE_NAMES[Settings.subSize.value.coerceIn(0, SUB_SIZES.size - 1)],
+                        { Settings.subSize.value = (Settings.subSize.value - 1).coerceAtLeast(0) }, { Settings.subSize.value = (Settings.subSize.value + 1).coerceAtMost(SUB_SIZES.size - 1) }),
+                    PItem.Step("Position", if (Settings.subPos.value == 0) "Bottom" else "${Settings.subPos.value * 2}% up",
+                        { Settings.subPos.value = (Settings.subPos.value - 1).coerceAtLeast(0) }, { Settings.subPos.value = (Settings.subPos.value + 1).coerceAtMost(10) }),
+                    PItem.Choice("Background", SUB_BGS.map { it.second }, SUB_BGS.indexOfFirst { it.first == Settings.subBg.value }.coerceAtLeast(0)) { Settings.subBg.value = SUB_BGS[it].first },
+                ), note = if (vlc) "VLC draws its own subtitles: size, position and background apply the next time a video starts in VLC. Delay works straight away, both ways."
+                    else "Delay can push subtitles later. Picture subtitles (PGS) keep their own look."),
+            ))
+            "audio" -> PanelSpec("Audio", 1600f, listOf(
+                PCol(700f, e?.audio().orEmpty().map { t -> PItem.Option(t.label, t.detail, t.selected) { e?.selectAudio(t.id) } },
+                    empty = if (e == null) "No audio tracks in the preview" else "Looking for audio tracks…"),
+                PCol(640f, listOfNotNull(
+                    PItem.Step("Audio delay", signed(audioDelay),
+                        { audioDelay = (audioDelay - 50).coerceAtLeast(-3000); Settings.audioDelay.value = audioDelay; e?.setAudioDelay(audioDelay) },
+                        { audioDelay = (audioDelay + 50).coerceAtMost(3000); Settings.audioDelay.value = audioDelay; e?.setAudioDelay(audioDelay) }),
+                    if (vlc) null else PItem.Choice("Output", listOf("Passthrough", "Decode on the box"), if (Settings.audioOut.value == "decode") 1 else 0) {
+                        val v = if (it == 1) "decode" else "passthrough"
+                        if (v != Settings.audioOut.value) { Settings.audioOut.value = v; rebuild(false); say(if (it == 1) "The box now decodes the sound" else "Dolby and DTS now go to the TV as they are") }
+                    },
+                ), note = "Delay is remembered on this box. Sound behind the picture (a soundbar on optical, say): go below 0. " +
+                    "Passthrough sends Dolby and DTS to the TV as they are; Decode turns them into plain sound on the box, which can stop a soundbar's lag."),
+            ))
+            "streams" -> PanelSpec("Streams", 1600f, listOf(
+                PCol(1488f, streams.map { s ->
+                    val lines = s.title.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    val now = s.url == stream?.url
+                    PItem.Option(lines.take(2).joinToString("  ·  ").ifEmpty { s.name.lines().joinToString(" ") },
+                        listOf(s.name.lines().joinToString(" ") { it.trim() }, s.addon, s.sizeText).filter { it.isNotEmpty() }.distinct().joinToString(" · ") + if (now) " · playing now" else "",
+                        now) { switchTo(s) }
+                }, note = "Switching keeps your place.",
+                    empty = when {
+                        Addons.list.isEmpty() -> "No addons yet: Settings > Addons"
+                        args.imdb == null -> "No streams for the preview"
+                        streamsPending != 0 -> "Looking for streams…"
+                        else -> "No playable streams found"
+                    }),
+            ))
+            else -> PanelSpec("Playback", 1100f, listOf(
+                PCol(980f, listOf(
+                    PItem.Choice("Speed", SPEEDS.map(::speedText), speed) { speed = it },
+                    PItem.Choice("Picture", FIT_MODES, fit) { fit = it },
+                    PItem.Choice("Player", listOf("ExoPlayer", "VLC"), if (vlc) 1 else 0) { if ((it == 1) != vlc) rebuild(it == 1) },
+                    PItem.Choice("Up next", listOf("Plays by itself", "Wait for me"), if (Settings.autoNextEp.value) 0 else 1) { Settings.autoNextEp.value = it == 0 },
+                ), note = "Switching player keeps your place. Up next shows in the credits of an episode."),
+            ))
+        }
+    }
     fun openPanel(kind: String) {
-        val e = engine ?: return say("No tracks in the preview")
-        val rows = if (kind == "audio") e.audio() else e.subs() + TrackOpt("size", "Text size: " + SUB_SIZE_NAMES[Settings.subSize.value], false)
-        if (rows.isEmpty() || (kind == "audio" && rows.size < 1)) return say("No audio tracks to choose from yet")
-        panel = Panel(kind, if (kind == "audio") "Audio" else "Subtitles", rows)
-        pi = rows.indexOfFirst { it.selected }.coerceAtLeast(0)
+        panel = kind
+        if (kind == "streams") loadStreams()
+        val spec = panelSpec(kind)
+        // focus starts on what's selected in the first column
+        pc = 0; px = 0
+        pr = spec.cols[0].items.indexOfFirst { it is PItem.Option && it.selected }.coerceAtLeast(0)
+        if (spec.cols[0].items.isEmpty() && spec.cols.size > 1) pc = 1
+        if (spec.cols[pc].items.getOrNull(pr) is PItem.Choice) px = (spec.cols[pc].items[pr] as PItem.Choice).selected
+    }
+    fun press(b: String) {
+        when (b) {
+            "play" -> toggle()
+            "next" -> nextEp?.let(::goEpisode)
+            "prev" -> prevEp?.let(::goEpisode)
+            "subs", "audio", "streams", "cog" -> openPanel(b)
+            "info" -> { infoOpen = true; info = engine?.info() }
+            "external" -> {
+                val s = stream ?: return say("Nothing to open in the preview")
+                playing = false; engine?.playing = false
+                val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
+                if (!openExternal(ctx, s, title)) say("No other video app on this box takes this link")
+            }
+        }
+    }
+    val upNow = isEpisode && nextEp != null && !upDismissed && firstFrame && total > 60 &&
+        pos >= ((segs?.outro?.start?.toInt()?.takeIf { it > total / 2 } ?: (total - 30)))
+    LaunchedEffect(upNow, shown, playing) {
+        if (!upNow) { upLeft = 10; return@LaunchedEffect }
+        if (!Settings.autoNextEp.value) return@LaunchedEffect
+        while (upLeft > 0) { delay(1000); if (!shown && playing) upLeft-- }
+        nextEp?.let(::goEpisode)
     }
 
     nav.handler(entry.uid) { k ->
         bump++
-        panel?.let { pn ->
+        if (infoOpen) { if (k == Key.Back || k == Key.Ok) infoOpen = false; return@handler true }
+        panel?.let { kind ->
+            val spec = panelSpec(kind)
+            val cols = spec.cols
+            fun cellsAt(c: Int, r: Int) = cols[c].items.getOrNull(r)?.cells ?: 1
             when (k) {
-                Key.Back, Key.Left -> panel = null
-                Key.Up -> pi = (pi - 1).coerceAtLeast(0)
-                Key.Down -> pi = (pi + 1).coerceAtMost(pn.rows.size - 1)
-                Key.Ok -> {
-                    val r = pn.rows[pi]
-                    if (r.id == "size") {
-                        Settings.subSize.value = (Settings.subSize.value + 1) % SUB_SIZES.size
-                        panel = Panel(pn.kind, pn.title, pn.rows.dropLast(1) + TrackOpt("size", "Text size: " + SUB_SIZE_NAMES[Settings.subSize.value], false))
-                    } else {
-                        if (pn.kind == "audio") engine?.selectAudio(r.id) else engine?.selectSub(r.id)
-                        panel = null
-                    }
+                Key.Back -> panel = null
+                Key.Up -> if (pr > 0) { pr--; px = px.coerceAtMost(cellsAt(pc, pr) - 1) }
+                Key.Down -> if (pr < cols[pc].items.size - 1) { pr++; px = px.coerceAtMost(cellsAt(pc, pr) - 1) }
+                Key.Left -> if (px > 0) px-- else if (pc > 0) {
+                    pc--; pr = pr.coerceAtMost((cols[pc].items.size - 1).coerceAtLeast(0)); px = cellsAt(pc, pr) - 1
+                } else panel = null
+                Key.Right -> if (px < cellsAt(pc, pr) - 1) px++ else if (pc < cols.size - 1 && cols[pc + 1].items.isNotEmpty()) {
+                    pc++; pr = pr.coerceAtMost(cols[pc].items.size - 1); px = 0
+                }
+                Key.Ok, Key.LongOk -> when (val it = cols[pc].items.getOrNull(pr)) {
+                    is PItem.Option -> { it.act(); if (kind != "streams") Unit }
+                    is PItem.Step -> if (px == 0) it.minus() else it.plus()
+                    is PItem.Choice -> it.pick(px)
+                    null -> {}
                 }
                 else -> {}
             }
             return@handler true
         }
-        if (k == Key.Back) { if (shown && error == null) shown = false else leave(); return@handler true }
+        if (k == Key.Back) {
+            when {
+                shown && error == null -> shown = false
+                upNow -> upDismissed = true
+                else -> leave()
+            }
+            return@handler true
+        }
         if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null))); return@handler true }
-        val seg = if (Settings.skipSegments.value == "button") activeSegment(segs, pos) else null
+        val seg = if (Settings.skipSegments.value == "button" && firstFrame) activeSegment(segs, pos) else null
         if (!shown && k == Key.Ok && seg != null) {
             engine?.seekTo((seg.second.end * 1000).toLong()); pos = seg.second.end.toInt()
             return@handler true
         }
+        if (!shown && k == Key.Ok && upNow) { nextEp?.let(::goEpisode); return@handler true }
         if (!shown) {
             shown = true
             when (k) {
-                Key.Left, Key.Right -> { focus = -1; seekHeld(if (k == Key.Left) -1 else 1) }
-                Key.Ok -> toggle()
-                else -> {}
+                Key.Left, Key.Right -> { focus = "bar"; seekHeld(if (k == Key.Left) -1 else 1) }
+                Key.Ok -> { focus = "play"; toggle() }
+                else -> focus = "play"
             }
             return@handler true
         }
+        val i = btns.indexOfFirst { it.id == focus }
         when (k) {
-            Key.Up -> focus = -1
-            Key.Down -> if (focus == -1) focus = B_PLAY
-            Key.Left -> if (focus == -1) seekHeld(-1) else focus = (focus - 1).coerceAtLeast(0)
-            Key.Right -> if (focus == -1) seekHeld(1) else focus = (focus + 1).coerceAtMost(B_SOURCES)
-            Key.Ok -> when (focus) {
-                -1, B_PLAY -> toggle()
-                B_BACK -> seek(-10)
-                B_FWD -> seek(10)
-                B_AUDIO -> openPanel("audio")
-                B_SUBS -> openPanel("subs")
-                B_FIT -> fit = (fit + 1) % FIT_MODES.size
-                B_SPEED -> speed = (speed + 1) % SPEEDS.size
-                B_SOURCES -> nav.replace(Screen.Sources(args.with(null)))
-            }
+            Key.Up -> focus = "bar"
+            Key.Down -> if (focus == "bar") focus = "play"
+            Key.Left -> if (focus == "bar") seekHeld(-1) else if (i > 0) focus = btns[i - 1].id
+            Key.Right -> if (focus == "bar") seekHeld(1) else if (i >= 0 && i < btns.size - 1) focus = btns[i + 1].id
+            Key.Ok, Key.LongOk -> if (focus == "bar") toggle() else press(focus)
             else -> {}
         }
         true
     }
+    // the row changes when the next / previous episode turns up: keep focus on something that exists
+    if (focus != "bar" && btns.none { it.id == focus }) focus = "play"
 
     val osd by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "osd")
     val paused by animateFloatAsState(if (!playing) 1f else 0f, tween(500, easing = CssEase), label = "pm")
-    val panelIn by animateFloatAsState(if (panel != null) 1f else 0f, tween(300, easing = Ease), label = "pn")
+    val panelIn by animateFloatAsState(if (panel != null) 1f else 0f, tween(280, easing = Ease), label = "pn")
+    val infoIn by animateFloatAsState(if (infoOpen) 1f else 0f, tween(280, easing = Ease), label = "inf")
     Box(Modifier.fillMaxSize().background(Color.Black).graphicsLayer {
         val x = exit.value
         alpha = 1f - x; scaleX = 1f - .06f * x; scaleY = 1f - .06f * x
@@ -346,7 +583,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
                 center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
         })
-        if (e != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
+        if (e != null && stream != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
         error?.let {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(it, 30f, weight = 400, color = Ink)
@@ -355,176 +592,346 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
 
         // subtitles (ExoPlayer; VLC draws its own), lifted above the controls while they show
-        if (cues.isNotBlank()) {
-            val sz = SUB_SIZES[Settings.subSize.value]
-            T(cues, sz, weight = 500, color = Color.White, lineHeight = 1.25f, align = TextAlign.Center,
-                shadow = Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 240.px).graphicsLayer { translationY = -(70f + osd * 300f).spx })
-        }
+        val upA by animateFloatAsState(if (upNow && !shown && panel == null) 1f else 0f, tween(400, easing = CssEase), label = "up")
+        if (!infoOpen) Subtitles(cues, osd, upA)
 
-        // top, only with the controls: PAUSED on the left, the time on the right. While playing with the controls
-        // hidden, nothing at all is drawn over the picture (subtitles aside).
-        Box(Modifier.fillMaxWidth().height(260.px).graphicsLayer { alpha = osd }
-            .background(Brush.verticalGradient(0f to Color.Black.copy(.55f), 1f to Color.Transparent))) {
-            Column(Modifier.offset(96.px, 72.px).graphicsLayer { alpha = paused }) {
-                T("PAUSED", 20f, weight = 400, color = Ink60, letterSpacingEm = .14f)
+        // dim behind the controls: top and bottom gradients
+        Box(Modifier.fillMaxWidth().height(320.px).graphicsLayer { alpha = osd }
+            .background(Brush.verticalGradient(0f to Color.Black.copy(.8f), .6f to Color.Black.copy(.35f), 1f to Color.Transparent)))
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(520.px).graphicsLayer { alpha = osd }
+            .background(Brush.verticalGradient(0f to Color.Transparent, .55f to Color.Black.copy(.7f), 1f to Color.Black.copy(.92f))))
+
+        // top left: logo (or title) and episode; PAUSED under them
+        Column(Modifier.offset(96.px, 64.px).graphicsLayer { alpha = osd; translationY = -(1f - osd) * 16.spx }) {
+            Box(Modifier.height(96.px), contentAlignment = Alignment.BottomStart) {
+                if (args.logo != null && Settings.logosDetails.value) LateLogo(args.logo, show = true, instant = true, maxW = 560f, maxH = 96f)
+                else T(args.title, 56f, weight = 400, lineHeight = 1.1f, maxLines = 1, ellipsis = true, modifier = Modifier.width(1100.px))
             }
+            if (args.sub.isNotEmpty()) T(args.sub, 26f, weight = 400, color = Ink80, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 14.px).width(1100.px))
+            T("PAUSED", 18f, weight = 400, color = Ink60, letterSpacingEm = .14f, modifier = Modifier.padding(top = 16.px).graphicsLayer { alpha = paused })
+        }
+        // top right: clock, when it ends, what's playing
+        Column(Modifier.align(Alignment.TopEnd).padding(top = 58.px, end = 96.px).graphicsLayer { alpha = osd; translationY = -(1f - osd) * 16.spx },
+            horizontalAlignment = Alignment.End) {
+            var now by remember { mutableStateOf(LocalTime.now()) }
+            LaunchedEffect(Unit) { while (true) { delay(5000); now = LocalTime.now() } }
             if (Settings.playerClock.value) {
-                var now by remember { mutableStateOf(LocalTime.now()) }
-                LaunchedEffect(Unit) { while (true) { delay(5000); now = LocalTime.now() } }
-                T(clockText(now), 44f, weight = 300, letterSpacingEm = -.02f, modifier = Modifier.align(Alignment.TopEnd).padding(top = 60.px, end = 96.px))
+                T(clockText(now), 44f, weight = 300, letterSpacingEm = -.02f)
+                val ends = now.plusSeconds(((total - pos) / SPEEDS[speed]).toLong())
+                T("Ends at " + clockText(ends), 22f, weight = 400, color = Ink80, modifier = Modifier.padding(top = 4.px))
             }
+            techLine(info)?.let { T(it, 20f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 6.px)) }
         }
-        // Skip intro / Skip recap (IntroDB): bottom right, for the first 8 s of the segment and whenever the controls
-        // are up; OK skips while the controls are hidden
-        val segNow = if (Settings.skipSegments.value == "button") activeSegment(segs, pos) else null
-        val segShow = segNow != null && (pos - segNow.second.start < 8 || shown)
-        val segA by androidx.compose.animation.core.animateFloatAsState(if (segShow) 1f else 0f, tween(300, easing = CssEase), label = "seg")
-        if (segA > 0f) Box(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = if (shown) 300.px else 96.px).graphicsLayer { alpha = segA }
-            .clip(RoundedCornerShape(30.px)).background(Color.White.copy(.92f)).padding(horizontal = 34.px, vertical = 14.px)) {
-            T(if (segNow?.first == "recap") "Skip recap" else "Skip intro", 26f, weight = 400, color = Color.Black)
-        }
-        // notes (resumed, switched to VLC) show briefly on their own, controls or not
-        note?.let { T(it, 24f, weight = 400, color = Ink80, shadow = Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx), modifier = Modifier.offset(96.px, 112.px)) }
 
-        // bottom: title, progress, buttons
+        // Skip intro / Skip recap (IntroDB): only once the video is really playing; fades and slides in, bottom right,
+        // for the first 8 s of the segment and whenever the controls are up; OK skips while the controls are hidden
+        val segNow = if (Settings.skipSegments.value == "button" && firstFrame && playing) activeSegment(segs, pos) else null
+        val segShow = segNow != null && panel == null && (pos - segNow.second.start < 8 || shown)
+        val segA by animateFloatAsState(if (segShow) 1f else 0f, tween(350, easing = CssEase), label = "seg")
+        val segLift by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "segl")
+        var segLabel by remember { mutableStateOf("Skip intro") }
+        if (segNow != null) segLabel = if (segNow.first == "recap") "Skip recap" else "Skip intro"
+        if (segA > 0f) Box(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 96.px)
+            .graphicsLayer { alpha = segA; translationY = (1f - segA) * 24.spx - segLift * 290.spx }
+            .clip(RoundedCornerShape(40.px)).background(Ink.copy(.94f)).padding(horizontal = 34.px, vertical = 16.px)) {
+            T(segLabel, 26f, weight = 400, color = Color.Black)
+        }
+
+        // Up next: in the credits of an episode, the next one's still with a countdown (Back keeps the credits)
+        if (upA > 0f) nextEp?.let { ep -> UpNext(ep, upLeft, Settings.autoNextEp.value, upA) }
+
+        // notes (resumed, switched to VLC) show briefly on their own, controls or not
+        val noteA by animateFloatAsState(if (note != null) 1f else 0f, tween(300, easing = CssEase), label = "nt")
+        var lastNote by remember { mutableStateOf("") }
+        note?.let { lastNote = it }
+        if (noteA > 0f) T(lastNote, 24f, weight = 400, color = Ink80, shadow = Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx), maxLines = 2,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 250.px).width(1100.px).graphicsLayer { alpha = noteA }, align = TextAlign.Center)
+
+        // bottom: the bar, times, the icon row
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .graphicsLayer { alpha = osd; translationY = (1f - osd) * 24.spx }
-                .background(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Black.copy(.6f), 1f to Color.Black.copy(.9f)))
-                .padding(start = 96.px, end = 96.px, top = 200.px, bottom = 64.px)
+                .padding(start = 96.px, end = 96.px, bottom = 64.px)
         ) {
-            T(args.title, 44f, weight = 400, lineHeight = 1.1f, maxLines = 1, ellipsis = true)
-            if (args.sub.isNotEmpty()) T(args.sub, 24f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 8.px))
-            Bar(pos.toFloat() / total.coerceAtLeast(1), focus == -1)
+            Bar(pos.toFloat() / total.coerceAtLeast(1), bufferedTo.toFloat() / total.coerceAtLeast(1), focus == "bar", clock(pos))
             Row(Modifier.fillMaxWidth().padding(top = 14.px), horizontalArrangement = Arrangement.SpaceBetween) {
                 T(clock(pos), 22f, weight = 400, color = Ink60)
-                val left = total - pos
-                val ends = LocalTime.now().plusSeconds((left / SPEEDS[speed]).toLong()).let { clockText(it) }
-                T("-" + clock(left) + if (Settings.playerClock.value) "   ·   ends at $ends" else "", 22f, weight = 400, color = Ink60)
+                T("-" + clock(total - pos), 22f, weight = 400, color = Ink60)
             }
-            Box(Modifier.fillMaxWidth().padding(top = 14.px).height(84.px)) {
-                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                    OsdText("Audio", focus == B_AUDIO)
-                    Spacer(Modifier.width(44.px))
-                    OsdText("Subtitles", focus == B_SUBS)
-                }
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    for (b in B_BACK..B_FWD) {
-                        if (b > B_BACK) Spacer(Modifier.width(36.px))
-                        Box(contentAlignment = Alignment.Center) {
-                            PButton(focus == b) {
-                                when (b) {
-                                    B_BACK -> skipIcon(false)
-                                    B_PLAY -> if (playing) pauseIcon() else playIcon()
-                                    else -> skipIcon(true)
-                                }
-                            }
-                            if (b != B_PLAY) T("10", 15f, weight = 600, color = Ink, modifier = Modifier.offset(y = 1.px))
-                        }
+            Box(Modifier.fillMaxWidth().padding(top = 40.px).height(120.px)) {
+                Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {
+                    btns.filter { it.id != "cog" }.forEach { b ->
+                        if (b.id == "subs") Box(Modifier.padding(start = 6.px, end = 34.px, bottom = 18.px).size(1.5f.px, 36.px).background(Ink20))
+                        IconButton(b, focus == b.id, big = b.id == "play")
+                        Spacer(Modifier.width(if (b.id == "play") 28.px else 20.px))
                     }
                 }
-                Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
-                    OsdText(FIT_MODES[fit], focus == B_FIT, endAnchor = true)
-                    Spacer(Modifier.width(44.px))
-                    OsdText(SPEEDS[speed].let { if (it == 1f) "1×" else "${it}×".replace(".0×", "×") }, focus == B_SPEED, endAnchor = true)
-                    Spacer(Modifier.width(44.px))
-                    OsdText("Sources", focus == B_SOURCES, endAnchor = true)
-                }
+                Box(Modifier.align(Alignment.BottomEnd)) { IconButton(btns.last(), focus == "cog", big = false) }
             }
         }
 
-        // audio / subtitles panel
+        // panels
         if (panelIn > 0f) {
-            val pn = panel
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = panelIn }.background(Color.Black.copy(.35f)))
-            Column(
-                Modifier.align(Alignment.CenterEnd).width(620.px).fillMaxHeight()
-                    .graphicsLayer { alpha = panelIn; translationX = (1f - panelIn) * 60.spx }
-                    .background(Brush.horizontalGradient(0f to Color.Black.copy(.6f), .3f to Color.Black.copy(.88f)))
-                    .padding(start = 80.px, end = 72.px, top = 120.px)
-            ) {
-                if (pn != null) {
-                    T(pn.title, 22f, weight = 400, color = Ink60, letterSpacingEm = .14f)
-                    Column(Modifier.padding(top = 28.px).wrapContentHeight(Alignment.Top, unbounded = true)
-                        .graphicsLayer { translationY = -maxOf(0, pi - 9) * 62f.spx }) {
-                        pn.rows.forEachIndexed { n, r ->
-                            val on = n == pi
-                            val c by animateColorAsState(if (on) Color.White else Ink60, tween(200, easing = CssEase), label = "pr")
-                            Row(Modifier.height(62.px), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.px).clip(CircleShape).background(if (r.selected) Color.White else Color.Transparent))
-                                Spacer(Modifier.width(22.px))
-                                T(r.label, 28f, weight = if (on) 400 else 300, colorProducer = { c }, maxLines = 1, ellipsis = true)
-                            }
-                        }
-                    }
-                }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = panelIn }.background(Color.Black.copy(.45f)))
+            var lastKind by remember { mutableStateOf("subs") }
+            panel?.let { lastKind = it }
+            val spec = panelSpec(lastKind)
+            PanelCard(spec, if (panel != null) pc else -1, pr, px, panelIn)
+        }
+        if (infoIn > 0f) InfoPage(args, stream, info, infoIn)
+    }
+}
+
+/** "2160p · HDR10 · TrueHD 7.1 · 61 Mbps" for the top right. */
+private fun techLine(i: PlayInfo?): String? {
+    if (i == null) return null
+    val a = listOfNotNull(i.audioCodec, channelsText(i.channels)).joinToString(" ").ifEmpty { null }
+    val br = i.bitrate.takeIf { it > 0 }?.let { "${(it / 1_000_000).coerceAtLeast(1)} Mbps" }
+    return listOfNotNull(resolutionText(i.width, i.height), i.hdr, a, br).joinToString(" · ").ifEmpty { null }
+}
+
+@Composable
+private fun Subtitles(cues: List<SubCue>, osd: Float, up: Float) {
+    if (cues.isEmpty()) return
+    val bg = Settings.subBg.value
+    val lift = 70f + Settings.subPos.value * 21.6f
+    Box(Modifier.fillMaxSize()) {
+        val text = cues.mapNotNull { it.text }.joinToString("\n")
+        if (text.isNotBlank()) {
+            val sz = SUB_SIZES[Settings.subSize.value.coerceIn(0, SUB_SIZES.size - 1)]
+            // Up next takes the bottom right: subtitles move left of it
+            Box(Modifier.align(Alignment.BottomCenter).padding(start = (240f - 144f * up).px, end = (240f + 520f * up).px).graphicsLayer { translationY = -(lift + osd * 300f).spx }
+                .then(if (bg == "box") Modifier.clip(RoundedCornerShape(6.px)).background(Color.Black.copy(.62f)).padding(horizontal = 16.px, vertical = 6.px) else Modifier)) {
+                T(text, sz, weight = 500, color = Color.White, lineHeight = 1.25f, align = TextAlign.Center,
+                    shadow = if (bg == "shadow") Shadow(Color.Black, Offset(0f, 2f.spx), 8f.spx) else null)
             }
+        }
+        // picture subtitles (PGS, VobSub): placed where the disc put them, on the 1920x1080 frame
+        cues.filter { it.bmp != null }.forEach { c ->
+            val b = c.bmp!!
+            val w = (if (c.w > 0f) c.w else b.width / 1920f) * 1920f
+            val h = if (c.h > 0f) c.h * 1080f else w * b.height / b.width
+            Image(b.asImageBitmap(), null, contentScale = ContentScale.FillBounds,
+                modifier = Modifier.offset((c.x * 1920f).px, (c.y * 1080f).px).size(w.px, h.px)
+                    .graphicsLayer { translationY = -(Settings.subPos.value * 21.6f + osd * 120f).spx })
         }
     }
 }
 
-/** A text button in the player's row: dim, and white and a little larger when focused (like Details' buttons). */
 @Composable
-private fun OsdText(label: String, on: Boolean, endAnchor: Boolean = false) {
-    val c by animateColorAsState(if (on) Color.White else Ink45, tween(220, easing = CssEase), label = "oc")
-    val sc by animateFloatAsState(if (on) 1.1f else 1f, tween(250, easing = Ease), label = "os")
-    T(label, 28f, weight = if (on) 400 else 300, colorProducer = { c },
-        modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(if (endAnchor) 1f else 0f, .5f) })
+private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
+    val bg by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = CssEase), label = "ib")
+    val sc by animateFloatAsState(if (on && !big) 1.08f else 1f, tween(250, easing = Ease), label = "is")
+    val size = if (big) 84f else 72f
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // the focused icon's name, above it
+        Box(Modifier.size(size.px, 44.px).graphicsLayer { alpha = if (big) 0f else bg }, contentAlignment = Alignment.TopCenter) {
+            T(b.label, 20f, weight = 400, color = Ink, maxLines = 1, modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true))
+        }
+        Box(Modifier.size(size.px).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).drawBehind {
+            if (big) drawCircle(Color.White.copy(.14f + .86f * bg))
+            else if (bg > 0f) drawCircle(Color.White.copy(.16f * bg))
+        }, contentAlignment = Alignment.Center) {
+            val ink = if (big) androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg) else androidx.compose.ui.graphics.lerp(Ink80, Ink, bg)
+            Lucide(b.icon, if (big) 36f else 34f, ink, filled = b.icon == "play" || b.icon == "pause")
+        }
+    }
 }
 
 @Composable
-private fun Bar(p: Float, on: Boolean) {
+private fun Bar(p: Float, buffered: Float, on: Boolean, time: String) {
     val h by animateFloatAsState(if (on) 8f else 4f, tween(200, easing = CssEase), label = "bh")
     val knob by animateFloatAsState(if (on) 1f else 0f, tween(250, easing = Ease), label = "bk")
-    Box(Modifier.padding(top = 44.px).fillMaxWidth().height(22.px).drawBehind {
-        val bh = h.spx
-        val y = size.height / 2 - bh / 2
-        val r = androidx.compose.ui.geometry.CornerRadius(bh / 2)
-        drawRoundRect(Ink20, Offset(0f, y), Size(size.width, bh), r)
-        drawRoundRect(Color.White, Offset(0f, y), Size(size.width * p, bh), r)
-        if (knob > 0f) drawCircle(Color.White.copy(knob), radius = 11.spx * (.4f + .6f * knob), center = Offset(size.width * p, size.height / 2))
-    })
+    BoxWithConstraints(Modifier.fillMaxWidth().height(70.px)) {
+        // the time above the knob while seeking
+        if (knob > 0f) Box(Modifier.offset(x = (1728f * p.coerceIn(0f, 1f) - 50f).coerceIn(0f, 1628f).px).width(100.px).graphicsLayer { alpha = knob },
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.clip(RoundedCornerShape(8.px)).background(Color.Black.copy(.7f)).padding(horizontal = 14.px, vertical = 4.px)) { T(time, 22f, weight = 400) }
+        }
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(22.px).drawBehind {
+            val bh = h.spx
+            val y = size.height / 2 - bh / 2
+            val r = androidx.compose.ui.geometry.CornerRadius(bh / 2)
+            drawRoundRect(Ink20, Offset(0f, y), Size(size.width, bh), r)
+            if (buffered > p) drawRoundRect(Color.White.copy(.35f), Offset(0f, y), Size(size.width * buffered.coerceAtMost(1f), bh), r)
+            drawRoundRect(Color.White, Offset(0f, y), Size(size.width * p, bh), r)
+            if (knob > 0f) drawCircle(Color.White.copy(knob), radius = 11.spx * (.4f + .6f * knob), center = Offset(size.width * p, size.height / 2))
+        })
+    }
 }
 
 @Composable
-private fun PButton(on: Boolean, icon: DrawScope.() -> Unit) {
-    val scale by animateFloatAsState(if (on) 1.18f else 1f, tween(250, easing = Ease), label = "pb")
-    val glow by animateFloatAsState(if (on) 1f else 0f, tween(200, easing = CssEase), label = "pg")
-    Box(
-        Modifier.size(84.px).graphicsLayer { scaleX = scale; scaleY = scale }.drawBehind {
-            if (glow > 0f) drawCircle(Brush.radialGradient(0f to Color.White.copy(.14f * glow), 1f to Color.Transparent), radius = size.minDimension * .62f)
-            icon()
-        }
-    )
-}
-
-private fun DrawScope.stroke(w: Float = 1.5f) = Stroke(width = w / 24f * 34.spx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-/** Icons are drawn on a 24-unit grid centred in the button (like the web's lucide icons at ~32px). */
-private fun DrawScope.u(x: Float) = x / 24f * 32.spx
-private fun DrawScope.at(x: Float, y: Float) = Offset(center.x + u(x - 12f), center.y + u(y - 12f))
-
-private fun DrawScope.playIcon() {
-    val p = Path().apply { val a = at(7f, 4f); moveTo(a.x, a.y); at(20f, 12f).let { lineTo(it.x, it.y) }; at(7f, 20f).let { lineTo(it.x, it.y) }; close() }
-    drawPath(p, Ink, style = stroke())
-}
-
-private fun DrawScope.pauseIcon() {
-    for (x in listOf(6f, 14f)) drawRoundRect(Ink, at(x, 4f), Size(u(4f), u(16f)), androidx.compose.ui.geometry.CornerRadius(u(1f)), style = stroke())
-}
-
-// Skip 10 s: lucide's rotate-ccw / rotate-cw (a 3/4 circle with a corner arrow), with "10" set inside by the button.
-private val skipBack by lazy { listOf("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5").map { androidx.compose.ui.graphics.vector.PathParser().parsePathString(it).toPath() } }
-private val skipFwd by lazy { listOf("M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5").map { androidx.compose.ui.graphics.vector.PathParser().parsePathString(it).toPath() } }
-
-private fun DrawScope.skipIcon(fwd: Boolean) {
-    val k = u(1f) * 1.25f // a little larger than the other icons so the number fits inside
-    translate(center.x - 12f * k, center.y - 12f * k) {
-        scale(k, k, Offset.Zero) {
-            for (p in if (fwd) skipFwd else skipBack) drawPath(p, Ink, style = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+private fun UpNext(ep: Episode, left: Int, auto: Boolean, a: Float) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a }.drawBehind {
+        drawRect(Brush.radialGradient(0f to Color.Black.copy(.88f), .55f to Color.Black.copy(.5f), 1f to Color.Transparent,
+            center = Offset(size.width, size.height), radius = size.width * .7f))
+    }) {
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 64.px).width(560.px).graphicsLayer { translationY = (1f - a) * 30.spx }) {
+            T(if (auto) "Up next in $left s" else "Up next", 20f, weight = 400, color = Ink60, letterSpacingEm = .06f)
+            T("S${ep.season} E${ep.n} · ${ep.name}", 30f, weight = 400, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 6.px, bottom = 20.px))
+            Box(Modifier.size(560.px, 315.px).border(3.px, Ink.copy(.9f), RoundedCornerShape(10.px)).clip(RoundedCornerShape(10.px)).background(Color(0xFF111111))) {
+                if (ep.still != null) AsyncImage("https://image.tmdb.org/t/p/w780${ep.still}", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (auto) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.px).background(Color.White.copy(.25f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(((10 - left) / 10f).coerceIn(0f, 1f)).background(Color.White))
+                }
+            }
+            T("OK plays it · Back keeps the credits", 20f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 14.px))
         }
     }
+}
+
+@Composable
+private fun PanelCard(spec: PanelSpec, fc: Int, fr: Int, fx: Int, a: Float) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.width(spec.width.px).graphicsLayer { alpha = a; translationY = (1f - a) * 30.spx }
+            .clip(RoundedCornerShape(18.px)).background(Color(0xFF0C0C10)).padding(start = 56.px, end = 56.px, top = 44.px, bottom = 48.px)) {
+            T(spec.title, 36f, weight = 500)
+            Row(Modifier.padding(top = 36.px), horizontalArrangement = Arrangement.spacedBy(80.px)) {
+                spec.cols.forEachIndexed { c, col ->
+                    Column(Modifier.width(col.width.px)) {
+                        val scroll = col.items.all { it is PItem.Option } && col.items.size > 6
+                        Box(Modifier.height(if (col.items.all { it is PItem.Option }) (minOf(col.items.size.coerceAtLeast(1), 6) * 92).px else androidx.compose.ui.unit.Dp.Unspecified)
+                            .then(if (scroll) Modifier.clip(RoundedCornerShape(12.px)) else Modifier)) {
+                            Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+                                .graphicsLayer { if (scroll && c == fc) translationY = -(fr - 4).coerceIn(0, col.items.size - 6) * 92f.spx }) {
+                                if (col.items.isEmpty()) col.empty?.let { T(it, 26f, weight = 300, color = Ink60, modifier = Modifier.padding(top = 18.px, start = 22.px)) }
+                                col.items.forEachIndexed { r, it ->
+                                    val on = c == fc && r == fr
+                                    when (it) {
+                                        is PItem.Option -> OptionRow(it, on)
+                                        is PItem.Step -> StepRow(it, if (on) fx else -1)
+                                        is PItem.Choice -> ChoiceRow(it, if (on) fx else -1)
+                                    }
+                                }
+                            }
+                        }
+                        col.note?.let { T(it, 18f, weight = 400, color = Ink45, lineHeight = 1.4f, modifier = Modifier.padding(top = 20.px)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OptionRow(o: PItem.Option, on: Boolean) {
+    val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "or")
+    val ink = androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg)
+    Row(Modifier.padding(bottom = 8.px).fillMaxWidth().height(84.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg)).padding(horizontal = 22.px),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            T(o.label, 26f, weight = 400, color = ink, maxLines = 1, ellipsis = true)
+            if (o.detail.isNotEmpty()) T(o.detail, 18f, weight = 400, color = androidx.compose.ui.graphics.lerp(Ink45, Color.Black.copy(.6f), bg), maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 4.px))
+        }
+        if (o.selected) Lucide("check", 26f, ink, stroke = 2.2f)
+    }
+}
+
+@Composable
+private fun StepRow(s: PItem.Step, f: Int) {
+    Column(Modifier.padding(bottom = 26.px)) {
+        T(s.title, 22f, weight = 400, color = Ink60)
+        Row(Modifier.padding(top = 10.px), verticalAlignment = Alignment.CenterVertically) {
+            StepBox("minus", f == 0)
+            T(s.value, 30f, weight = 400, align = TextAlign.Center, modifier = Modifier.width(220.px))
+            StepBox("plus", f == 1)
+        }
+    }
+}
+
+@Composable
+private fun StepBox(icon: String, on: Boolean) {
+    val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "sb")
+    Box(Modifier.size(80.px, 60.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
+        .border(1.5f.px, Ink20.copy(alpha = .2f * (1f - bg)), RoundedCornerShape(12.px)), contentAlignment = Alignment.Center) {
+        Lucide(icon, 28f, androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg), stroke = 2f)
+    }
+}
+
+@Composable
+private fun ChoiceRow(c: PItem.Choice, f: Int) {
+    Column(Modifier.padding(bottom = 26.px)) {
+        T(c.title, 22f, weight = 400, color = Ink60)
+        Row(Modifier.padding(top = 10.px), horizontalArrangement = Arrangement.spacedBy(14.px)) {
+            c.options.forEachIndexed { n, l ->
+                val on = n == f
+                val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "cr")
+                val ink = androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg)
+                Row(Modifier.height(64.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
+                    .border(1.5f.px, if (n == c.selected) Ink.copy(.7f * (1f - bg)) else Ink20.copy(alpha = .2f * (1f - bg)), RoundedCornerShape(12.px))
+                    .padding(horizontal = 24.px), verticalAlignment = Alignment.CenterVertically) {
+                    if (n == c.selected) { Lucide("check", 22f, ink, stroke = 2.2f); Spacer(Modifier.width(10.px)) }
+                    T(l, 24f, weight = 400, color = ink, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** Info: the source and what the box is doing with it (codecs, buffer, network, dropped frames). */
+@Composable
+private fun InfoPage(args: SourcesArgs, s: Stream?, i: PlayInfo?, a: Float) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a }.background(Color.Black.copy(.95f))) {
+        Column(Modifier.padding(start = 96.px, top = 140.px, end = 96.px)) {
+            @Composable fun head(t: String, top: Float) = T(t, 18f, weight = 400, color = Ink45, letterSpacingEm = .14f, modifier = Modifier.padding(top = top.px))
+            @Composable fun blocks(vararg kv: Pair<String, String?>) = Row(Modifier.padding(top = 14.px), horizontalArrangement = Arrangement.spacedBy(64.px)) {
+                kv.filter { it.second != null }.forEach { (k, v) ->
+                    Column { T(k, 18f, weight = 400, color = Ink45); T(v!!, 28f, weight = 400, modifier = Modifier.padding(top = 4.px)) }
+                }
+            }
+            head("SOURCE", 0f)
+            T(s?.let { (listOf(it.addon) + it.name.lines().map { l -> l.trim() }).filter { x -> x.isNotEmpty() }.distinct().joinToString(" · ") } ?: "Preview, no stream",
+                34f, weight = 400, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 10.px))
+            s?.title?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(2)?.joinToString("  ·  ")?.let {
+                T(it, 22f, weight = 400, color = Ink60, maxLines = 2, ellipsis = true, modifier = Modifier.padding(top = 8.px))
+            }
+            blocks("Size" to s?.sizeText?.ifEmpty { null }, "Player" to (i?.engine ?: "None"),
+                "Buffer" to i?.bufferedMs?.takeIf { it > 0 }?.let { "${it / 1000} s ahead" }, "Title" to (args.title + if (args.sub.isNotEmpty()) " · " + args.sub.substringBefore(" · ") else ""))
+            head("VIDEO", 44f)
+            blocks("Codec" to (i?.videoCodec ?: "—"), "Resolution" to i?.width?.takeIf { it > 0 }?.let { "$it × ${i.height}" },
+                "HDR" to (i?.hdr ?: if (i?.width ?: 0 > 0) "None" else null), "Frame rate" to i?.fps?.takeIf { it > 0 }?.let { "%.3f".format(it).trimEnd('0').trimEnd('.') },
+                "Bitrate" to i?.bitrate?.takeIf { it > 0 }?.let { "%.1f Mbps".format(it / 1e6) })
+            head("AUDIO", 44f)
+            blocks("Codec" to (i?.audioCodec ?: "—"), "Channels" to i?.channels?.let { channelsText(it) }, "Sample rate" to i?.sampleRate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
+                "Language" to i?.audioLang, "Output" to i?.output, "Delay" to signed(Settings.audioDelay.value))
+            head("NETWORK", 44f)
+            blocks("Speed now" to i?.bandwidth?.takeIf { it > 0 }?.let { "%.0f Mbps".format(it / 1e6) }, "Dropped frames" to (i?.dropped ?: 0).toString())
+        }
+        T("Back or OK closes", 22f, weight = 400, color = Ink45, modifier = Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 72.px))
+    }
+}
+
+// ---------- lucide icons (ISC licence), drawn from their 24-unit paths ----------
+
+private val ICONS: Map<String, List<String>> = mapOf(
+    "play" to listOf("M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"),
+    "pause" to listOf("M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"),
+    "skip-forward" to listOf("M21 4v16", "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"),
+    "rewind" to listOf("M12 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 12 18z", "M22 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 22 18z"),
+    CC to listOf("M10 9.17a3 3 0 1 0 0 5.66", "M17 9.17a3 3 0 1 0 0 5.66", "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"),
+    "audio-lines" to listOf("M2 10v3", "M6 6v11", "M10 3v18", "M14 8v7", "M18 5v13", "M22 10v3"),
+    "cloud" to listOf("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"),
+    "external-link" to listOf("M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),
+    "info" to listOf("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z", "M12 16v-4", "M12 8h.01"),
+    "settings" to listOf("M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915", "M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0z"),
+    "check" to listOf("M20 6 9 17l-5-5"),
+    "minus" to listOf("M5 12h14"),
+    "plus" to listOf("M5 12h14", "M12 5v14"),
+)
+private val iconPaths = HashMap<String, List<Path>>()
+private fun paths(name: String) = iconPaths.getOrPut(name) { ICONS[name].orEmpty().map { PathParser().parsePathString(it).toPath() } }
+
+@Composable
+private fun Lucide(name: String, sizePx: Float, color: Color, filled: Boolean = false, stroke: Float = 1.6f) {
+    Box(Modifier.size(sizePx.px).drawBehind {
+        val k = size.width / 24f
+        scale(k, k, Offset.Zero) {
+            for (p in paths(name)) {
+                if (filled) drawPath(p, color, style = Fill)
+                drawPath(p, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    })
 }
 
 /** The intro or recap being played now (IntroDB), with a couple of seconds' margin at its end. */

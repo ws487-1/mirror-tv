@@ -1,5 +1,17 @@
 # Changelog
 
+## v36
+- New player (round 18, Will's layout): the logo and episode at the top left; the clock, "Ends at" and what's playing (2160p · HDR10 · TrueHD 7.1 · 61 Mbps) at the top right. Under the bar sit the elapsed and remaining times, then one row of lucide icons: play/pause, next episode, previous episode | subtitles, audio, streams, open in another app, info, with the Playback cog on the right. The focused icon's name shows above it. Next and previous only show for series, when those episodes exist and have aired.
+- Subtitles panel: tracks (with SRT, PGS and so on), a delay stepper, four text sizes, position, and a background (shadow, box or none). Picture subtitles (PGS, VobSub) now show in ExoPlayer.
+- Audio panel: tracks with codec, channels and kHz; an audio delay stepper in 50 ms steps, remembered on this box; Output can be Passthrough or Decode on the box (also in Settings > Playback).
+- Streams panel: your addons' playable streams for this title. Switching keeps your place.
+- Info page: source, size, player, buffer, video codec, resolution, HDR, frame rate, bitrate, audio details, network speed and dropped frames.
+- Playback cog: speed (0.5x to 2x), picture (Fit, Zoom, Stretch), the player (ExoPlayer or VLC, switching keeps your place), and Up next.
+- Up next: in an episode's credits (from IntroDB, or the last 30 s) the next episode's still shows with a 10 s countdown. OK plays it now, Back keeps the credits. The next episode plays its first source, from the same addon where it can.
+- Skip intro / recap only shows once the video is really playing, and fades and slides in and out.
+- REMUX crash: ExoPlayer is now released before VLC starts, instead of both holding memory at once. Settings > About > Crash report shows why Mirror last closed (crash, out of memory...) and what the player was doing, for a photo.
+- Details: the director (films) or creators (series) lead the cast row, behind a thin divider. Series cast now comes from every season, so anthologies like Black Mirror get photos. The row holds up to 30 people (was 12).
+
 ## v35
 - Explore is now genre-12 (Will's pick, round 16): Genres on the left, All / Movies / Series over the sorts and sub-genres, the focused title's logo (or name), info and story beside its art, and a 6 x 2 grid of posters sized and spaced like Library. The grid never ends: Down past the second row slides the next 6 x 2 page up, already loaded and decoded. No page counter, no "Action / Kung fu" heading. A chevron under the posters shows while there's more. The art opens into Details with the usual expand, and closes back into it.
 - Lists move like a grid: Right from a genre lands on the sub-genre level with it (or the nearest), Left goes back the same way. Outlines and the chosen background change at once, without animation, so fast scrolling never loses them. Every genre's first list loads when Explore opens (its first art ready for the blurred background, which keeps the last art instead of going black), and every sub-genre of the genre you're on loads after a short pause.
