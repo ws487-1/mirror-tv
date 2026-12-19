@@ -122,13 +122,10 @@ class TourShots {
         ui { nav.home() }; pause(1500)
         // Explore
         go(Screen.Browse("explore"), 7000); shot("20-explore")
-        right(2); pause(3000); shot("21-explore-moved")
-        down(); pause(3000); shot("22-explore-genres")
-        down(); pause(3000); shot("23-explore-grid")
-        ui { nav.home() }; pause(1500)
-        go(Screen.Genre("Sci-Fi", "movie"), 7000); shot("24-genre-page")
-        ui { nav.home() }; pause(1500)
-        go(Screen.Genre("Crime", "tv"), 7000); shot("25-genre-page-series")
+        down(3); pause(3000); shot("21-explore-genre-moved")
+        right(); pause(3000); shot("22-explore-subs")
+        right(); pause(3000); shot("23-explore-grid")
+        down(2); pause(4000); shot("24-explore-next-page")
         ui { nav.home() }; pause(1500)
         // Search
         go(Screen.Search, 5000); shot("30-search")

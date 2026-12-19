@@ -46,6 +46,22 @@ class ExploreShot {
         println("NETTEST " + r.map { it.items.size }.exceptionOrNull()?.toString() + " " + r.getOrNull()?.items?.size)
     }
 
+    @Test fun castPage() {
+        rule.mainClock.autoAdvance = false
+        pause(9000)
+        im.wills.mirror.ui.Greeting.skip()
+        pause(2000)
+        for ((type, id) in listOf("movie" to 335984, "tv" to 95396)) {
+            val d = kotlinx.coroutines.runBlocking { im.wills.mirror.data.Tmdb.details(type, id) }
+            println("CREW $type $id directors=${d.directors} writers=${d.writers}")
+            rule.runOnUiThread { nav().push(im.wills.mirror.ui.Screen.Details(d.item)) }
+            pause(9000)
+            key(im.wills.mirror.ui.Key.Down, 3); pause(5000)
+            shot("cast-$type")
+            key(im.wills.mirror.ui.Key.Back); pause(3000)
+        }
+    }
+
     @Test fun explore() {
         rule.mainClock.autoAdvance = false
         pause(9000)
