@@ -1,5 +1,7 @@
 package im.wills.mirror.ui
 
+import im.wills.mirror.ffmpeg.AudioOut
+
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.animation.animateColorAsState
@@ -185,6 +187,13 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var nextEp by remember { mutableStateOf<Episode?>(null) }
     var prevEp by remember { mutableStateOf<Episode?>(null) }
     var upDismissed by remember { mutableStateOf(false) }
+    // Episodes side list (mockup ep-B): seasons, episodes per season, focus (-1 = the season tabs)
+    var epOpen by remember { mutableStateOf(false) }
+    var epSeasons by remember { mutableStateOf<List<Int>>(emptyList()) }
+    val epLists = remember { androidx.compose.runtime.mutableStateMapOf<Int, List<Episode>>() }
+    var epSeason by remember { mutableIntStateOf(args.season) }
+    var epRow by remember { mutableIntStateOf(0) }
+    var epTop by remember { mutableIntStateOf(0) }
     var upLeft by remember { mutableIntStateOf(10) }
     // the Streams panel's list, loaded when it first opens
     val streams = remember { mutableStateListOf<Stream>() }
@@ -249,6 +258,14 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (e != null) {
             e.onFirstFrame = { main.post { firstFrame = true } }
             e.onCues = { c -> main.post { if (engine === e) cues = c } }
+            if (e is ExoEngine && stream != null) e.onAudioRetry = { next, msg -> main.post {
+                if (engine !== e) return@post
+                val at = handOver().takeIf { it > 0 } ?: (resumeAt * 1000L)
+                resumed = true
+                Crashes.player("ExoPlayer: audio output failed (${e.out}, step ${e.retry}). Restarting at ${clock((at / 1000).toInt())}, step $next")
+                engine = ExoEngine(ctx, stream, at, next)
+                say(msg)
+            } }
             e.onError = { msg, fallback -> main.post {
                 if (engine !== e) return@post
                 if (fallback && e is ExoEngine && stream != null) {
@@ -336,7 +353,9 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             val eps = Tmdb.season(id, args.season)
             val lastInSeason = eps.none { it.n > args.episode }
             val firstInSeason = args.episode <= (eps.minOfOrNull { it.n } ?: 1)
-            val seasons = if (lastInSeason || firstInSeason) Tmdb.details("tv", id).seasons.map { it.number }.filter { it > 0 }.sorted() else emptyList()
+            val seasons = Tmdb.details("tv", id).seasons.map { it.number }.filter { it > 0 }.sorted()
+            epSeasons = seasons
+            epLists[args.season] = eps
             nextEp = eps.firstOrNull { it.n == args.episode + 1 }?.takeIf(::aired)
                 ?: if (lastInSeason) seasons.firstOrNull { it > args.season }?.let { Tmdb.season(id, it).firstOrNull()?.takeIf(::aired) } else null
             prevEp = eps.firstOrNull { it.n == args.episode - 1 }
@@ -392,6 +411,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         add(Btn("play", if (playing) "pause" else "play", if (playing) "Pause" else "Play"))
         if (nextEp != null) add(Btn("next", "skip-forward", "Next episode"))
         if (prevEp != null) add(Btn("prev", "rewind", "Previous episode"))
+        if (isEpisode && args.item != null) add(Btn("episodes", "list-video", "Episodes"))
         add(Btn("subs", CC, "Subtitles"))
         add(Btn("audio", "audio-lines", "Audio"))
         add(Btn("streams", "cloud", "Streams"))
@@ -425,12 +445,12 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                     PItem.Step("Audio delay", signed(audioDelay),
                         { audioDelay = (audioDelay - 50).coerceAtLeast(-3000); Settings.audioDelay.value = audioDelay; e?.setAudioDelay(audioDelay) },
                         { audioDelay = (audioDelay + 50).coerceAtMost(3000); Settings.audioDelay.value = audioDelay; e?.setAudioDelay(audioDelay) }),
-                    if (vlc) null else PItem.Choice("Output", listOf("Passthrough", "Decode on the box"), if (Settings.audioOut.value == "decode") 1 else 0) {
-                        val v = if (it == 1) "decode" else "passthrough"
-                        if (v != Settings.audioOut.value) { Settings.audioOut.value = v; rebuild(false); say(if (it == 1) "The box now decodes the sound" else "Dolby and DTS now go to the TV as they are") }
+                    if (vlc) null else PItem.Choice("Output", AudioOut.entries.map { it.label }, AudioOut.of(Settings.audioOut.value).ordinal) {
+                        val v = AudioOut.entries[it]
+                        if (v.key != Settings.audioOut.value) { Settings.audioOut.value = v.key; rebuild(false); say("Sound output: ${v.label}") }
                     },
                 ), note = "Delay is remembered on this box. Sound behind the picture (a soundbar on optical, say): go below 0. " +
-                    "Passthrough sends Dolby and DTS to the TV as they are; Decode turns them into plain sound on the box, which can stop a soundbar's lag."),
+                    "Automatic sends the sound as it is when your TV or receiver takes it, otherwise turns it into Dolby Digital 5.1, otherwise plain sound. Stereo mixes everything down to two channels."),
             ))
             "streams" -> PanelSpec("Streams", 1600f, listOf(
                 PCol(1488f, streams.map { s ->
@@ -467,8 +487,23 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (spec.cols[0].items.isEmpty() && spec.cols.size > 1) pc = 1
         if (spec.cols[pc].items.getOrNull(pr) is PItem.Choice) px = (spec.cols[pc].items[pr] as PItem.Choice).selected
     }
+    fun loadSeason(n: Int) {
+        val id = args.item?.id ?: return
+        if (epLists.containsKey(n)) return
+        scope.launch { runCatching { Tmdb.season(id, n) }.getOrNull()?.let { epLists[n] = it } }
+    }
+    fun openEpisodes() {
+        epSeason = args.season
+        loadSeason(args.season)
+        val l = epLists[args.season].orEmpty()
+        epRow = l.indexOfFirst { it.n == args.episode }.coerceAtLeast(0)
+        epTop = (epRow - 1).coerceAtLeast(0)
+        epOpen = true
+        shown = false
+    }
     fun press(b: String) {
         when (b) {
+            "episodes" -> openEpisodes()
             "play" -> toggle()
             "next" -> nextEp?.let(::goEpisode)
             "prev" -> prevEp?.let(::goEpisode)
@@ -494,6 +529,34 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     nav.handler(entry.uid) { k ->
         bump++
         if (infoOpen) { if (k == Key.Back || k == Key.Ok) infoOpen = false; return@handler true }
+        if (epOpen) {
+            val list = epLists[epSeason].orEmpty()
+            val si = epSeasons.indexOf(epSeason)
+            fun season(d: Int) {
+                val n = epSeasons.getOrNull(si + d) ?: return
+                epSeason = n; loadSeason(n); epTop = 0
+            }
+            when (k) {
+                Key.Back -> epOpen = false
+                Key.Up -> if (epRow > 0) epRow-- else epRow = -1
+                Key.Down -> if (epRow < list.size - 1) epRow++
+                Key.Left -> if (epRow < 0) season(-1) else epOpen = false
+                Key.Right -> if (epRow < 0) season(1)
+                Key.Ok, Key.LongOk -> when {
+                    epRow < 0 -> { epRow = 0; epTop = 0 }
+                    else -> list.getOrNull(epRow)?.let { ep ->
+                        val today = LocalDate.now().toString()
+                        when {
+                            ep.season == args.season && ep.n == args.episode -> epOpen = false
+                            ep.airDate.isEmpty() || ep.airDate > today -> say(if (ep.airDate.isEmpty()) "This episode hasn't aired yet" else "This episode airs on ${ep.airDate}")
+                            else -> goEpisode(ep)
+                        }
+                    }
+                }
+                else -> {}
+            }
+            return@handler true
+        }
         panel?.let { kind ->
             val spec = panelSpec(kind)
             val cols = spec.cols
@@ -640,6 +703,18 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         // Up next: in the credits of an episode, the next one's still with a countdown (Back keeps the credits)
         if (upA > 0f) nextEp?.let { ep -> UpNext(ep, upLeft, Settings.autoNextEp.value, upA) }
 
+        // Episodes: a list down the right side while the picture keeps playing on the left
+        val epA by animateFloatAsState(if (epOpen) 1f else 0f, tween(320, easing = Ease), label = "ep")
+        if (epA > 0f) {
+            val list = epLists[epSeason].orEmpty()
+            // keep the focused row on screen: rows are 112 px, the focused one 350, in 800 px of list
+            if (epRow >= 0) {
+                if (epRow < epTop) epTop = epRow
+                while (epTop < epRow && (epRow - epTop) * 112 + 350 > 800) epTop++
+            }
+            EpisodesSide(list, epSeasons, epSeason, epRow, epTop, args.season, args.episode, args.imdb ?: args.title, pos, total, epA)
+        }
+
         // notes (resumed, switched to VLC) show briefly on their own, controls or not
         val noteA by animateFloatAsState(if (note != null) 1f else 0f, tween(300, easing = CssEase), label = "nt")
         var lastNote by remember { mutableStateOf("") }
@@ -757,6 +832,99 @@ private fun Bar(p: Float, buffered: Float, on: Boolean, time: String) {
             drawRoundRect(Color.White, Offset(0f, y), Size(size.width * p, bh), r)
             if (knob > 0f) drawCircle(Color.White.copy(knob), radius = 11.spx * (.4f + .6f * knob), center = Offset(size.width * p, size.height / 2))
         })
+    }
+}
+
+/** Mockup ep-B: the season's episodes down the right side; the focused one opens up with its still and summary. */
+@Composable
+private fun EpisodesSide(
+    list: List<Episode>, seasons: List<Int>, season: Int, row: Int, top: Int, nowSeason: Int, nowEp: Int, showKey: String,
+    pos: Int, total: Int, a: Float,
+) {
+    val x0 = 1124
+    val today = remember { LocalDate.now().toString() }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a }) {
+        Box(Modifier.align(Alignment.TopEnd).size(900.px, 1080.px).background(
+            Brush.horizontalGradient(0f to Color.Transparent, .18f to Color(0xE6080810), 1f to Color(0xF7080810))))
+        Column(Modifier.offset(x0.px, 72.px).width(700.px).graphicsLayer { translationX = (1f - a) * 40.spx }) {
+            T("EPISODES", 18f, weight = 400, color = Ink60, letterSpacingEm = .14f)
+            // season tabs: the shown one is bright; underlined when the tabs have focus
+            Row(Modifier.padding(top = 14.px).height(52.px), verticalAlignment = Alignment.CenterVertically) {
+                val si = seasons.indexOf(season).coerceAtLeast(0)
+                // a window of seasons that fits the 700 px: the shown one and its neighbours
+                val from = (si - 1).coerceAtLeast(0).coerceAtMost((seasons.size - 4).coerceAtLeast(0))
+                if (from > 0) NavChevron(ChevronDir.Left, Modifier.padding(end = 8.px))
+                seasons.drop(from).take(4).forEach { n ->
+                    val on = n == season
+                    Column(Modifier.padding(end = 44.px)) {
+                        T("Season $n", 28f, weight = if (on) 500 else 400, color = if (on) Ink else Ink45)
+                        Box(Modifier.padding(top = 6.px).height(3.px).width(if (on && row < 0) 120.px else 0.px).background(Ink))
+                    }
+                }
+                if (from + 4 < seasons.size) NavChevron(ChevronDir.Right)
+            }
+            Box(Modifier.padding(top = 20.px).height(800.px).fillMaxWidth().clip(RoundedCornerShape(12.px))) {
+                if (list.isEmpty()) T("Loading episodes…", 24f, weight = 300, color = Ink60, modifier = Modifier.padding(top = 20.px, start = 20.px))
+                Column {
+                    // only whole rows: none is ever cut off at the bottom edge
+                    var used = 0
+                    val fit = list.drop(top).withIndex().takeWhile { (k, _) -> used += if (top + k == row) 350 else 112; used <= 800 }.map { it.value }
+                    fit.forEachIndexed { k, e ->
+                        val i = top + k
+                        val prog = Library.progressOf(Library.progressKey(showKey, e.season, e.n))
+                        val playing = e.season == nowSeason && e.n == nowEp
+                        val done = prog?.done == true
+                        val part = when {
+                            playing && total > 0 -> pos.toFloat() / total
+                            prog != null && !done && prog.dur > 0 -> prog.pos.toFloat() / prog.dur
+                            else -> 0f
+                        }
+                        val aired = e.airDate.isNotEmpty() && e.airDate <= today
+                        val when_ = if (aired) null else if (e.airDate.isEmpty()) "Not aired yet" else "Airs ${e.airDate}"
+                        val sub = listOfNotNull(if (playing) "Playing now" else null, when_, e.runtime.takeIf { it > 0 }?.let { "${it}m" }).joinToString(" · ")
+                        key(e.season, e.n) {
+                            if (i == row) Column(Modifier.padding(bottom = 20.px).width(700.px).height(330.px).clip(RoundedCornerShape(12.px))
+                                    .background(Ink.copy(.08f)).padding(20.px)) {
+                                Row {
+                                    EpStill(e, 300f, 169f, part, done)
+                                    Column(Modifier.padding(start = 24.px).width(336.px)) {
+                                        T("Episode ${e.n}", 20f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 2.px))
+                                        T(e.name, 30f, weight = 500, maxLines = 2, ellipsis = true, lineHeight = 1.2f, modifier = Modifier.padding(top = 8.px))
+                                        T(sub, 20f, weight = 400, color = if (playing) Ink else Ink60, modifier = Modifier.padding(top = 14.px))
+                                    }
+                                }
+                                if (e.overview.isNotBlank()) T(e.overview, 20f, weight = 400, color = Ink80, lineHeight = 1.45f, maxLines = 3, ellipsis = true,
+                                    modifier = Modifier.padding(top = 22.px).width(660.px))
+                            } else Row(Modifier.height(112.px).padding(start = 20.px).graphicsLayer { alpha = if (aired) 1f else .55f }) {
+                                EpStill(e, 160f, 90f, part, done)
+                                T("${e.n}", 22f, weight = 400, color = Ink45, modifier = Modifier.padding(start = 24.px, top = 14.px).width(40.px))
+                                Column(Modifier.padding(top = 14.px)) {
+                                    T(e.name, 24f, weight = 400, color = if (playing) Ink else Ink80, maxLines = 1, ellipsis = true, modifier = Modifier.width(430.px))
+                                    T(sub, 18f, weight = 400, color = if (playing) Ink else Ink45, modifier = Modifier.padding(top = 6.px))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val below = list.isNotEmpty() && run {
+            var h = 0; var i = top
+            while (i < list.size && h <= 800) { h += if (i == row) 350 else 112; i++ }
+            h > 800
+        }
+        if (below) NavChevron(ChevronDir.Down, Modifier.offset((x0 + 332).px, 1000.px))
+    }
+}
+
+@Composable
+private fun EpStill(e: Episode, w: Float, h: Float, part: Float, done: Boolean) {
+    Box(Modifier.size(w.px, h.px).clip(RoundedCornerShape(6.px)).background(Color(0xFF16161A))) {
+        if (e.still != null) AsyncImage("https://image.tmdb.org/t/p/${if (w > 200) "w780" else "w300"}${e.still}", null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (done) Box(Modifier.align(Alignment.TopEnd).padding(8.px).size(30.px).clip(CircleShape).background(Color.Black.copy(.55f)),
+            contentAlignment = Alignment.Center) { Lucide("check", 18f, Ink, stroke = 2.4f) }
+        if (part > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(part.coerceIn(0f, 1f)).height(5.px).background(Color.White))
     }
 }
 
@@ -909,6 +1077,7 @@ private val ICONS: Map<String, List<String>> = mapOf(
     "skip-forward" to listOf("M21 4v16", "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"),
     "rewind" to listOf("M12 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 12 18z", "M22 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 22 18z"),
     CC to listOf("M10 9.17a3 3 0 1 0 0 5.66", "M17 9.17a3 3 0 1 0 0 5.66", "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"),
+    "list-video" to listOf("M21 5H3", "M10 12H3", "M10 19H3", "M15 12.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997a1 1 0 0 1-1.517-.86z"),
     "audio-lines" to listOf("M2 10v3", "M6 6v11", "M10 3v18", "M14 8v7", "M18 5v13", "M22 10v3"),
     "cloud" to listOf("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9"),
     "external-link" to listOf("M15 3h6v6", "M10 14 21 3", "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),

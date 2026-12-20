@@ -20,14 +20,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import im.wills.mirror.data.Crashes
 import im.wills.mirror.data.Stream
+import im.wills.mirror.ffmpeg.AudioOut
+import im.wills.mirror.ffmpeg.Bitstreams
+import im.wills.mirror.ffmpeg.MirrorRenderers
+import im.wills.mirror.ffmpeg.bitstreamsFor
+import im.wills.mirror.ffmpeg.outputText
 import im.wills.mirror.data.Settings
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -139,13 +141,33 @@ fun resolutionText(w: Int, h: Int): String? = when {
     else -> "${h}p"
 }
 
+/**
+ * ExoPlayer's memory budget for loaded video. Its buffer lives on the Java heap, so on boxes with 2 GB of RAM or less
+ * a big REMUX (40-100 Mb/s) can't be allowed the default 128 MB. Sized from the app's heap, with a low-RAM ceiling.
+ */
+internal fun bufferBytes(ctx: Context): Int {
+    val mb = 1024 * 1024
+    val heap = Runtime.getRuntime().maxMemory()
+    val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+    val fromHeap = ((heap - 192L * mb) * 2 / 5).coerceIn(32L * mb, 128L * mb).toInt()
+    val lowRam = am.isLowRamDevice || mem.totalMem < 2_600L * mb
+    return if (lowRam) fromHeap.coerceAtMost(64 * mb) else fromHeap
+}
+
+/**
+ * [retry] counts restarts after the TV or receiver failed to take the sound (see ffmpeg.bitstreamsFor): each step
+ * sends it less as a bitstream, ending with plain sound decoded on the box.
+ */
 @UnstableApi
-class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L) : Engine {
+class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L, val retry: Int = 0) : Engine {
     override val name = "ExoPlayer"
     override val scalesItself = false
     override var onFirstFrame: () -> Unit = {}
     override var onError: (String, Boolean) -> Unit = { _, _ -> }
     override var onCues: (List<SubCue>) -> Unit = {}
+    /** The output failed to start the sound: the player restarts at the same point with retry = [next]. */
+    var onAudioRetry: (next: Int, message: String) -> Unit = { _, _ -> }
     private var size: VideoSize = VideoSize.UNKNOWN
     private val app = ctx.applicationContext
     private var released = false
@@ -154,34 +176,29 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L) : Engin
     private var subDelayMs = 0
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     /** Settings > Audio output, fixed for this engine (the player makes a new one when it changes). */
-    private val decode = Settings.audioOut.value == "decode"
+    val out = AudioOut.of(Settings.audioOut.value)
+    private val allow = bitstreamsFor(out, retry)
+    // what the sound is doing now, for the Info page
+    @Volatile private var audioDecoder: String? = null
+    @Volatile private var audioEncoding = C.ENCODING_INVALID
 
     /**
-     * The audio sink tells ExoPlayer where playback is, and the picture follows it. Shifting that position by the
-     * delay moves the picture against the sound: reporting later (+) shows frames sooner, so the sound lands later.
-     * Decode on the box: the TV gets plain PCM instead of a Dolby / DTS bitstream it might pass on with lag.
+     * Mirror's renderers: FFmpeg decodes what the box and TV can't (TrueHD, DTS) and re-encodes surround to Dolby
+     * Digital 5.1 when that's what the output takes. The sink shifts its clock by the audio delay: reporting later (+)
+     * shows frames sooner, so the sound lands later.
      */
-    private val renderers = object : DefaultRenderersFactory(ctx) {
-        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
-            val b = DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            if (decode) b.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-            return object : ForwardingAudioSink(b.build()) {
-                override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
-                    val v = super.getCurrentPositionUs(sourceEnded)
-                    return if (v == AudioSink.CURRENT_POSITION_NOT_SET) v else v + delayUs
-                }
-            }
-        }
-    }.setEnableDecoderFallback(true)
+    private val renderers = MirrorRenderers(ctx, out, allow) { delayUs }
 
     private val p: ExoPlayer = run {
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(s.headers)
             .setUserAgent(s.headers["User-Agent"] ?: "Mirror").setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // A smaller buffer than ExoPlayer's default (up to 128 MB for video): boxes with 1.5-2 GB of RAM.
+        // No back buffer (it counts against the same budget: 10 s of an 80 Mb/s REMUX is 100 MB), and a byte cap
+        // sized from the device rather than ExoPlayer's 128 MB default.
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 40_000, 2_000, 4_000)
-            .setTargetBufferBytes(64 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false)
-            .setBackBuffer(10_000, true).build()
+            .setBufferDurationsMs(15_000, 45_000, 2_500, 5_000)
+            .setTargetBufferBytes(bufferBytes(ctx)).setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false).build()
         ExoPlayer.Builder(ctx, renderers).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(http))
             .setLoadControl(load).build().also { x ->
                 // Settings > Playback: preferred audio language; subtitles off, or a preferred language
@@ -213,6 +230,19 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L) : Engin
             }
         })
         override fun onPlayerError(e: PlaybackException) {
+            // The TV, soundbar or receiver said it takes this sound but then failed to: restart sending it less as a
+            // bitstream (Nuvio's rescue), before blaming the source or handing over to VLC.
+            if (e.errorCode in 5001..5004 && allow != Bitstreams.NONE) {
+                val failed = generateSequence(e as Throwable) { it.cause }.firstNotNullOfOrNull {
+                    (it as? AudioSink.InitializationException)?.format ?: (it as? AudioSink.WriteException)?.format
+                }?.sampleMimeType
+                val next = if (out == AudioOut.AUTO && retry == 0 && failed != androidx.media3.common.MimeTypes.AUDIO_AC3) 1
+                    else generateSequence(retry + 1) { it + 1 }.first { bitstreamsFor(out, it) == Bitstreams.NONE }
+                val what = codec(failed) ?: "This sound"
+                onAudioRetry(next, if (bitstreamsFor(out, next) == Bitstreams.AC3_ONLY) "$what didn't play through the TV, so the box turns it into Dolby Digital 5.1"
+                    else "$what didn't play through the TV, so the box decodes it")
+                return
+            }
             val format = e.errorCode in 4001..4005 || e.errorCode in 3001..3004
             onError("This source couldn't be played (" + e.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ') + ")", format)
         }
@@ -229,8 +259,17 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L) : Engin
     private fun unsupported(g: List<Tracks.Group>) = g.flatMap { gr -> (0 until gr.length).map { gr.getTrackFormat(it) } }
         .map { codec(it.sampleMimeType) ?: videoCodec(it.sampleMimeType) ?: "?" }.distinct().joinToString(", ")
 
+    private val analytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        override fun onAudioDecoderInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, name: String, initializedTimestampMs: Long, initializationDurationMs: Long) { audioDecoder = name }
+        override fun onAudioTrackInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, c: AudioSink.AudioTrackConfig) {
+            audioEncoding = c.encoding
+            Crashes.player("Audio out: ${c.encoding} ${c.channelConfig} ${c.sampleRate} Hz · decoder ${audioDecoder ?: "none (passthrough)"} · $out/$allow")
+        }
+    }
+
     init {
         p.addListener(listener)
+        p.addAnalyticsListener(analytics)
         p.setMediaItem(MediaItem.fromUri(s.url!!), startMs)
         p.playWhenReady = true
         p.prepare()
@@ -306,7 +345,7 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L) : Engin
         return PlayInfo(
             name, videoCodec(v?.sampleMimeType), v?.width ?: 0, v?.height ?: 0, v?.frameRate?.takeIf { it > 0 } ?: 0f, hdr,
             codec(a?.sampleMimeType), a?.channelCount?.takeIf { it > 0 } ?: 0, a?.sampleRate?.takeIf { it > 0 } ?: 0, langName(a?.language),
-            if (decode) "Decoded on the box" else "Passthrough when the TV takes it",
+            outputText(audioDecoder, audioEncoding) ?: out.label,
             p.totalBufferedDuration, p.bufferedPosition,
             DefaultBandwidthMeter.getSingletonInstance(app).bitrateEstimate,
             p.videoDecoderCounters?.droppedBufferCount ?: 0,
@@ -330,7 +369,7 @@ class VlcEngine(ctx: Context, private val s: Stream, startMs: Long) : Engine {
     override var onCues: (List<SubCue>) -> Unit = {}
     // Subtitle look from the Subtitles panel (VLC draws its own subtitles): text scale and lift, read when it starts.
     private val lib = LibVLC(ctx.applicationContext, arrayListOf(
-        "--http-reconnect", "--network-caching=3000", "--audio-time-stretch",
+        "--http-reconnect", "--network-caching=2000", "--file-caching=1000", "--audio-time-stretch",
         "--sub-text-scale=" + (SUB_SIZES[Settings.subSize.value.coerceIn(0, SUB_SIZES.size - 1)] / 46f * 100).toInt(),
         "--sub-margin=" + Settings.subPos.value * 11,
         "--freetype-background-opacity=" + if (Settings.subBg.value == "box") 160 else 0,
@@ -348,7 +387,8 @@ class VlcEngine(ctx: Context, private val s: Stream, startMs: Long) : Engine {
         if (startMs > 0) addOption(":start-time=${startMs / 1000}")
         addOption(":audio-language=" + Settings.audioLang.value)
         if (Settings.subLang.value == "off") addOption(":no-sub-autodetect-file") else addOption(":sub-language=" + Settings.subLang.value)
-        setHWDecoderEnabled(true, false)
+        // hardware video only: a cheap box can never decode 4K in software, and trying is what runs it out of memory
+        setHWDecoderEnabled(true, true)
     }
 
     init {

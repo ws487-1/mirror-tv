@@ -1,5 +1,15 @@
 # Changelog
 
+## v37
+- REMUX sound: Mirror now has its own FFmpeg audio decoder (an audio-only LGPL build, about 1.5 MB per CPU type). TrueHD, DTS and DTS-HD play inside ExoPlayer with the 4K picture still on the box's video chip, instead of handing the whole film to VLC.
+- Audio output (Settings > Playback and the player's Audio panel) has four choices. **Automatic** (default for everyone): the original goes to the TV or receiver as it is when it says it takes it; otherwise surround is turned into Dolby Digital 5.1, which HDMI ARC and optical carry; otherwise plain sound. **Passthrough**: the original when accepted, else plain sound, never re-encoded. **Dolby Digital 5.1**: always re-encode (except tracks already Dolby Digital). **Stereo**: decoded and mixed down to two channels. Everyone starts on Automatic.
+- If the TV or receiver claims a format but fails to play it, the player restarts once at the same spot sending less as a bitstream (first Dolby Digital 5.1, then plain sound), with a note saying so.
+- Media3 1.12 (fixes DTS-HD "AudioTrack init failed" on low-memory boxes).
+- Memory: no back buffer, and the video buffer is sized from the device (64 MB at most on 2 GB boxes).
+- VLC is now only a last resort for files ExoPlayer can't open, and it never tries to decode video in software.
+- Info page: Output says what's really happening (Passthrough, Re-encoded to Dolby Digital 5.1, Decoded on the box).
+- Episodes button in the player (series): a list down the right side while the picture keeps playing (mockup B). Season tabs at the top (Up from the first episode, Left/Right to change season), watched ticks and progress lines, the playing episode marked. The focused episode opens up with its still and summary. OK plays it; Back or Left closes.
+
 ## v36
 - New player (round 18, Will's layout): the logo and episode at the top left; the clock, "Ends at" and what's playing (2160p · HDR10 · TrueHD 7.1 · 61 Mbps) at the top right. Under the bar sit the elapsed and remaining times, then one row of lucide icons: play/pause, next episode, previous episode | subtitles, audio, streams, open in another app, info, with the Playback cog on the right. The focused icon's name shows above it. Next and previous only show for series, when those episodes exist and have aired.
 - Subtitles panel: tracks (with SRT, PGS and so on), a delay stepper, four text sizes, position, and a background (shadow, box or none). Picture subtitles (PGS, VobSub) now show in ExoPlayer.

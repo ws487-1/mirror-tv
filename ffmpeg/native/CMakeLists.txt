@@ -1,0 +1,13 @@
+# Mirror's FFmpeg audio decoder JNI library. Built by scripts/build-ffmpeg.sh (FFMPEG_DIR = installed static FFmpeg).
+cmake_minimum_required(VERSION 3.21.0)
+set(CMAKE_CXX_STANDARD 17)
+project(mirrorffmpeg C CXX)
+foreach(lib avcodec swresample avutil)
+  add_library(${lib} STATIC IMPORTED)
+  set_target_properties(${lib} PROPERTIES IMPORTED_LOCATION ${FFMPEG_DIR}/lib/lib${lib}.a)
+endforeach()
+include_directories(${FFMPEG_DIR}/include)
+add_library(mirrorffmpeg SHARED ffmpeg_jni.cc)
+set_target_properties(mirrorffmpeg PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+target_link_libraries(mirrorffmpeg PRIVATE avcodec swresample avutil log m)
+target_link_options(mirrorffmpeg PRIVATE "-Wl,-Bsymbolic" "-Wl,--exclude-libs,ALL" "-Wl,-z,max-page-size=16384")

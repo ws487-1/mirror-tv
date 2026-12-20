@@ -171,7 +171,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             choice("ratingTmdb", "TMDB", "TMDB users' average score.", Settings.ratingTmdb, ON_OFF),
         ),
         "Playback" to buildList {
-            add(SRow("player", "Player", "ExoPlayer hands over to libVLC by itself when the box can't decode a stream.",
+            add(SRow("player", "Player", "ExoPlayer plays everything it can, with FFmpeg decoding TrueHD and DTS sound. libVLC takes over by itself only for files ExoPlayer can't open.",
                 PLAYERS.first { it.first == Settings.player.value }.second.let { if (Settings.player.value == "external" && Settings.externalName.value.isNotEmpty()) "$it · ${Settings.externalName.value}" else it },
                 menu = Menu("Player", PLAYERS.map { (id, name) ->
                     MenuItem(name, { Settings.player.value == id }) { if (id == "external") pickApp() else Settings.player.value = id }
@@ -186,7 +186,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
             add(choice("subSize", "Subtitle size", "Also in the player's Subtitles panel, with position and background.", Settings.subSize, SUBS))
-            add(choice("audioOut", "Audio output", "Passthrough sends Dolby and DTS to the TV as they are. Decode on the box turns them into plain sound first, which can cure a soundbar's lag. Also in the player's Audio panel.", Settings.audioOut, listOf("passthrough" to "Passthrough", "decode" to "Decode on the box")))
+            add(choice("audioOut", "Audio output", "Automatic sends Dolby, DTS and TrueHD to your TV or receiver as they are when it takes them, otherwise turns surround into Dolby Digital 5.1 (which HDMI ARC and optical carry), otherwise plain sound. Passthrough never re-encodes. Stereo mixes down to two channels. Also in the player's Audio panel.", Settings.audioOut, im.wills.mirror.ffmpeg.AudioOut.entries.map { it.key to it.label }))
             add(choice("autoNextEp", "Up next", "In an episode's credits, the next episode starts after a 10 second countdown.", Settings.autoNextEp, listOf(true to "Plays by itself", false to "Wait for me")))
         },
         "Trailers" to listOf(
@@ -244,7 +244,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
-                "Ratings from OMDb. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 and libVLC (LGPL)."),
+                "Ratings from OMDb. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL)."),
         ),
     )
     val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(

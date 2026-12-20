@@ -116,4 +116,31 @@ class PlayerShot {
         fake!!.seekTo(fake!!.durationMs() - 25_000); pause(3500); shot("p19-up-next")
         pause(3000); shot("p20-up-next-later")
     }
+
+    @Test fun episodes() {
+        rule.mainClock.autoAdvance = false
+        var fake: FakeEngine? = null
+        im.wills.mirror.ui.PlayerHooks.engine = { _, _ -> FakeEngine().also { fake = it } }
+        pause(9000)
+        im.wills.mirror.ui.Greeting.skip()
+        pause(2000)
+        val d = kotlinx.coroutines.runBlocking { im.wills.mirror.data.Tmdb.details("tv", 95396) }
+        val ep = kotlinx.coroutines.runBlocking { im.wills.mirror.data.Tmdb.season(95396, 1) }.first { it.n == 5 }
+        val s = im.wills.mirror.data.Stream("Torrentio", "Torrentio\n4K HDR", "Severance.S01E05.2160p.REMUX.mkv", "https://example.invalid/x.mkv", null, emptyMap(), 61_200_000_000L)
+        val args = im.wills.mirror.ui.SourcesArgs(im.wills.mirror.data.img(ep.still), d.item.title, "S1 E5 · ${ep.name}", ep.runtime, logo = im.wills.mirror.data.img(d.logo),
+            still = im.wills.mirror.data.img(ep.still), type = "tv", imdb = d.imdbId, season = 1, episode = 5, stream = s, item = d.item)
+        rule.runOnUiThread { nav().push(im.wills.mirror.ui.Screen.Player(args)) }
+        pause(5000)
+        fake!!.seekTo(21 * 60_000L + 4000)
+        rule.runOnUiThread { fake!!.onFirstFrame() }
+        key(Key.Down); pause(2500)
+        key(Key.Right, 3); pause(800); shot("e01-episodes-button")
+        key(Key.Ok); pause(2500); shot("e02-side-list")
+        key(Key.Down); pause(1500); shot("e03-next-focused")
+        key(Key.Down, 3); pause(1500); shot("e04-scrolled")
+        key(Key.Up, 9); pause(800); shot("e05-season-tabs")
+        key(Key.Right); pause(3000); shot("e06-season-2")
+        key(Key.Ok); pause(1500); shot("e07-season-2-first")
+        key(Key.Back); pause(1200); shot("e08-closed")
+    }
 }
