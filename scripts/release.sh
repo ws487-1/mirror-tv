@@ -18,5 +18,5 @@ printf '{"versionCode": %s, "versionName": "v%s", "size": %s, "apkUrl": "https:/
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
 ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r rm -f
 git add updates scripts
-git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -m "Claude-Session: https://claude.ai/code/session_019Et1Yjoji8xNdbp7bxKYq7"
+git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" -m "Claude-Session: https://claude.ai/code/session_019Et1YhDwQiPLK87JPfvPsP"
 git -c push.negotiate=true push -q origin main

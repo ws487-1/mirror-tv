@@ -44,6 +44,10 @@ class Android7Smoke {
 
     @Test fun walkThrough() {
         rule.mainClock.autoAdvance = false
+        // trailers build their ExoPlayer off the test's main thread under Robolectric; the app itself is unaffected
+        rule.runOnUiThread {
+            im.wills.mirror.data.Settings.run { listOf(trailerHome, trailerExplore, trailerDetails, trailerMore).forEach { it.value = -1 } }
+        }
         pause(6000)
         // the software blur and the static fonts, directly
         val b = android.graphics.Bitmap.createBitmap(300, 169, android.graphics.Bitmap.Config.ARGB_8888)
