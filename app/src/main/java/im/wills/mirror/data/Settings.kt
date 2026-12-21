@@ -34,8 +34,6 @@ object Settings {
     val shuffle = p("shuffle", 15)
     /** Ratings shown beside titles (Settings > Ratings): IMDb on by default, the rest off; all off hides ratings. */
     val imdb = p("imdb", true)
-    val ratingRt = p("ratingRt", false)
-    val ratingMc = p("ratingMc", false)
     val ratingTmdb = p("ratingTmdb", false)
     /** Episode overview, air date and ratings beside the episode stills. */
     val epDetails = p("epDetails", false)

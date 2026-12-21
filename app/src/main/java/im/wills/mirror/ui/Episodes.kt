@@ -275,17 +275,14 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             EpLogo(dd, x.title)
             if (dd != null) T(dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons", 24f, weight = 400, color = Color.White.copy(.55f),
                 modifier = Modifier.offset(0.px, 252.px).graphicsLayer { alpha = rest() })
-            // Settings > Episode details: the focused episode's air date, rating and synopsis, level with its still
+            // Settings > Episode details: the focused episode's air date and synopsis, level with its still
             if (Settings.epDetails.value && ep != null) {
-                var ratings by remember(sn) { mutableStateOf<Map<Int, String>>(emptyMap()) }
-                LaunchedEffect(sn, dd?.imdbId) { if (sn != null && Settings.imdb.value) ratings = Tmdb.imdbSeason(dd?.imdbId, sn) }
                 androidx.compose.animation.Crossfade(ep, Modifier.offset(0.px, (ANCHOR + 4f).px).width(540.px).graphicsLayer { alpha = rest() },
                     tween<Float>(180, easing = CssEase), label = "epd") { e ->
                     Column {
                         Row(Modifier.height(36.px), verticalAlignment = Alignment.CenterVertically) {
                             val date = airText(e.airDate)
                             T(listOfNotNull("S${e.season} E${e.n}", date).joinToString(" · "), 22f, weight = 400, color = Ink80)
-                            RatingChips(im.wills.mirror.data.Ratings(imdb = ratings[e.n], tmdb = e.vote.takeIf { v -> v > 0 }?.let { v -> String.format(java.util.Locale.US, "%.1f", v) }), 16f, lead = 16f)
                         }
                         if (e.overview.isNotBlank()) T(e.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 12, ellipsis = true, modifier = Modifier.padding(top = 14.px))
                     }

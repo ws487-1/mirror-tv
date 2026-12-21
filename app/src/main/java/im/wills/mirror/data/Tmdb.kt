@@ -78,8 +78,8 @@ data class Details(
 )
 
 /** Rating texts ("7.8", "93%", "74", "7.6"); null where a source has none. */
-/** [ok] false: OMDb couldn't answer (daily limit, network); the result isn't kept, so the title is asked again later. */
-data class Ratings(val imdb: String? = null, val rt: String? = null, val mc: String? = null, val tmdb: String? = null, val ok: Boolean = true)
+/** [ok] false: Cinemeta couldn't be reached; the result isn't kept, so the title is asked again later. */
+data class Ratings(val imdb: String? = null, val tmdb: String? = null, val ok: Boolean = true)
 
 data class Person(
     val id: Int, val name: String, val bio: String, val born: String, val died: String, val place: String,
@@ -470,7 +470,7 @@ object Tmdb {
         val dt = runCatching { details(it.type, it.id) }.getOrNull()
         // TMDB's score from the title's own page when the list didn't carry one (Library and history items, new titles)
         val vote = dt?.item?.rating?.takeIf { v -> v > 0 } ?: it.rating
-        val r = if (dt != null) ratings(dt.imdbId, vote) else null
+        val r = if (dt != null) ratings(dt.imdbId, vote, it.type) else null
         val runtime = dt?.runtime?.takeIf { r2 -> r2 > 0 }?.let { m -> if (m >= 60) ("${m / 60}h " + (if (m % 60 != 0) "${m % 60}m" else "")).trim() else "${m}m" }
         val inf = Info(listOfNotNull(it.year.ifEmpty { null }, runtime, dt?.cert?.ifEmpty { null }), r)
         if (dt != null && r?.ok != false) synchronized(infoCache) { infoCache[it.key] = inf }
@@ -717,73 +717,45 @@ object Tmdb {
         )
     }
 
-    // ---------- ratings (OMDb: IMDb, Rotten Tomatoes, Metacritic; TMDB's own score) ----------
-    private val ratingCache = ConcurrentHashMap<String, Ratings>()
-    private fun tmdbText(vote: Double) = if (vote > 0) String.format(java.util.Locale.US, "%.1f", vote) else null
-    fun peekRatings(imdbId: String?, vote: Double = 0.0): Ratings? =
-        (imdbId?.let { ratingCache[it] ?: OmdbStore.get(it)?.also { r -> ratingCache[it] = r } } ?: if (imdbId.isNullOrEmpty()) Ratings() else null)?.copy(tmdb = tmdbText(vote))
-
-    /**
-     * Why IMDb (or TMDB) chips went missing (round 16): OMDb's free key allows 1,000 calls a day, and Mirror warms a
-     * whole page of info lines at a time, so the limit ran out mid-day. OMDb then answers "Request limit reached!",
-     * which was read as "no ratings", and that empty answer was kept for the whole session, so those titles never got
-     * their IMDb chip. Now OMDb answers are kept on the box for 14 days (most titles cost one call a fortnight), a
-     * refusal is never kept, and after one Mirror waits 30 minutes before asking OMDb again.
+    // ---------- ratings: IMDb from Cinemeta, TMDB's own score ----------
+    /*
+     * Will (2026-12-21): OMDb's free key allows 1,000 calls a day and info lines warm a whole page of titles at a time,
+     * so it kept running out. Mirror now takes the IMDb rating from Cinemeta, Stremio's free metadata service (no key,
+     * no daily limit; the same source Nuvio shows), one call per title, kept on the box for 3 days. OMDb is gone, and
+     * with it Rotten Tomatoes, Metacritic and per-episode IMDb ratings (Cinemeta's episode scores aren't IMDb's).
      */
-    @Volatile private var omdbPauseUntil = 0L
+    private val imdbCache = ConcurrentHashMap<String, String>() // "" = Cinemeta has no rating for it
+    private fun tmdbText(vote: Double) = if (vote > 0) String.format(java.util.Locale.US, "%.1f", vote) else null
+    private fun imdbPeek(id: String) = imdbCache[id] ?: RatingStore.get(id)?.also { r -> imdbCache[id] = r }
 
-    /** Every rating for a title. One OMDb call (cached) covers IMDb, Rotten Tomatoes and Metacritic; TMDB comes from [vote]. */
-    suspend fun ratings(imdbId: String?, vote: Double = 0.0): Ratings {
-        peekRatings(imdbId, vote)?.let { return it }
-        if (System.currentTimeMillis() < omdbPauseUntil) return Ratings(tmdb = tmdbText(vote), ok = false)
-        val r = withContext(Dispatchers.IO) {
-            try {
-                val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId).addQueryParameter("apikey", OMDB_KEY).build()
-                http.newCall(Request.Builder().url(url).build()).execute().use { res ->
-                    val o = JSONObject(res.body.string())
-                    if (!res.isSuccessful || o.optString("Response") == "False" && o.optString("Error").contains("limit", true) || o.has("Error") && o.optString("Error").contains("key", true)) {
-                        omdbPauseUntil = System.currentTimeMillis() + 30 * 60_000L
-                        return@use Ratings(ok = false)
-                    }
-                    fun na(v: String?) = v?.takeIf { it.isNotBlank() && it != "N/A" }
-                    var rt: String? = null; var mc: String? = null
-                    o.optJSONArray("Ratings")?.forEachObj { x ->
-                        when (x.optString("Source")) {
-                            "Rotten Tomatoes" -> rt = na(x.optString("Value"))
-                            "Metacritic" -> mc = na(x.optString("Value"))?.substringBefore("/")
-                        }
-                    }
-                    if (mc == null) mc = na(o.optStr("Metascore"))
-                    Ratings(imdb = na(o.optStr("imdbRating")), rt = rt, mc = mc).also { if (ratingCache.size > 400) ratingCache.clear(); ratingCache[imdbId!!] = it; OmdbStore.put(imdbId, it) }
-                }
-            } catch (e: Exception) { Ratings(ok = false) }
-        }
-        return r.copy(tmdb = tmdbText(vote))
+    /** Ratings already on the box, or null when the IMDb one still has to be fetched. */
+    fun peekRatings(imdbId: String?, vote: Double = 0.0): Ratings? {
+        if (imdbId.isNullOrEmpty()) return Ratings(tmdb = tmdbText(vote))
+        val r = imdbPeek(imdbId) ?: return null
+        return Ratings(imdb = r.ifEmpty { null }, tmdb = tmdbText(vote))
     }
 
-    private val imdbSeasons = java.util.concurrent.ConcurrentHashMap<String, Map<Int, String>>()
+    /** Every rating for a title: IMDb from Cinemeta (one cached call), TMDB from [vote]. */
+    suspend fun ratings(imdbId: String?, vote: Double = 0.0, type: String = "movie"): Ratings {
+        peekRatings(imdbId, vote)?.let { return it }
+        val r = cinemeta(type, imdbId!!) ?: return Ratings(tmdb = tmdbText(vote), ok = false) // unreachable: try again later
+        return Ratings(imdb = r.ifEmpty { null }, tmdb = tmdbText(vote))
+    }
 
-    /** IMDb ratings for every episode of a season (one OMDb call): episode number to rating. */
-    suspend fun imdbSeason(imdbId: String?, season: Int): Map<Int, String> {
-        if (imdbId.isNullOrEmpty() || OMDB_KEY.isEmpty()) return emptyMap()
-        val key = "$imdbId:$season"
-        imdbSeasons[key]?.let { return it }
-        return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://www.omdbapi.com/".toHttpUrl().newBuilder().addQueryParameter("i", imdbId)
-                    .addQueryParameter("Season", season.toString()).addQueryParameter("apikey", OMDB_KEY).build()
-                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                    val out = HashMap<Int, String>()
-                    JSONObject(r.body.string()).optJSONArray("Episodes")?.forEachObj { e ->
-                        val n = e.optString("Episode").toIntOrNull() ?: return@forEachObj
-                        e.optStr("imdbRating")?.takeIf { it != "N/A" }?.let { out[n] = it }
-                    }
-                    if (imdbSeasons.size > 40) imdbSeasons.clear()
-                    imdbSeasons[key] = out
-                    out
-                }
-            } catch (e: Exception) { emptyMap() }
-        }
+    /** Cinemeta's IMDb rating: the rating, "" when it has none, null when it couldn't be reached. */
+    private suspend fun cinemeta(type: String, id: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val url = "https://v3-cinemeta.strem.io/meta/${if (type == "tv") "series" else "movie"}/$id.json"
+            http.newCall(Request.Builder().url(url).build()).execute().use { res ->
+                if (res.code == 404) return@use ""
+                if (!res.isSuccessful) return@use null
+                val r = JSONObject(res.body.string()).optJSONObject("meta")?.optStr("imdbRating")
+                    ?.takeIf { it.toDoubleOrNull()?.let { v -> v > 0 } == true } ?: ""
+                if (imdbCache.size > 2000) imdbCache.clear()
+                imdbCache[id] = r; RatingStore.put(id, r)
+                r
+            }
+        } catch (e: Exception) { null }
     }
 
     suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
@@ -797,21 +769,19 @@ fun JSONArray.ints(): List<Int> = (0 until length()).map { optInt(it) }
 
 
 
-/** OMDb answers kept on the box (14 days, up to 3,000 titles), so the free key's 1,000 calls a day go a long way. */
-object OmdbStore {
+/** Cinemeta's IMDb ratings kept on the box for 3 days (they move slowly), up to 4,000 titles. "" = none. */
+object RatingStore {
     private var prefs: android.content.SharedPreferences? = null
-    private const val TTL = 14L * 24 * 3600_000L
-    fun init(ctx: android.content.Context) { prefs = ctx.getSharedPreferences("omdb", android.content.Context.MODE_PRIVATE) }
-    fun get(id: String): Ratings? {
+    private const val TTL = 3L * 24 * 3600_000L
+    fun init(ctx: android.content.Context) { prefs = ctx.getSharedPreferences("ratings", android.content.Context.MODE_PRIVATE) }
+    fun get(id: String): String? {
         val v = prefs?.getString(id, null) ?: return null
-        val p = v.split('|')
-        if (p.size < 4 || System.currentTimeMillis() - (p[0].toLongOrNull() ?: 0L) > TTL) return null
-        fun f(x: String) = x.ifEmpty { null }
-        return Ratings(imdb = f(p[1]), rt = f(p[2]), mc = f(p[3]))
+        val t = v.substringBefore('|').toLongOrNull() ?: return null
+        return if (System.currentTimeMillis() - t > TTL) null else v.substringAfter('|')
     }
-    fun put(id: String, r: Ratings) {
+    fun put(id: String, r: String) {
         val pr = prefs ?: return
-        if (pr.all.size > 3000) pr.edit().clear().apply()
-        pr.edit().putString(id, "${System.currentTimeMillis()}|${r.imdb ?: ""}|${r.rt ?: ""}|${r.mc ?: ""}").apply()
+        if (pr.all.size > 4000) pr.edit().clear().apply()
+        pr.edit().putString(id, "${System.currentTimeMillis()}|$r").apply()
     }
 }

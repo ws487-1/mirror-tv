@@ -20,7 +20,8 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         im.wills.mirror.data.Crashes.install(this)
         im.wills.mirror.data.Settings.init(this)
         Library.init(this)
-        im.wills.mirror.data.OmdbStore.init(this)
+        im.wills.mirror.data.RatingStore.init(this)
+        deleteSharedPreferences("omdb") // OMDb answers from before v39
         Sound.init(this)
         im.wills.mirror.data.Addons.init(this)
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { im.wills.mirror.data.SampleWatch.seedOnce() }

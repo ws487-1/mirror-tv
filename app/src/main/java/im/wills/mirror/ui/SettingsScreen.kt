@@ -163,12 +163,10 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     if (on.isEmpty()) "Off" else if (on.size == 4) "Everywhere" else on.joinToString(", "), menu = m)
             },
             choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
-            choice("epDetails", "Episode details", "Air date, rating and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
+            choice("epDetails", "Episode details", "Air date and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
         ),
         "Ratings" to listOf(
-            choice("imdb", "IMDb", "Shown beside titles on Details, Explore, Library and episodes.", Settings.imdb, ON_OFF),
-            choice("ratingRt", "Rotten Tomatoes", "The Tomatometer: critics' reviews. Fresh tomato at 60% or more, green splat below. Mostly films.", Settings.ratingRt, ON_OFF),
-            choice("ratingMc", "Metacritic", "The Metascore, a weighted average of critics. Mostly films.", Settings.ratingMc, ON_OFF),
+            choice("imdb", "IMDb", "IMDb's score, shown beside titles on Home, Details, Explore, Library and Search.", Settings.imdb, ON_OFF),
             choice("ratingTmdb", "TMDB", "TMDB users' average score.", Settings.ratingTmdb, ON_OFF),
         ),
         "Playback" to buildList {
@@ -246,7 +244,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
-                "Ratings from OMDb. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL)."),
+                "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL)."),
         ),
     )
     val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(

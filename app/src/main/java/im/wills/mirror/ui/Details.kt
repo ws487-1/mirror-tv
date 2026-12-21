@@ -170,7 +170,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             im.wills.mirror.data.Trailers.candidates(seed.type, seed.id, if (im.wills.mirror.data.Settings.trailerQuality.value >= 2160) 2160 else 1080)
         }
     }
-    LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating) }
+    LaunchedEffect(d?.imdbId, d != null) { val dd0 = d; if (dd0 != null) ratings = Tmdb.ratings(dd0.imdbId, dd0.item.rating, dd0.item.type) }
     LaunchedEffect(d?.seasons?.firstOrNull()?.number) {
         val s = d?.seasons?.firstOrNull() ?: return@LaunchedEffect
         if (tv) firstEp = runCatching { Tmdb.season(seed.id, s.number).firstOrNull() }.getOrNull()

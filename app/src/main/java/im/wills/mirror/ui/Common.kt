@@ -322,21 +322,13 @@ private const val IMDB_LETTERS = "M4.7954 8.2603v7.3636H2.8899V8.2603h1.9055zm6.
 private val imdbPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(IMDB_LETTERS).toPath().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd } }
 
 // Brand colours (each brand's own page, via simple-icons' data): IMDb F5C518; TMDB 0D253F / 90CEA1 -> 01B4E4;
-// Rotten Tomatoes FA320A (fresh) and its green splat 0AC855 (rotten); Metacritic score colours 66CC33 / FFCC33 / FF0000;
 // Letterboxd FF8000 / 00E054 / 40BCF4.
 private val ImdbYellow = Color(0xFFF5C518)
 private val TmdbGreen = Color(0xFF90CEA1)
 private val TmdbBlue = Color(0xFF01B4E4)
-private val RtRed = Color(0xFFF93208)
-private val RtLeaf = Color(0xFF02902E)
-private val RtSplat = Color(0xFF0FC755)
 private val LbOrange = Color(0xFFFF8000)
 private val LbGreen = Color(0xFF00E054)
 private val LbBlue = Color(0xFF40BCF4)
-
-/** Metacritic's "m" mark (simple-icons, CC0), viewBox 0 0 24 24. */
-private const val MC_MARK = "M11.99 0A12 12 0 1 0 24 12v-.014A12 12 0 0 0 11.99 0Zm-.055 2.564a9.399 9.399 0 0 1 9.407 9.389v.01a9.399 9.399 0 1 1-9.408-9.399Zm-1.61 17.198 2.046-2.046-3.94-3.94c-.165-.166-.345-.373-.442-.608-.221-.47-.318-1.203.221-1.742.664-.664 1.548-.387 2.406.47l3.788 3.788 2.046-2.046-3.954-3.954a2.48 2.48 0 0 1-.456-.622c-.263-.539-.25-1.216.235-1.7.677-.678 1.562-.429 2.544.553l3.677 3.677 2.046-2.046-3.982-3.982c-2.018-2.018-3.912-1.949-5.212-.65-.498.499-.802 1.024-.954 1.618a4.026 4.026 0 0 0-.055 1.686l-.027.028c-.996-.414-2.13-.166-3 .705-1.162 1.161-1.12 2.392-.982 3.11l-.042.043-1.009-.816-1.77 1.77a64.1 64.1 0 0 1 2.213 2.1z"
-private val mcPath by lazy { androidx.compose.ui.graphics.vector.PathParser().parsePathString(MC_MARK).toPath() }
 
 /** The chip around every rating: a thin rounded box, the source's mark, then the score in the app's text colour. */
 @Composable
@@ -373,51 +365,6 @@ fun TmdbChip(rating: String, size: Float = 18f) = RatingChip(rating, size) {
     }
 }
 
-// Rotten Tomatoes' own Tomatometer icons, fresh tomato (viewBox 138.75 x 141.25) and rotten splat (145 x 140),
-// as Rotten Tomatoes draws them (vector copies from Wikimedia Commons, the set Jellyfin ships).
-private const val RT_FRESH_RED = "m20.154 40.829c-28.149 27.622-13.657 61.011-5.734 71.931 35.254 41.954 92.792 25.339 111.89-5.9071 4.7608-8.2027 22.554-53.467-23.976-78.009z m39.613 39.265 4.7778-8.8607 28.406-5.0384 11.119 9.2082z"
-private const val RT_FRESH_LEAF = "m39.436 8.5696 8.9682-5.2826 6.7569 15.479c3.7925-6.3226 13.79-16.316 24.939-4.6684-4.7281 1.2636-7.5161 3.8553-7.7397 8.4768 15.145-4.1697 31.343 3.2127 33.539 9.0911-10.951-4.314-27.695 10.377-41.771 2.334 0.009 15.045-12.617 16.636-19.902 17.076 2.077-4.996 5.591-9.994 1.474-14.987-7.618 8.171-13.874 10.668-33.17 4.668 4.876-1.679 14.843-11.39 24.448-11.425-6.775-2.467-12.29-2.087-17.814-1.475 2.917-3.961 12.149-15.197 28.625-8.476z"
-private const val RT_SPLAT = "M47.4 35.342c-13.607-7.935-12.32-25.203 2.097-31.88 26.124-6.531 29.117 13.78 22.652 30.412-6.542 24.11 18.095 23.662 19.925 10.067 3.605-18.412 19.394-26.695 31.67-16.359 12.598 12.135 7.074 36.581-17.827 34.187-16.03-1.545-19.552 19.585.839 21.183 32.228 1.915 42.49 22.167 31.04 35.865-15.993 15.15-37.691-4.439-45.512-19.505-6.8-9.307-17.321.11-13.423 6.502 12.983 19.465 2.923 31.229-10.906 30.62-13.37-.85-20.96-9.06-13.214-29.15 3.897-12.481-8.595-15.386-16.57-5.45-11.707 19.61-28.865 13.68-33.976 4.19-3.243-7.621-2.921-25.846 24.119-23.696 16.688 4.137 11.776-12.561-.63-13.633-9.245-.443-30.501-7.304-22.86-24.54 7.34-11.056 24.958-11.768 33.348 6.293 3.037 4.232 8.361 11.042 18.037 5.033 3.51-5.197 1.21-13.9-8.809-20.135z"
-private fun svgPath(d: String) = androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toPath()
-private val rtFreshRed by lazy { svgPath(RT_FRESH_RED) }
-private val rtFreshLeaf by lazy { svgPath(RT_FRESH_LEAF) }
-private val rtSplat by lazy { svgPath(RT_SPLAT) }
-
-/** Rotten Tomatoes: 60% or more is Fresh (the tomato), under 60% Rotten (the splat), Rotten Tomatoes' own rule. */
-@Composable
-fun RtChip(score: String, size: Float = 18f) = RatingChip(score, size) {
-    val fresh = (score.trimEnd('%').toIntOrNull() ?: 0) >= 60
-    val d = size * 1.0f
-    Box(Modifier.size(d.px).drawBehind {
-        val vw = if (fresh) 138.75f else 145f
-        val vh = if (fresh) 141.25f else 140f
-        val k = minOf(this.size.width / vw, this.size.height / vh)
-        withTransform({ translate((this.size.width - vw * k) / 2, (this.size.height - vh * k) / 2); scale(k, k, Offset.Zero) }) {
-            if (fresh) { drawPath(rtFreshRed, RtRed); drawPath(rtFreshLeaf, RtLeaf) } else drawPath(rtSplat, RtSplat)
-        }
-    })
-}
-
-/** Metacritic: its "m" mark, then the Metascore on the score colour (61+ green, 40-60 yellow, under 40 red). */
-@Composable
-fun McChip(score: String, size: Float = 18f) {
-    val n = score.toIntOrNull() ?: 0
-    val col = when { n >= 61 -> Color(0xFF66CC33); n >= 40 -> Color(0xFFFFCC33); else -> Color(0xFFFF0000) }
-    Row(
-        Modifier.border(1.5f.px, Ink45, RoundedCornerShape(4.px)).padding(start = 10.px, end = 4.px, top = 4.px, bottom = 4.px),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val d = size * .95f
-        Box(Modifier.size(d.px).drawBehind {
-            val k = this.size.width / 24f
-            withTransform({ scale(k, k, Offset.Zero) }) { drawPath(mcPath, Ink80) }
-        })
-        Box(Modifier.padding(start = (size * .45f).px).background(col, RoundedCornerShape(3.px)).padding(horizontal = 7.px)) {
-            T(score, size, weight = 700, color = if (n in 40..60) Color.Black else Color.White)
-        }
-    }
-}
-
 /** Letterboxd's three dots (no score source yet: needs MDBList). */
 @Composable
 fun LetterboxdMark(size: Float = 18f) {
@@ -436,8 +383,6 @@ fun RatingChips(r: im.wills.mirror.data.Ratings, size: Float = 18f, lead: Float 
     val S = im.wills.mirror.data.Settings
     val chips = buildList<@Composable () -> Unit> {
         if (S.imdb.value) r.imdb?.let { add { ImdbChip(it, size) } }
-        if (S.ratingRt.value) r.rt?.let { add { RtChip(it, size) } }
-        if (S.ratingMc.value) r.mc?.let { add { McChip(it, size) } }
         if (S.ratingTmdb.value) r.tmdb?.let { add { TmdbChip(it, size) } }
     }
     if (chips.isEmpty()) return
