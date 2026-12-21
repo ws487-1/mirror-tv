@@ -329,6 +329,7 @@ private class QuickState {
     var url: String? = null
     var bmp: ImageBitmap? = null
     var prev: ImageBitmap? = null
+    var prevUrl: String? = null
     var anim: Animatable<Float, *>? = null
     var last = 0L
     var gen by mutableStateOf(0)
@@ -337,6 +338,7 @@ private class QuickState {
         val rapid = now - last < 250
         last = now
         prev = if (rapid || bmp == null || b == null) null else bmp
+        prevUrl = if (prev != null) url else null
         anim = if (prev != null) Animatable(0f) else null
         url = u; bmp = b
         gen++
@@ -344,7 +346,9 @@ private class QuickState {
 }
 
 @Composable
-fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null) {
+fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null,
+             /** Android 7-11 only: blur this much (CSS px, standard deviation) in software; 12+ blur live around it. */
+             softBlur: Float = 0f) {
     val st = remember { QuickState() }
     var loaded by remember { mutableStateOf(0) }
     loaded // a finished load recomposes, which swaps the image in below
@@ -359,9 +363,13 @@ fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilt
         a.animateTo(1f, tween(110, easing = CssEase))
         if (st.gen == gen) { st.prev = null; st.anim = null; loaded++ }
     }
+    // the quick image is 300 px wide across a 1920 px screen: scale the blur to its pixels
+    fun soft(b: ImageBitmap, u: String?): ImageBitmap =
+        if (softBlur <= 0f || SoftBlur.live || u == null) b else SoftBlur.blurred(u, b, softBlur * b.width / 1920f)
     Box(modifier) {
-        st.prev?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = colorFilter) }
-        st.bmp?.let { b ->
+        st.prev?.let { Image(soft(it, st.prevUrl), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = colorFilter) }
+        st.bmp?.let { b0 ->
+            val b = soft(b0, st.url)
             val a = st.anim
             Image(b, null, Modifier.fillMaxSize().graphicsLayer { alpha = a?.value ?: 1f }, contentScale = ContentScale.Crop, colorFilter = colorFilter)
         }

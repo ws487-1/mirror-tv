@@ -56,9 +56,11 @@ object Crashes {
         val am = ctx.getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         out += "This box: ${mi.totalMem / 1_000_000} MB memory, ${mi.availMem / 1_000_000} MB free now, Mirror may use ${am.memoryClass} MB (large ${am.largeMemoryClass} MB)"
-        val exits = runCatching { am.getHistoricalProcessExitReasons(ctx.packageName, 0, 6) }.getOrDefault(emptyList())
-        if (exits.isEmpty()) out += "Android has no record of Mirror closing."
-        for (x in exits) {
+        // Android 11+ keeps a record of why the app closed; older boxes only have Mirror's own notes below
+        val exits = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { am.getHistoricalProcessExitReasons(ctx.packageName, 0, 6) }.getOrDefault(emptyList()) else emptyList()
+        if (android.os.Build.VERSION.SDK_INT < 30) out += "Android ${android.os.Build.VERSION.RELEASE} keeps no record of why apps close."
+        else if (exits.isEmpty()) out += "Android has no record of Mirror closing."
+        if (android.os.Build.VERSION.SDK_INT >= 30) for (x in exits) {
             out += fmt.format(Date(x.timestamp)) + "  " + reason(x.reason) +
                 (x.description?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
                 "  · memory then ${x.pss / 1024} MB (rss ${x.rss / 1024} MB)"

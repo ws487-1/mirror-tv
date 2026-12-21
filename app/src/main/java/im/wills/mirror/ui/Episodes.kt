@@ -264,7 +264,8 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.1f; scaleY = 1.1f }) {
             // The focused episode's small still swaps in the very frame focus moves (outright while scrolling fast),
             // so the background never trails the list (Will, round 13). Heavily blurred, the small file looks the same.
-            if (ep?.still != null) QuickArt(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
+            // (Android 7-11 blur the small image in software, so it's used for the series art too)
+            if (ep?.still != null || !SoftBlur.live) QuickArt(bg, Modifier.fillMaxSize(), colorFilter = dimBg, softBlur = 30f)
             else Crossfade(bg, Modifier.fillMaxSize(), colorFilter = dimBg)
         }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)))

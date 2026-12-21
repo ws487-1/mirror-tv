@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,8 +54,6 @@ internal const val POSTER_W = (1920f - 2 * EDGE - (HOME_PER - 1) * 26.4f) / HOME
 internal const val POSTER_H = POSTER_W * 1.5f
 private const val POSTER_STEP = POSTER_W + 26.4f
 
-/** The poster slot under the menu's buttons (nearest the middle of "Settings"): where Down from it lands. */
-private val MENU_POSTER = (((CARD_RECT_RIGHT + 26.4f + 80f) - EDGE - POSTER_W / 2) / POSTER_STEP).let { kotlin.math.round(it).toInt() }.coerceIn(0, HOME_PER - 1)
 private const val CARD_RECT_RIGHT = 1368f + EDGE
 
 private class MenuEntry(val id: String, val label: String)
@@ -83,7 +83,7 @@ fun BlurBackdrop(url: String?, heavyShade: Boolean = false, shade: Boolean = tru
     val blur = ((48f - .5f) / .57735f).spx
     Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.15f; scaleY = 1.15f }) {
         // blurred this much, the small quick image looks the same as the full one, and it changes instantly
-        QuickArt(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter)
+        QuickArt(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter, softBlur = 48f)
     }
     if (shade) Box(
         Modifier.fillMaxSize().background(
@@ -111,15 +111,46 @@ object HomeFeed {
     }
 }
 
-/** Home: clock and menu on the right, the featured artwork card on the left, the trending row underneath. */
+// ---------- Collapsing cinema (round 19 concept 02, built round 20) ----------
+
+/** The hero once the rows are open: Library-sized art top left, the focused title's info beside it. */
+private val HERO_SMALL = Rect(EDGE, EDGE, 704f, 396f)
+private const val INFO_X = EDGE + 704f + 48f
+private const val INFO_W = 1420f - INFO_X
+/** Where a row's top (its label) sits: at rest the first row's cards line up with today's Home row. */
+private const val REST_Y = ROW_Y - 56f
+private const val SLOT_A = 478f
+private const val SLOT_B = 772f
+private const val SLOT_STEP = SLOT_B - SLOT_A
+/** Landscape cards (Continue watching, Up next): six to a page. */
+private val LAND_W = (1920f - 2 * EDGE - 5 * 26.4f) / 6
+private val LAND_H = LAND_W * 9f / 16f
+/** Menu: large, all the same size; its last button ends level with the bottom of the hero (Will, round 20). */
+private const val MENU_ROW_H = 100f
+private const val MENU_TEXT = 58f
+private const val MENU_X = CARD_RECT_RIGHT + 26.4f
+
+private fun ExtRow.wide() = id == "cw" || id == "up"
+private fun ExtRow.per() = if (wide()) 6 else HOME_PER
+private fun ExtRow.step() = if (wide()) LAND_W + 26.4f else POSTER_STEP
+
+/**
+ * Home. At rest: the big artwork, the clock and menu beside it, and the first row under it (Continue watching when
+ * there's something to resume, otherwise Trending). Down from the first row collapses the cinema: the art shrinks to
+ * the top left, the title's logo, line and synopsis appear beside it, the clock and menu shrink into the corner, and
+ * the rows come up two at a time (the one above, and the focused one). Up from the second row opens it out again.
+ */
 @Composable
 fun HomeScreen(nav: Nav, entry: Entry) {
     var items by remember { mutableStateOf(Tmdb.peekHome()) }
     var error by remember { mutableStateOf(false) }
     var sel by remember { mutableIntStateOf(0) }
     var inRail by remember { mutableStateOf(false) }
-    var col by remember { mutableIntStateOf(0) }
     var feat by remember { mutableIntStateOf(0) }
+    var rowId by remember { mutableStateOf<String?>(null) }
+    val cols = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+    var menuOpen by remember { mutableStateOf(false) }
+    var mi by remember { mutableIntStateOf(0) }
     val art = remember { ArtState() }
     val scope = rememberCoroutineScope()
     val greet = Greeting.phase.value
@@ -132,41 +163,62 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
     LaunchedEffect(Unit) { if (items == null) load() }
 
-    // Will (round 15): the row keeps filling with more trending titles as you go, until TMDB runs out (then it wraps)
+    // Trending keeps filling as you go (round 15); it also feeds the artwork slideshow while the menu has focus
     val feed = items?.let { HomeFeed.of(it) }
     val list: List<Item>? = feed?.items
     val n = list?.size?.coerceAtLeast(1) ?: 1
-    // Round 2: the featured artwork cycles through every title in the row.
-    // col and feat count along an endless row: the title is list[pos % n] (round 5: the row wraps around)
-    val pos = if (inRail) col else feat
-    // Will (round 13): the artwork follows the focus exactly, however fast you scroll. The small quick image of every
-    // title in the row is kept decoded, so each step swaps it in the same frame; the full image only decodes once focus rests.
-    val heroPos = pos
-    val cur = heroPos % n
-    LaunchedEffect(feed, pos, list?.size) { feed?.near(pos, 3 * HOME_PER) }
-    // Developer settings > Home: resume first (round 14 home-8): up to two Continue watching cards open the row
-    val resumeMode = im.wills.mirror.data.Settings.devHome.value == "resume"
-    var resume by remember { mutableStateOf(HomeExtData.peek()?.firstOrNull { it.id == "cw" }?.cards?.take(2) ?: emptyList()) }
-    LaunchedEffect(resumeMode, im.wills.mirror.data.Library.progress.intValue) {
-        if (resumeMode) resume = runCatching { HomeExtData.build() }.getOrNull()?.firstOrNull { it.id == "cw" }?.cards?.take(2) ?: emptyList()
-    }
-    val rN = if (resumeMode) resume.size else 0
-    var rIdx by remember { mutableIntStateOf(-1) } // focused resume card, -1 = on the posters
-    if (rIdx >= rN) rIdx = -1
-    val resumeCard = if (inRail && rIdx >= 0) resume.getOrNull(rIdx) else null
-    val shown: Item? = resumeCard?.item ?: list?.getOrNull(cur)
+    val trend = remember(feed) { feed?.let { f -> ExtRow("trend", "Trending this week", f.items.map { ExtCard(it, it.backdrop, it.year) }, feed = f) } }
 
-    // Keep the neighbours of the focused item warm (backdrops + logos).
+    // the personal rows: Continue watching straight from the box, the rest once TMDB answers
+    val stamp = im.wills.mirror.data.Library.progress.intValue
+    val cw = remember(stamp) { HomeExtData.continueCards() }
+    var ext by remember { mutableStateOf(HomeExtData.peek()) }
+    LaunchedEffect(stamp) { ext = runCatching { HomeExtData.build() }.getOrNull() ?: ext }
+    // Will (round 20): Continue watching first, then Recommended and the other rows. With nothing to resume,
+    // Trending opens the list (it's what the artwork shows). The catalog rows after these are Will's pick (to come).
+    val rows: List<ExtRow> = remember(cw, ext, trend) {
+        val e = ext.orEmpty().associateBy { it.id }
+        buildList {
+            if (cw.isNotEmpty()) add(ExtRow("cw", "Continue watching", cw, personal = true))
+            else trend?.let { add(it) }
+            e["up"]?.let { add(it) }
+            e["rec"]?.let { add(it) }
+            e["because"]?.let { add(it) }
+            if (cw.isNotEmpty()) trend?.let { add(it) }
+            e["lib"]?.let { add(it) }
+        }
+    }
+    val row = rows.indexOfFirst { it.id == rowId }.let { if (it < 0) 0 else it }
+    val cur = rows.getOrNull(row)
+    fun colOf(r: ExtRow) = (cols[r.id] ?: 0).coerceIn(0, maxOf(0, r.cards.size - 1))
+    val col = cur?.let { colOf(it) } ?: 0
+    val card = if (inRail) cur?.cards?.getOrNull(col) else null
+    val featured = list?.getOrNull(feat % n)
+    val shown: Item? = card?.item ?: featured
+
+    // the rows open (t 0 to 1) once focus goes below the first row
+    val collapsed = inRail && row > 0
+    val t by animateFloatAsState(if (collapsed) 1f else 0f, tween(520, easing = RailEase), label = "collapse")
+    val fr by animateFloatAsState(row.coerceAtLeast(1).toFloat(), tween(420, easing = RailEase), label = "rows")
+    val heroRect = CARD_RECT.lerp(HERO_SMALL, t)
+
+    // keep what's next warm: art and logos of the titles near focus, info lines for the page in view
     LaunchedEffect(list) { list?.forEach { Images.warmQuick(img(it.backdrop)) } }
-    LaunchedEffect(list, cur) {
-        if (list == null) return@LaunchedEffect
-        delay(220) // only once focus rests: full decodes while scrolling would slow the quick swaps
-        for (d in intArrayOf(0, 1, -1, 2, -2, 3)) list.getOrNull(((cur + d) % list.size + list.size) % list.size)?.let { Images.warm(it) }
+    LaunchedEffect(rows) { rows.forEach { r -> r.cards.take(2 * r.per()).forEach { Images.warmQuick(img(it.item.backdrop)) } } }
+    LaunchedEffect(feed, feat, list?.size) { feed?.near(feat, 3 * HOME_PER) }
+    LaunchedEffect(cur, col, cur?.cards?.size) { cur?.feed?.near(col, 2 * cur.per()) }
+    LaunchedEffect(row, col, inRail) {
+        val r = cur ?: return@LaunchedEffect
+        if (!inRail) return@LaunchedEffect
+        delay(150)
+        Tmdb.warmInfo(r.cards.drop((col / r.per()) * r.per()).take(r.per()).map { it.item })
+        for (d in intArrayOf(1, -1, 2, -2, 3)) r.cards.getOrNull(col + d)?.let { Images.warm(it.item) }
     }
-
-    // The menu rests on Explore: get its first screen ready
-    // the extension's rows get ready while you're on Home's posters
-    LaunchedEffect(inRail) { if (inRail && im.wills.mirror.data.Settings.devHomeExt.value != "off") { delay(400); runCatching { HomeExtData.build() } } }
+    LaunchedEffect(list, feat, inRail) {
+        if (list == null || inRail) return@LaunchedEffect
+        delay(220)
+        for (d in intArrayOf(0, 1, 2)) list.getOrNull((feat + d) % list.size)?.let { Images.warm(it) }
+    }
     // Will (round 13): resting on a menu button gets that page ready, so it opens complete
     LaunchedEffect(sel, inRail) {
         if (inRail) return@LaunchedEffect
@@ -182,14 +234,12 @@ fun HomeScreen(nav: Nav, entry: Entry) {
             }
         }
     }
-
     // Focus settled on a title for 150 ms: preload its Details page (cancelled if focus moves on).
     LaunchedEffect(shown?.key, inRail) {
         val it = shown ?: return@LaunchedEffect
         delay(150)
         Images.prefetch(it)
     }
-
     // Slowly cycle the featured artwork while the menu has focus, once the greeting is done.
     LaunchedEffect(inRail, sel, list != null, greet, im.wills.mirror.data.Settings.shuffle.value) {
         if (inRail || list == null || greet != GreetPhase.Done) return@LaunchedEffect
@@ -198,21 +248,57 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         while (true) { delay(every * 1000L); feat++ }
     }
 
-    entry.cardSnap = { art.snap(CARD_RECT) }
+    entry.cardSnap = { if (collapsed) null else art.snap(CARD_RECT) }
+
+    val menuItems = listOf("Resume", "Mark as watched", "Remove from Continue watching", "Go to Details")
+    fun openCard(c: ExtCard) = nav.open(c.item, if (collapsed) null else art.snap(CARD_RECT))
+    /** The card under the menu: where Down from Settings lands (the page on screen, nearest the button). */
+    fun underMenu(r: ExtRow): Int {
+        val page = (colOf(r) / r.per()) * r.per()
+        val i = kotlin.math.round((MENU_X + 80f - EDGE - (r.step() - 26.4f) / 2) / r.step()).toInt().coerceIn(0, r.per() - 1)
+        return (page + i).coerceAtMost(maxOf(0, r.cards.size - 1))
+    }
+    fun enterRow0(at: Int?) {
+        val r = rows.firstOrNull() ?: return
+        rowId = r.id
+        if (at != null) cols[r.id] = at
+        inRail = true
+    }
 
     nav.handler(entry.uid) { k ->
-        val l = items
-        if (l == null) { if (k == Key.Ok) load(); return@handler k != Key.Back }
+        if (items == null) { if (k == Key.Ok) load(); return@handler k != Key.Back }
+        if (menuOpen) {
+            when (k) {
+                Key.Up -> mi = (mi - 1).coerceAtLeast(0)
+                Key.Down -> mi = (mi + 1).coerceAtMost(menuItems.size - 1)
+                Key.Back, Key.Left -> menuOpen = false
+                Key.Ok -> {
+                    menuOpen = false
+                    card?.let { c ->
+                        when (mi) {
+                            0 -> nav.play(c.item)
+                            1 -> markWatched(c)
+                            2 -> im.wills.mirror.data.Library.hideFromContinue(c.item.key)
+                            3 -> nav.open(c.item, null)
+                        }
+                    }
+                }
+                else -> {}
+            }
+            return@handler true
+        }
         if (!inRail) {
+            val r0 = rows.firstOrNull()
+            // the row under the art follows the slideshow when it's Trending
+            val featCol = if (r0?.id == "trend") feat % n else null
             when (k) {
                 Key.Up -> sel = (sel - 1).coerceIn(0, MENU.size - 1)
-                // Will (round 11): Down from Settings lands on the poster nearest the button (on the page on screen),
-                // Left lands on the featured title (the one behind the artwork), Right does nothing.
-                Key.Down -> if (sel == MENU.size - 1) { col = (feat / HOME_PER) * HOME_PER + MENU_POSTER; inRail = true } else sel++
-                Key.Left -> { col = feat; inRail = true }
+                // Will (round 11): Down from Settings lands on the card nearest the button, Left on the featured title
+                Key.Down -> if (sel == MENU.size - 1) { if (r0 != null) { if (featCol != null) cols[r0.id] = featCol; enterRow0(underMenu(r0)) } } else sel++
+                Key.Left -> enterRow0(featCol)
                 Key.Right -> {}
                 Key.Ok -> when (MENU[sel].id) {
-                    "home" -> { col = feat; inRail = true; if (rN > 0) rIdx = 0 }
+                    "home" -> enterRow0(featCol)
                     "explore" -> nav.push(Screen.Browse("explore"))
                     "search" -> nav.push(Screen.Search)
                     "saved" -> nav.push(Screen.Browse("saved"))
@@ -222,16 +308,19 @@ fun HomeScreen(nav: Nav, entry: Entry) {
                 else -> {}
             }
         } else {
+            val r = cur ?: return@handler true
             when (k) {
-                // the featured title becomes the one you were on, so the row stays where it is
-                // Up returns to the menu at its last button (Settings)
-                Key.Up, Key.Back -> { feat = col; sel = MENU.size - 1; inRail = false; rIdx = -1 }
-                // Left stops at the first poster: only Up goes back to the menu (round 8)
-                Key.Left -> if (rIdx > 0) rIdx-- else if (rIdx == 0) {} else if (col > 0) col-- else if (rN > 0) rIdx = rN - 1
-                Key.Right -> if (rIdx >= 0) { if (rIdx < rN - 1) rIdx++ else { rIdx = -1; col = 0 } } else col++
-                Key.Ok -> if (resumeCard != null) nav.open(resumeCard.item, art.snap(CARD_RECT)) else nav.open(l[col % l.size], art.snap(CARD_RECT))
-                // Down: Home's extension (Continue watching, recommendations...), unless switched off in Developer settings
-                Key.Down -> if (im.wills.mirror.data.Settings.devHomeExt.value != "off") nav.push(Screen.HomeExt)
+                Key.Up -> if (row == 0) {
+                    // back to the menu at its last button; the slideshow carries on from the title you were on
+                    if (r.id == "trend") feat = col
+                    sel = MENU.size - 1; inRail = false
+                } else rowId = rows[row - 1].id
+                Key.Back -> if (row > 0) rowId = rows[0].id else { if (r.id == "trend") feat = col; sel = MENU.size - 1; inRail = false }
+                Key.Down -> rows.getOrNull(row + 1)?.let { rowId = it.id }
+                Key.Left -> if (col > 0) cols[r.id] = col - 1
+                Key.Right -> if (col < r.cards.size - 1) cols[r.id] = col + 1 else r.feed?.more()
+                Key.Ok -> card?.let { openCard(it) }
+                Key.LongOk -> if (r.personal && card != null) { menuOpen = true; mi = 0 } else card?.let { openCard(it) }
                 else -> {}
             }
         }
@@ -248,109 +337,114 @@ fun HomeScreen(nav: Nav, entry: Entry) {
         return
     }
 
-    // Home's elements stay hidden under the greeting and fade in once its text has gone.
-    // one shared fade for everything (the greeting drives it); with no greeting, all is simply there
-    // (the greeting's layer covers Home until it fades away, so Home itself needs no fade of its own)
-    val content = Modifier
-
     Box(Modifier.fillMaxSize()) {
         BlurBackdrop(img(shown.backdrop))
 
-        // Settings > Trailers on Home: only while focus rests on a poster (never during the artwork slideshow)
+        // the art: full size at rest, Library-sized top left once the rows open. Trailers only play at rest.
         var trailerOn by remember { mutableStateOf(false) }
-        val trailerActive = inRail && greet == GreetPhase.Done && nav.top === entry
-        Box(content) {
-            ArtCard(shown, CARD_RECT, art, fadeMs = 260, hideLogo = nav.logoHeld(entry), fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
-                logoBottom = if (resumeCard != null) ART_LOGO_BOTTOM + 78f else ART_LOGO_BOTTOM,
-                video = { TrailerLayer(shown, trailerActive, im.wills.mirror.data.Settings.trailerHome.value, onPlaying = { trailerOn = it }) })
-            resumeCard?.let { rc -> Column(Modifier.offset((CARD_RECT.x + ART_LOGO_LEFT).px, (CARD_RECT.y + CARD_RECT.h - ART_LOGO_BOTTOM - 64f).px)) {
-                T(rc.line ?: rc.label, 26f, weight = 400, color = Color.White, shadow = logoShadow)
-                Row(Modifier.padding(top = 14.px), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(360.px, 5.px).background(Color.White.copy(.25f))) { Box(Modifier.fillMaxHeight().fillMaxWidth(rc.progress.coerceIn(0f, 1f)).background(Color.White)) }
-                    rc.left?.let { l -> T(l, 22f, weight = 400, color = Ink80, modifier = Modifier.padding(start = 16.px)) }
-                }
-            } }
-        }
+        val trailerActive = inRail && !collapsed && t < .01f && greet == GreetPhase.Done && nav.top === entry
+        val resumeAtRest = card?.takeIf { cur?.personal == true && it.line != null || it.progress > 0f }
+        ArtCard(shown, heroRect, art, fadeMs = 260, hideLogo = nav.logoHeld(entry) || t > .35f, fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
+            logoBottom = if (resumeAtRest != null) ART_LOGO_BOTTOM + 78f else ART_LOGO_BOTTOM,
+            video = { TrailerLayer(shown, trailerActive, im.wills.mirror.data.Settings.trailerHome.value, onPlaying = { trailerOn = it }) })
+        // at rest, a card you're part-way through shows where you are, on the art
+        resumeAtRest?.let { rc -> Column(Modifier.offset((CARD_RECT.x + ART_LOGO_LEFT).px, (CARD_RECT.y + CARD_RECT.h - ART_LOGO_BOTTOM - 64f).px).graphicsLayer { alpha = (1f - t * 3f).coerceIn(0f, 1f) }) {
+            T(rc.line ?: "", 26f, weight = 400, color = Color.White, shadow = logoShadow)
+            Row(Modifier.padding(top = 14.px), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(360.px, 5.px).background(Color.White.copy(.25f))) { Box(Modifier.fillMaxHeight().fillMaxWidth(rc.progress.coerceIn(0f, 1f)).background(Color.White)) }
+                rc.left?.let { l -> T(l, 22f, weight = 400, color = Ink80, modifier = Modifier.padding(start = 16.px)) }
+            }
+        } }
+        // beside the small art: logo, line, progress and synopsis of the focused title
+        if (t > .01f) HeroInfo(card ?: ExtCard(shown, shown.backdrop, shown.year), Modifier.graphicsLayer { alpha = ((t - .45f) / .55f).coerceIn(0f, 1f); translationY = (1f - t) * 24.spx })
 
-        // Clock, date and menu: one column beside the art, one poster gap from it. Its left edge is fixed, so a wider
-        // digit in the time never shifts it.
-        Box(Modifier.fillMaxSize()) {
-            Column(content.offset((CARD_RECT.x + CARD_RECT.w + 26.4f).px, EDGE.px)) {
-                Clock(size = 149f)
-                Column(Modifier.padding(top = 56.px), verticalArrangement = Arrangement.spacedBy(8.px)) {
-                    MENU.forEachIndexed { i, m ->
-                        val on = i == sel && !inRail
-                        val curM = i == sel && inRail
-                        val color by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "c")
-                        val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
-                        Box(Modifier.height(80.px), contentAlignment = Alignment.CenterStart) {
-                            T(
-                                m.label, 43f, weight = if (on) 400 else 300, colorProducer = { color },
-                                modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) },
-                            )
-                        }
+        // Clock, date and menu: one column beside the art, its last button level with the art's bottom edge. When the
+        // rows open it shrinks into the corner as one piece.
+        Box(Modifier.offset(MENU_X.px, EDGE.px).size((1920f - EDGE - MENU_X).px, CARD_RECT.h.px).graphicsLayer {
+            val sc = 1f - .5f * t
+            scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, 0f)
+        }) {
+            Clock(size = 149f, dateAlpha = { (1f - 2f * t).coerceIn(0f, 1f) })
+            Column(Modifier.align(Alignment.BottomStart)) {
+                MENU.forEachIndexed { i, m ->
+                    val on = i == sel && !inRail
+                    val color by animateColorAsState(if (on) Color.White else Ink60, tween(200, easing = CssEase), label = "c")
+                    Box(Modifier.height(MENU_ROW_H.px), contentAlignment = Alignment.CenterStart) {
+                        T(m.label, MENU_TEXT, weight = 300, colorProducer = { color })
                     }
                 }
             }
         }
 
-        // The row: endless (it wraps around to the start). It follows the featured title too, so leaving it never jerks it back.
-        if (rN > 0) ResumeRow(resume, rIdx, list, pos, inRail) else Box(content.offset(EDGE.px, ROW_Y.px)) {
-            Rail(
-                count = pos + 2 * HOME_PER + 1, step = POSTER_STEP, focus = pos, per = HOME_PER, width = 1920f - 2 * EDGE, height = POSTER_H,
-                modifier = Modifier.offset((-12).px, (-12).px),
-            ) { ci ->
-                val it = list[ci % list.size]
-                Poster(it, POSTER_W, POSTER_H, lit = ci == pos, near = abs(ci - pos) <= 2 * HOME_PER, litScale = 1.04f, outlined = inRail)
+        // the rows: at rest only the first, under the art; open, the one above and the focused one
+        rows.forEachIndexed { i, r ->
+            if (i > fr + 2 || i < fr - 3) return@forEachIndexed
+            val restY = REST_Y + i * 330f
+            val openY = SLOT_B + (i - fr) * SLOT_STEP
+            val y = restY + (openY - restY) * t
+            // rows leaving upwards fade as they pass the art; the next row down never peeks in at the bottom
+            val a = minOf(((y - 330f) / (SLOT_A - 330f)).coerceIn(0f, 1f), ((1066f - y) / SLOT_STEP).coerceIn(0f, 1f))
+            if (a <= 0f) return@forEachIndexed
+            val focusCol = if (!inRail && r.id == "trend" && i == 0) feat % n else colOf(r)
+            key(r.id) {
+                HomeRow(r, focusCol, lit = inRail && i == row, labelAlpha = if (i == 0) t else 1f,
+                    modifier = Modifier.offset(0.px, y.px).graphicsLayer { alpha = a })
             }
         }
-        // the row is endless, so Right always has more; Left has more once past the first page
-        PageArrow(EDGE / 2, ROW_Y + POSTER_H / 2, left = true, on = inRail && (if (rN > 0) rIdx < 0 && resumePage(rN, pos) > 0 else pos >= HOME_PER))
-        PageArrow(1920f - EDGE / 2, ROW_Y + POSTER_H / 2, left = false, on = true)
-        // the way down into Home's extension
-        if (im.wills.mirror.data.Settings.devHomeExt.value != "off")
-            NavChevron(ChevronDir.Down, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.px).graphicsLayer { alpha = if (inRail) 1f else .5f })
-
+        // the way down: more rows below
+        if (rows.size > 1) NavChevron(ChevronDir.Down, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.px).graphicsLayer {
+            alpha = if (collapsed) (if (row < rows.size - 1) .8f else 0f) else if (inRail) 1f else .5f
+        })
+        if (menuOpen && card != null) CardMenu(menuItems, mi)
     }
 }
 
-
-// ---------- Resume first (round 14 home-8, Developer settings) ----------
-private val RES_W = POSTER_H * 16f / 9f
-private const val RES_GAP = 26.4f
-private fun resumeBlock(n: Int) = n * (RES_W + RES_GAP) + 18f
-/** Posters that fit on the first page beside the resume cards. */
-private fun firstFit(n: Int) = maxOf(0, ((1920f - 2 * EDGE - resumeBlock(n) + RES_GAP) / POSTER_STEP).toInt())
-fun resumePage(n: Int, pos: Int): Int { val f = firstFit(n); return if (pos < f) 0 else 1 + (pos - f) / HOME_PER }
-private fun resumePageX(n: Int, page: Int): Float = if (page == 0) 0f else resumeBlock(n) + (firstFit(n) + (page - 1) * HOME_PER) * POSTER_STEP
-
-/** The row with your resume cards first, a thin divider, then the picks; it pages like every row (no half posters). */
+/** Logo (or title), the line (episode and time left, or year · type · genre), progress, synopsis: beside the small art. */
 @Composable
-private fun ResumeRow(resume: List<ExtCard>, rIdx: Int, list: List<Item>, pos: Int, inRail: Boolean) {
-    val n = resume.size
-    val page = if (rIdx >= 0) 0 else resumePage(n, pos)
-    val tx by animateFloatAsState(-resumePageX(n, page), tween(RAIL_MS + 140, easing = RailEase), label = "rr")
-    val b = resumeBlock(n)
-    Box(Modifier.offset((EDGE - 12f).px, (ROW_Y - 12f).px).size((1920f - 2 * EDGE + 24f).px, (POSTER_H + 24f).px).graphicsLayer { clip = true }) {
-        Box(Modifier.offset(12.px, 12.px).graphicsLayer { translationX = tx.spx }) {
-            if (page <= 1) resume.forEachIndexed { i, c ->
-                val lit = inRail && i == rIdx
-                val sc by animateFloatAsState(if (lit) 1.04f else 1f, tween(300, easing = Ease), label = "rc")
-                Box(Modifier.offset((i * (RES_W + RES_GAP)).px, 0.px).size(RES_W.px, POSTER_H.px).graphicsLayer { scaleX = sc; scaleY = sc }
-                    .outline(lit, 4f, 6f).clip(RoundedCornerShape(6.px)).background(Color(0xFF111111))) {
-                    coil3.compose.AsyncImage(model = (c.art ?: c.item.backdrop)?.let { a -> if (a.startsWith("http")) a else "https://image.tmdb.org/t/p/w780$a" }, contentDescription = null,
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.45f to Color.Transparent, 1f to Color.Black.copy(.7f))))
-                    T(c.item.title, 30f, weight = 500, maxLines = 1, modifier = Modifier.align(Alignment.BottomStart).padding(start = 18.px, bottom = 20.px))
-                    if (c.progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(c.progress.coerceIn(0f, 1f)).height(5.px).background(Color.White))
-                }
+internal fun HeroInfo(c: ExtCard, modifier: Modifier) {
+    val it = c.item
+    var info by remember(it.key) { mutableStateOf(Tmdb.peekInfo(it)) }
+    LaunchedEffect(it.key) { if (info == null) info = runCatching { Tmdb.info(it) }.getOrNull() }
+    val logo by produceState(Tmdb.cachedLogo(it), it.key) { value = runCatching { Tmdb.logo(it.type, it.id) }.getOrNull() }
+    // offset first, then the caller's fade layer: a layer placed before the offset would sit at 0,0 and cut the text off
+    Column(Modifier.offset(INFO_X.px, EDGE.px).then(modifier).width(INFO_W.px)) {
+        Box(Modifier.height(110.px), contentAlignment = Alignment.BottomStart) {
+            val logoUrl = img(logo)
+            if (logoUrl != null && im.wills.mirror.data.Settings.logosHome.value) LateLogo(logoUrl, show = true, instant = true, maxW = 480f, maxH = 110f)
+            else T(it.title, 60f, weight = 500, lineHeight = 1.05f, maxLines = 2, ellipsis = true)
+        }
+        Row(Modifier.padding(top = 18.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
+            val line = if (c.line != null) listOfNotNull(c.line, c.left).joinToString(" · ") else info?.parts?.joinToString(" · ") ?: it.year
+            T(line, 24f, weight = 400, color = Ink80, maxLines = 1, ellipsis = true)
+            if (c.line == null) info?.ratings?.let { r -> RatingChips(r, 18f, lead = 18f) }
+        }
+        if (c.progress > 0f) Box(Modifier.padding(top = 16.px).size(300.px, 5.px).background(Color.White.copy(.25f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(c.progress.coerceIn(0f, 1f)).background(Color.White))
+        }
+        // titles kept from your history can lack a synopsis: take it from their Details (cached, or fetched once)
+        var story by remember(it.key) { mutableStateOf(it.overview.ifBlank { Tmdb.peekDetails(it.type, it.id)?.item?.overview.orEmpty() }) }
+        LaunchedEffect(it.key) { if (story.isBlank()) story = runCatching { Tmdb.details(it.type, it.id).item.overview }.getOrDefault("") }
+        if (story.isNotBlank()) T(story, 23f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 18.px))
+    }
+}
+
+/** One row: its name, then cards paged sideways like every row (posters, or landscape cards for Continue watching). */
+@Composable
+private fun HomeRow(r: ExtRow, col: Int, lit: Boolean, labelAlpha: Float, modifier: Modifier) {
+    val wide = r.wide()
+    val w = if (wide) LAND_W else POSTER_W
+    val h = if (wide) LAND_H else POSTER_H
+    Box(modifier.fillMaxWidth()) {
+        T(r.title, 26f, weight = 400, color = if (lit) Color.White else Ink80, modifier = Modifier.offset(EDGE.px, 0.px).graphicsLayer { alpha = labelAlpha })
+        Box(Modifier.offset(0.px, 56.px)) {
+            Rail(count = r.cards.size, step = w + 26.4f, focus = col, per = r.per(), width = 1920f - 2 * EDGE, height = h + (if (wide) 50f else 0f),
+                modifier = Modifier.offset((EDGE - 12f).px, (-12f).px)) { ci ->
+                val c = r.cards[ci]
+                if (wide) WideCard(c, w, h, lit && ci == col)
+                else Poster(c.item, w, h, lit = lit && ci == col, near = abs(ci - col) <= 2 * r.per(), litScale = 1.04f, outlined = lit)
             }
-            if (page <= 1) Box(Modifier.offset((b - 18f + 4f).px, (POSTER_H * .1f).px).size(2.px, (POSTER_H * .8f).px).background(Color.White.copy(.25f)))
-            val from = maxOf(0, pos - 2 * HOME_PER); val to = pos + 2 * HOME_PER
-            for (ci in from..to) {
-                val it = list.getOrNull(ci % maxOf(1, list.size)) ?: continue
-                key(ci) { Box(Modifier.offset((b + ci * POSTER_STEP).px, 0.px)) { Poster(it, POSTER_W, POSTER_H, lit = inRail && rIdx < 0 && ci == pos, litScale = 1.04f, outlined = inRail) } }
-            }
+            PageArrow(EDGE / 2, h / 2, left = true, on = lit && col >= r.per())
+            PageArrow(1920f - EDGE / 2, h / 2, left = false, on = (col / r.per() + 1) * r.per() < r.cards.size || r.feed?.done == false)
         }
     }
 }

@@ -86,9 +86,11 @@ class SourcesArgs(
     val startAt: Int = -1,
     /** Sources: the player's next / previous episode. Plays the first source straight away, from this addon if it has one. */
     val binge: String? = null,
+    /** Player: this is the stream last used for this title (Resume with the last stream); if it fails, find sources. */
+    val lastLink: Boolean = false,
 ) {
-    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList(), startAt: Int = -1) =
-        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item, startAt)
+    fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList(), startAt: Int = -1, lastLink: Boolean = false) =
+        SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item, startAt, lastLink = lastLink)
     fun manual() = SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, true, alts, item)
 }
 

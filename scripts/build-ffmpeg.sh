@@ -9,7 +9,7 @@
 # rebuild and relink the library with this script.
 set -eu
 FFMPEG_TAG=n7.1.6
-API=31
+API=24  # Android 7.0+, same as minSdk
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NDK="${1:-${ANDROID_HOME:-$HOME/android-sdk}/ndk/28.2.13676358}"
 WORK="${FFMPEG_WORK:-/tmp/mirror-ffmpeg}"

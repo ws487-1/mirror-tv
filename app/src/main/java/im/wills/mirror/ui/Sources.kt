@@ -42,6 +42,7 @@ import im.wills.mirror.data.AddonServer
 import im.wills.mirror.data.Addons
 import im.wills.mirror.data.Stream
 import im.wills.mirror.data.Settings
+import im.wills.mirror.data.Library
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.Animatable
@@ -104,6 +105,17 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
     }
     val shown = if (filter == null) streams.toList() else streams.filter { it.addon == filter }
+
+    // Settings > Resume with the last stream (as Nuvio's "Reuse last link" and Stremio's last stream per video): a title
+    // you're part-way through plays the stream you were watching, straight away. Holding OK (manual) skips it.
+    LaunchedEffect(Unit) {
+        val hours = Settings.resumeStream.value
+        if (hours <= 0 || args.manual || args.stream != null || args.binge != null || !real) return@LaunchedEffect
+        val key = Library.progressKey(args.imdb ?: args.title, args.season, args.episode)
+        if (Library.resumeAt(key) <= 0) return@LaunchedEffect
+        val last = Library.lastStream(key, hours * 3_600_000L)?.takeIf { it.playable } ?: return@LaunchedEffect
+        nav.replace(Screen.Player(args.with(last, lastLink = true)))
+    }
 
     /** Play a source; the playable ones after it are kept to try next. Settings > Player > External hands it to the
      * chosen app instead (Mirror plays it itself if that app isn't there any more). */

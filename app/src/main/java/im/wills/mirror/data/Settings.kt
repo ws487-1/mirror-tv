@@ -65,6 +65,8 @@ object Settings {
     val saverTitle = p("saverTitle", true)
     /** Seconds without a picture before trying the next source; 0 = off. */
     val nextAfter = p("nextAfter", 0)
+    /** Resume plays the stream you last used for that movie or episode, if it was this recent (hours; 0 = off). */
+    val resumeStream = p("resumeStream", 168)
     /** IntroDB intros and recaps: "button" (Skip intro shows), "auto" (skipped by itself), "off". */
     val skipSegments = p("skipSegments", "button")
     val playerClock = p("playerClock", true)

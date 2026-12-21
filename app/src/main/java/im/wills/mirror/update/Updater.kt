@@ -139,6 +139,15 @@ object Updater {
     }
 
     private fun installAllowed(app: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 26) {
+            // Android 7: one box-wide "Unknown sources" switch instead of a per-app permission
+            @Suppress("DEPRECATION")
+            val on = Settings.Secure.getInt(app.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
+            if (on) return true
+            status.value = "Turn on Unknown sources, then try again"
+            runCatching { app.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return false
+        }
         if (app.packageManager.canRequestPackageInstalls()) return true
         // Android asks once for permission to install updates from Mirror.
         status.value = "Allow installs, then try again"

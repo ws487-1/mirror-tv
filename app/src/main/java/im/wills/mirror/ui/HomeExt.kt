@@ -82,28 +82,39 @@ object HomeExtData {
 
     private fun leftText(sec: Int): String { val m = (sec + 59) / 60; return if (m >= 60) "${m / 60}h ${"%02d".format(m % 60)}m left" else "${m}m left" }
 
+    /** Continue watching, from what's on the box (no network): films part-way, and shows with an episode part-way. */
+    fun continueCards(): List<ExtCard> {
+        val cw = ArrayList<ExtCard>()
+        for (h in Library.history()) {
+            if (h.hidden) continue
+            if (h.item.type != "tv") {
+                val p = Library.progressOf(Library.progressKey(h.show, 0, 0)) ?: continue
+                if (p.done || p.pos <= 0 || p.dur <= 0) continue
+                cw += ExtCard(h.item, h.item.backdrop, leftText(p.dur - p.pos), p.pos.toFloat() / p.dur, line = null, left = leftText(p.dur - p.pos))
+            } else {
+                val le = Library.lastEpisode(h.show) ?: continue
+                if (le.done) continue
+                val p = Library.progressOf(Library.progressKey(h.show, le.season, le.episode))
+                val f = if (p != null && p.dur > 0) p.pos.toFloat() / p.dur else 0f
+                val lt = if (p != null && p.dur > 0) leftText(p.dur - p.pos) else null
+                cw += ExtCard(h.item, le.still ?: h.item.backdrop, listOfNotNull("S${le.season} E${le.episode}", lt).joinToString(" · "), f,
+                    line = le.name.ifEmpty { "S${le.season} E${le.episode}" }, left = lt)
+            }
+        }
+        return cw
+    }
+
     suspend fun build(): List<ExtRow> = coroutineScope {
         peek()?.let { return@coroutineScope it }
         val stamp = Library.progress.intValue
         val hist = Library.history()
         val today = java.time.LocalDate.now()
-        val cw = ArrayList<ExtCard>()
+        val cw = continueCards()
         val upNextJobs = ArrayList<kotlinx.coroutines.Deferred<ExtCard?>>()
         for (h in hist) {
-            if (h.item.type != "tv") {
-                val p = Library.progressOf(Library.progressKey(h.show, 0, 0)) ?: continue
-                if (h.hidden || p.done || p.pos <= 0 || p.dur <= 0) continue
-                cw += ExtCard(h.item, h.item.backdrop, leftText(p.dur - p.pos), p.pos.toFloat() / p.dur, line = null, left = leftText(p.dur - p.pos))
-            } else {
-                val le = Library.lastEpisode(h.show) ?: continue
-                if (!le.done) {
-                    if (h.hidden) continue
-                    val p = Library.progressOf(Library.progressKey(h.show, le.season, le.episode))
-                    val f = if (p != null && p.dur > 0) p.pos.toFloat() / p.dur else 0f
-                    val lt = if (p != null && p.dur > 0) leftText(p.dur - p.pos) else null
-                    cw += ExtCard(h.item, le.still ?: h.item.backdrop, listOfNotNull("S${le.season} E${le.episode}", lt).joinToString(" · "), f,
-                        line = le.name.ifEmpty { "S${le.season} E${le.episode}" }, left = lt)
-                } else upNextJobs += async {
+            if (h.item.type != "tv") continue
+            val le = Library.lastEpisode(h.show) ?: continue
+            if (le.done) upNextJobs += async {
                     // the episode after the last one finished: the next in its season, or the first of the next season
                     runCatching {
                         val d = Tmdb.details("tv", h.item.id)
@@ -117,7 +128,6 @@ object HomeExtData {
                             badge = if (fresh) "NEW" else null, line = "S${ep.season} E${ep.n} · ${ep.name}")
                     }.getOrNull()
                 }
-            }
         }
         val seen = hist.map { it.item.key }.toSet()
         val recFrom = (hist.drop(1).take(3).map { it.item } + Library.saved.take(2)).distinctBy { it.key }
@@ -257,7 +267,7 @@ fun HomeExtScreen(nav: Nav, entry: Entry) {
 
 private fun sized(path: String?, size: String): String? = if (path.isNullOrEmpty()) null else if (path.startsWith("http")) path else "https://image.tmdb.org/t/p/$size$path"
 
-private fun markWatched(c: ExtCard) {
+internal fun markWatched(c: ExtCard) {
     val h = Library.history().firstOrNull { it.item.key == c.item.key } ?: return
     if (c.item.type == "tv") {
         val le = Library.lastEpisode(h.show) ?: return
@@ -364,16 +374,18 @@ private fun MixedRow(r: ExtRow, focused: Boolean, col: Int) {
 
 /** A landscape card (or a poster in C): art, logo, a NEW badge, the progress line flush on the bottom edge, label under. */
 @Composable
-private fun WideCard(c: ExtCard, w: Float, h: Float, lit: Boolean, poster: Boolean = false) {
+internal fun WideCard(c: ExtCard, w: Float, h: Float, lit: Boolean, poster: Boolean = false) {
     val scale by animateFloatAsState(if (lit) 1.05f else 1f, tween(300, easing = Ease), label = "wc")
     val logo by produceState(Tmdb.cachedLogo(c.item), c.item.key) { if (!poster) value = runCatching { Tmdb.logo(c.item.type, c.item.id) }.getOrNull() }
     Column(Modifier.zIndex(if (lit) 2f else 0f)) {
         Box(Modifier.size(w.px, h.px).graphicsLayer { scaleX = scale; scaleY = scale }.outline(lit, 4f, 6f).clip(RoundedCornerShape(6.px)).background(Color(0xFF111111))) {
             val url = if (poster) img(c.item.poster) else sized(c.art, "w780")
+            if (url == null) { if (poster) TitleCard(c.item.title, c.item.year, w) else Box(Modifier.fillMaxSize().background(PlaceholderBrush)) }
             AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (!poster) {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.45f to Color.Transparent, 1f to Color.Black.copy(.65f))))
                 sized(logo, "w300")?.let { u -> LateLogo(u, show = true, instant = false, maxW = w * .5f, maxH = h * .28f, modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.px, bottom = 16.px), shadowAlpha = .8f) }
+                    ?: if (url == null) T(c.item.title, 26f, weight = 500, maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.px, bottom = 16.px, end = 14.px)) else Unit
             }
             c.badge?.let { b ->
                 Box(Modifier.align(Alignment.TopEnd).padding(10.px).clip(RoundedCornerShape(4.px)).background(Color.Black.copy(.65f)).padding(horizontal = 10.px, vertical = 4.px)) {
@@ -387,7 +399,7 @@ private fun WideCard(c: ExtCard, w: Float, h: Float, lit: Boolean, poster: Boole
 }
 
 @Composable
-private fun CardMenu(items: List<String>, mi: Int) {
+internal fun CardMenu(items: List<String>, mi: Int) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(.5f)), contentAlignment = Alignment.Center) {
         Column(Modifier.width(560.px).clip(RoundedCornerShape(10.px)).background(Color(0xF718181A)).padding(vertical = 14.px)) {
             items.forEachIndexed { i, t ->

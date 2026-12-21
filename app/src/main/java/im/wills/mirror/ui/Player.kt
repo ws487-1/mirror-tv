@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -209,6 +210,12 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     /** Settings > Try the next source: this one failed or showed nothing in time. */
     fun next(): Boolean {
+        // the stream remembered from last time no longer plays: forget it and find sources the usual way
+        if (args.lastLink) {
+            Library.forgetLastStream(resumeKey)
+            nav.replace(Screen.Sources(args.with(null)))
+            return true
+        }
         val n = args.alts.firstOrNull() ?: return false
         nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))))
         return true
@@ -246,6 +253,12 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         resumed = true
         engine = if (vlc) VlcEngine(ctx, s, at) else ExoEngine(ctx, s, at)
     }
+    // a remembered stream that shows nothing within 15 s: find sources instead (a dead debrid link, say)
+    LaunchedEffect(engine) {
+        if (!args.lastLink || engine == null) return@LaunchedEffect
+        delay(15_000)
+        if (!firstFrame) next()
+    }
     LaunchedEffect(engine) {
         val wait = Settings.nextAfter.value
         if (engine == null || wait <= 0) return@LaunchedEffect
@@ -256,7 +269,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     DisposableEffect(engine) {
         val e = engine
         if (e != null) {
-            e.onFirstFrame = { main.post { firstFrame = true } }
+            e.onFirstFrame = { main.post {
+                firstFrame = true
+                // Settings > Resume with the last stream: this one plays, so it's the one to come back to
+                if (stream != null && engine === e) Library.saveLastStream(resumeKey, stream)
+            } }
             e.onCues = { c -> main.post { if (engine === e) cues = c } }
             if (e is ExoEngine && stream != null) e.onAudioRetry = { next, msg -> main.post {
                 if (engine !== e) return@post
@@ -276,7 +293,8 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                     Crashes.player("ExoPlayer: $msg. Handing over to VLC at ${clock((at / 1000).toInt())} · ${stream.sizeText}")
                     engine = VlcEngine(ctx, stream, at)
                     say("$msg, so it's playing in VLC")
-                } else if (Settings.nextAfter.value <= 0 || !next()) error = msg
+                } else if (args.lastLink) next()
+                else if (Settings.nextAfter.value <= 0 || !next()) error = msg
             } }
             e.setAudioDelay(audioDelay)
             e.setSubDelay(subDelay)
@@ -319,7 +337,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 buffering = e.buffering()
                 aspect = e.aspect()
                 if (n % 4 == 0) {
-                    val i = e.info(); info = i
+                    val i = runCatching { e.info() }.getOrElse { PlayInfo(e.name) }; info = i
                     bufferedTo = (i.bufferedPosMs / 1000).toInt()
                     if (!noted && i.width > 0) {
                         noted = true
@@ -330,13 +348,19 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                     resumed = true
                     if (resumeAt > 30 && (args.startAt >= 0 || resumeAt < WatchRules.finishAt(d, isEpisode, segs?.outro?.start))) {
                         e.seekTo(resumeAt * 1000L); pos = resumeAt
-                        if (args.startAt < 0) say("Resumed at ${clock(resumeAt)}")
+                        if (args.startAt < 0) say("Resumed at ${clock(resumeAt)}" + if (args.lastLink) " on the stream you were watching" else "")
                     }
                 }
                 if (++n % 60 == 0) record(pos, d, false) // every 15 s
                 delay(250)
             }
         } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
+    }
+    // Info page: live while it's open, whatever changes underneath (player switch, audio track or output, buffer,
+    // network speed, pause). Twice a second, straight from the engine playing now.
+    LaunchedEffect(infoOpen, engine) {
+        val e = engine ?: return@LaunchedEffect
+        while (infoOpen) { info = runCatching { e.info() }.getOrElse { PlayInfo(e.name) }; delay(500) }
     }
     LaunchedEffect(shown, playing, bump, panel, focus) {
         if (shown && playing && panel == null) { delay(if (focus == "bar") 3000 else 5000); shown = false }
@@ -508,7 +532,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             "next" -> nextEp?.let(::goEpisode)
             "prev" -> prevEp?.let(::goEpisode)
             "subs", "audio", "streams", "cog" -> openPanel(b)
-            "info" -> { infoOpen = true; info = engine?.info() }
+            "info" -> { infoOpen = true; info = engine?.let { runCatching { it.info() }.getOrNull() } }
             "external" -> {
                 val s = stream ?: return say("Nothing to open in the preview")
                 playing = false; engine?.playing = false
@@ -728,12 +752,9 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 .graphicsLayer { alpha = osd; translationY = (1f - osd) * 24.spx }
                 .padding(start = 96.px, end = 96.px, bottom = 64.px)
         ) {
-            Bar(pos.toFloat() / total.coerceAtLeast(1), bufferedTo.toFloat() / total.coerceAtLeast(1), focus == "bar", clock(pos))
-            Row(Modifier.fillMaxWidth().padding(top = 14.px), horizontalArrangement = Arrangement.SpaceBetween) {
-                T(clock(pos), 22f, weight = 400, color = Ink60)
-                T("-" + clock(total - pos), 22f, weight = 400, color = Ink60)
-            }
-            Box(Modifier.fillMaxWidth().padding(top = 40.px).height(120.px)) {
+            // Will (round 20): the times sit above the bar, and the bar rests just above the buttons
+            Bar(pos.toFloat() / total.coerceAtLeast(1), bufferedTo.toFloat() / total.coerceAtLeast(1), focus == "bar", clock(pos), clock(pos), "-" + clock(total - pos))
+            Box(Modifier.fillMaxWidth().padding(top = 2.px).height(120.px)) {
                 Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {
                     btns.filter { it.id != "cog" }.forEach { b ->
                         if (b.id == "subs") Box(Modifier.padding(start = 6.px, end = 34.px, bottom = 18.px).size(1.5f.px, 36.px).background(Ink20))
@@ -753,7 +774,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             val spec = panelSpec(lastKind)
             PanelCard(spec, if (panel != null) pc else -1, pr, px, panelIn)
         }
-        if (infoIn > 0f) InfoPage(args, stream, info, infoIn)
+        if (infoIn > 0f) InfoPage(args, stream, info?.takeIf { it.engine == engine?.name } ?: engine?.let { PlayInfo(it.name) }, infoIn, audioDelay, subDelay, engine?.subs()?.firstOrNull { it.selected }?.label, SPEEDS[speed])
     }
 }
 
@@ -798,9 +819,11 @@ private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = CssEase), label = "ib")
     val sc by animateFloatAsState(if (on && !big) 1.08f else 1f, tween(250, easing = Ease), label = "is")
     val size = if (big) 84f else 72f
+    // the name: a very quick fade, nothing else (Will, round 20). Out faster than in, so two names never overlap.
+    val label by animateFloatAsState(if (on) 1f else 0f, if (on) tween(120, delayMillis = 40, easing = LinearEasing) else tween(60, easing = LinearEasing), label = "il")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // the focused icon's name, above it
-        Box(Modifier.size(size.px, 44.px).graphicsLayer { alpha = if (big) 0f else bg }, contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.size(size.px, 44.px).graphicsLayer { alpha = if (big) 0f else label }, contentAlignment = Alignment.TopCenter) {
             T(b.label, 20f, weight = 400, color = Ink, maxLines = 1, modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true))
         }
         Box(Modifier.size(size.px).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).drawBehind {
@@ -814,11 +837,16 @@ private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
 }
 
 @Composable
-private fun Bar(p: Float, buffered: Float, on: Boolean, time: String) {
+private fun Bar(p: Float, buffered: Float, on: Boolean, time: String, left: String, right: String) {
     val h by animateFloatAsState(if (on) 8f else 4f, tween(200, easing = CssEase), label = "bh")
     val knob by animateFloatAsState(if (on) 1f else 0f, tween(250, easing = Ease), label = "bk")
-    BoxWithConstraints(Modifier.fillMaxWidth().height(70.px)) {
-        // the time above the knob while seeking
+    Box(Modifier.fillMaxWidth().height(96.px)) {
+        // the times, resting on the bar at either end
+        Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(top = 34.px), horizontalArrangement = Arrangement.SpaceBetween) {
+            T(left, 22f, weight = 400, color = Ink60, modifier = Modifier.graphicsLayer { alpha = 1f - knob })
+            T(right, 22f, weight = 400, color = Ink60)
+        }
+        // while seeking, the time rides above the knob instead (above the times row, so it never covers them)
         if (knob > 0f) Box(Modifier.offset(x = (1728f * p.coerceIn(0f, 1f) - 50f).coerceIn(0f, 1628f).px).width(100.px).graphicsLayer { alpha = knob },
             contentAlignment = Alignment.Center) {
             Box(Modifier.clip(RoundedCornerShape(8.px)).background(Color.Black.copy(.7f)).padding(horizontal = 14.px, vertical = 4.px)) { T(time, 22f, weight = 400) }
@@ -1038,7 +1066,7 @@ private fun ChoiceRow(c: PItem.Choice, f: Int) {
 
 /** Info: the source and what the box is doing with it (codecs, buffer, network, dropped frames). */
 @Composable
-private fun InfoPage(args: SourcesArgs, s: Stream?, i: PlayInfo?, a: Float) {
+private fun InfoPage(args: SourcesArgs, s: Stream?, i: PlayInfo?, a: Float, audioDelay: Int, subDelay: Int, subTrack: String?, speed: Float) {
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = a }.background(Color.Black.copy(.95f))) {
         Column(Modifier.padding(start = 96.px, top = 140.px, end = 96.px)) {
             @Composable fun head(t: String, top: Float) = T(t, 18f, weight = 400, color = Ink45, letterSpacingEm = .14f, modifier = Modifier.padding(top = top.px))
@@ -1055,14 +1083,16 @@ private fun InfoPage(args: SourcesArgs, s: Stream?, i: PlayInfo?, a: Float) {
             }
             blocks("Size" to s?.sizeText?.ifEmpty { null }, "Player" to (i?.engine ?: "None"),
                 "Buffer" to i?.bufferedMs?.takeIf { it > 0 }?.let { "${it / 1000} s ahead" }, "Title" to (args.title + if (args.sub.isNotEmpty()) " · " + args.sub.substringBefore(" · ") else ""))
-            head("VIDEO", 44f)
+            head("VIDEO", 36f)
             blocks("Codec" to (i?.videoCodec ?: "—"), "Resolution" to i?.width?.takeIf { it > 0 }?.let { "$it × ${i.height}" },
                 "HDR" to (i?.hdr ?: if (i?.width ?: 0 > 0) "None" else null), "Frame rate" to i?.fps?.takeIf { it > 0 }?.let { "%.3f".format(it).trimEnd('0').trimEnd('.') },
                 "Bitrate" to i?.bitrate?.takeIf { it > 0 }?.let { "%.1f Mbps".format(it / 1e6) })
-            head("AUDIO", 44f)
+            head("AUDIO", 36f)
             blocks("Codec" to (i?.audioCodec ?: "—"), "Channels" to i?.channels?.let { channelsText(it) }, "Sample rate" to i?.sampleRate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
-                "Language" to i?.audioLang, "Output" to i?.output, "Delay" to signed(Settings.audioDelay.value))
-            head("NETWORK", 44f)
+                "Language" to i?.audioLang, "Output" to i?.output, "Delay" to signed(audioDelay))
+            head("SUBTITLES AND PLAYBACK", 36f)
+            blocks("Subtitles" to (subTrack ?: "Off"), "Subtitle delay" to signed(subDelay), "Speed" to speedText(speed))
+            head("NETWORK", 36f)
             blocks("Speed now" to i?.bandwidth?.takeIf { it > 0 }?.let { "%.0f Mbps".format(it / 1e6) }, "Dropped frames" to (i?.dropped ?: 0).toString())
         }
         T("Back or OK closes", 22f, weight = 400, color = Ink45, modifier = Modifier.align(Alignment.BottomStart).padding(start = 96.px, bottom = 72.px))

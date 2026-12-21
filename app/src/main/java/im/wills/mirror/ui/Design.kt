@@ -75,6 +75,8 @@ private val fonts = HashMap<Int, FontFamily>()
 fun dmSans(weight: Int, sizePx: Float): FontFamily {
     val opsz = sizePx.coerceIn(9f, 40f).roundToInt()
     val key = weight * 100 + opsz
+    // Android 7.x can't set a variable font's axes: it gets fixed copies of DM Sans cut at each weight Mirror uses
+    if (android.os.Build.VERSION.SDK_INT < 26) return fonts.getOrPut(weight) { FontFamily(Font(staticFont(weight), FontWeight(weight))) }
     return fonts.getOrPut(key) {
         FontFamily(
             Font(
@@ -87,6 +89,15 @@ fun dmSans(weight: Int, sizePx: Float): FontFamily {
             )
         )
     }
+}
+
+private fun staticFont(weight: Int) = when {
+    weight <= 250 -> R.font.dm_sans_static_200
+    weight <= 350 -> R.font.dm_sans_static_300
+    weight <= 450 -> R.font.dm_sans_static_400
+    weight <= 550 -> R.font.dm_sans_static_500
+    weight <= 650 -> R.font.dm_sans_static_600
+    else -> R.font.dm_sans_static_700
 }
 
 fun textStyle(sizePx: Float, weight: Int = 300, lineHeight: Float? = null, letterSpacingEm: Float = 0f): TextStyle =

@@ -26,7 +26,9 @@ android {
 
     defaultConfig {
         applicationId = "im.wills.mirror"
-        minSdk = 31
+        // Android 7.0 and up (Will, round 20): the same boxes Nuvio, WuPlay and Stremio run on. One APK: features newer
+        // Android adds (live blur on 12+) are used when the box has them, with a fallback below.
+        minSdk = 24
         targetSdk = 35
         versionCode = vCode
         versionName = vName
@@ -57,6 +59,13 @@ android {
     // compress libVLC's native code inside the APK: the download and the repo copy stay ~40 MB instead of ~100 MB
     packaging { jniLibs { useLegacyPackaging = true } }
 
+    // Guard for Android 7+ (Will, round 20): a call to something newer than minSdk without a version check stops
+    // every release build (lintVital runs inside assembleRelease), so no screen can quietly break on older boxes.
+    lint {
+        fatal += listOf("NewApi", "WrongConstant")
+        checkReleaseBuilds = true
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -65,10 +74,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // java.time (clock, air dates) on Android 7.x
+        isCoreLibraryDesugaringEnabled = true
     }
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")

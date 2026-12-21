@@ -64,10 +64,11 @@ class MainActivity : ComponentActivity() {
 
     /** The 1920x1080 canvas scaled to fit the screen (letterboxed if the shape differs). */
     private fun measureCanvas() {
-        val b = windowManager.currentWindowMetrics.bounds
         val density = resources.displayMetrics.density
-        val wDp = b.width() / density
-        val hDp = b.height() / density
+        val (w, h) = if (android.os.Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics.bounds.let { it.width() to it.height() }
+            else android.util.DisplayMetrics().also { @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels }
+        val wDp = w / density
+        val hDp = h / density
         val s = minOf(wDp / Canvas.W, hDp / Canvas.H)
         Canvas.scale = s
         Canvas.pxPerUnit = s * density

@@ -97,7 +97,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
                 // the photo the cast list showed, so the morph lands on the very same picture
                 val u = face?.let { nav.faceUrls[it] } ?: img(person.profile)
                 if (u != null) AsyncImage(model = Images.posterRequest(u, 440.spx.toInt(), 620.spx.toInt()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else Box(Modifier.fillMaxSize().padding(18.px), contentAlignment = Alignment.BottomStart) { T(person.name, 22f, weight = 400, color = Ink60) }
+                else PersonFigure()
             }
             Column(Modifier.padding(start = 64.px, top = 6.px).widthIn(max = 1220.px).graphicsLayer { alpha = pageA.value }) {
                 val years = listOf(person.born.take(4), person.died.take(4)).filter { it.isNotEmpty() }.joinToString(" to ")

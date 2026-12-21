@@ -6,6 +6,9 @@ set -euo pipefail
 N="$1"; NOTES="${2:-Mirror v$N}"
 REPO=ws487-1/mirror-tv
 cd "$(dirname "$0")/.."
+# Android 7+ guard (round 20): walk the app on API 24 and 35 first; assembleRelease also fails on any unguarded
+# newer-Android call (lint NewApi is fatal in app/build.gradle.kts)
+./gradlew --no-daemon -q :app:testDebugUnitTest --tests '*Android7Smoke*'
 ./gradlew --no-daemon -q :app:assembleRelease -PversionCode="$N" -PversionName="$N"
 mkdir -p updates
 cp app/build/outputs/apk/release/app-release.apk "updates/mirror-v$N.apk"

@@ -324,7 +324,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 scaleX = s; scaleY = s
             }
         ) {
+            if (x.backdrop == null && x.poster == null) Box(Modifier.fillMaxSize().background(PlaceholderBrush))
             Crossfade(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), instant = true, onReady = { entry.bgReady = true })
+            // Android 7-11: no live blur, so a software-blurred copy fades in over the art on the deeper pages
+            if (!SoftBlur.live && deep > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = deep }) {
+                QuickArt(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), softBlur = 24f)
+            }
             // Settings > Trailers on Details: behind the overview, back to the artwork when it ends
             TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions",
                 onPlaying = { bgTrailer = it })
@@ -565,7 +570,7 @@ private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: St
             if (url != null) AsyncImage(
                 model = Images.posterRequest(url, 140.spx.toInt(), 140.spx.toInt()), contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-            )
+            ) else PersonFigure()
         }
         Spacer(Modifier.height(18.px))
         // names and roles wrap to two lines at most, centred under the photo

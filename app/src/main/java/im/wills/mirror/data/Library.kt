@@ -114,6 +114,32 @@ object Library {
         progress.intValue++
     }
 
+    /**
+     * The stream last played for a movie or episode (Settings > Resume with the last stream). Kept on this box only,
+     * like the addons themselves; never logged or sent anywhere. Up to 200, oldest dropped.
+     */
+    fun saveLastStream(key: String, s: Stream) {
+        val url = s.url ?: return
+        val o = runCatching { JSONObject(prefs.getString("lastStreams", "{}")!!) }.getOrDefault(JSONObject())
+        o.remove(key)
+        val h = JSONObject(); s.headers.forEach { (k, v) -> h.put(k, v) }
+        o.put(key, JSONObject().put("a", s.addon).put("n", s.name).put("t", s.title).put("u", url).put("h", h).put("s", s.size ?: -1L).put("at", System.currentTimeMillis()))
+        while (o.length() > 200) o.remove(o.keys().next())
+        prefs.edit().putString("lastStreams", o.toString()).apply()
+    }
+    /** The last stream for this key, if it was played within [maxAgeMs]. */
+    fun lastStream(key: String, maxAgeMs: Long): Stream? = runCatching {
+        val x = JSONObject(prefs.getString("lastStreams", "{}")!!).optJSONObject(key) ?: return null
+        if (System.currentTimeMillis() - x.optLong("at") > maxAgeMs) return null
+        val h = x.optJSONObject("h"); val hm = HashMap<String, String>()
+        h?.keys()?.forEach { k -> hm[k] = h.optString(k) }
+        Stream(x.optString("a"), x.optString("n"), x.optString("t"), x.optString("u"), null, hm, x.optLong("s", -1L).takeIf { it > 0 })
+    }.getOrNull()
+    fun forgetLastStream(key: String) {
+        val o = runCatching { JSONObject(prefs.getString("lastStreams", "{}")!!) }.getOrDefault(JSONObject())
+        if (o.remove(key) != null) prefs.edit().putString("lastStreams", o.toString()).apply()
+    }
+
     /** Where to resume, in seconds (0: from the start, or finished). Older builds' resume points are still read. */
     fun resumeAt(key: String): Int {
         progressOf(key)?.let { return if (it.done) 0 else it.pos }

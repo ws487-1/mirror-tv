@@ -125,9 +125,8 @@ fun Poster(it: Item, w: Float, h: Float, lit: Boolean, near: Boolean = true, lit
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (url == null || bad) {
-            Box(Modifier.fillMaxSize().padding(10.px), contentAlignment = Alignment.BottomStart) {
-                T(it.title, 15f, weight = 400, color = Ink60, lineHeight = 1.25f)
-            }
+            // round 20: no picture on TMDB: a head-and-shoulders figure for people, the title card for titles
+            if (it.isPerson) PersonFigure() else TitleCard(it.title, it.year, w)
         }
     }
 }

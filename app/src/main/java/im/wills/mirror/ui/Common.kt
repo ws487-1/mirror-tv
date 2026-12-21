@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -95,7 +96,7 @@ fun clockText(t: java.time.temporal.TemporalAccessor): String =
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
-fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null) {
+fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null, dateAlpha: () -> Float = { 1f }) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) { delay(10_000); now = LocalDateTime.now() }
@@ -109,7 +110,7 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.co
             T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow)
             T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, shadow = shadow, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))
         }
-        T(now.format(dateFmt), 24f, color = if (shadow != null) Ink80 else Ink60, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px))
+        T(now.format(dateFmt), 24f, color = if (shadow != null) Ink80 else Ink60, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px).graphicsLayer { alpha = dateAlpha() })
     }
 }
 
@@ -189,7 +190,22 @@ fun LateLogo(url: String?, show: Boolean, instant: Boolean, maxW: Float, maxH: F
 @Composable
 fun LogoImage(bmp: Images.Bmp, modifier: Modifier, shadow: Float = .6f, alpha: () -> Float = { 1f }) {
     Box(modifier.graphicsLayer { this.alpha = alpha() }) {
-        if (shadow > 0f) {
+        if (shadow > 0f && !SoftBlur.live) {
+            // Android 7-11: the same shadow, blurred in software once per logo (sigma 12 canvas px, 48 px of room)
+            Box(Modifier.layout { m, c ->
+                val pad = 48.spx.toInt()
+                val p = m.measure(Constraints.fixed(c.maxWidth + 2 * pad, c.maxHeight + 2 * pad))
+                layout(c.maxWidth, c.maxHeight) { p.place(-pad, -pad + 4.spx.toInt()) }
+            }) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val drawnW = (constraints.maxWidth - 2 * 48.spx).coerceAtLeast(1f)
+                    val perPx = bmp.image.width / drawnW // logo pixels per screen pixel
+                    val padB = (48.spx * perPx).toInt()
+                    val soft = remember(bmp, padB) { SoftBlur.blurred("logo" + System.identityHashCode(bmp), bmp.image, 12.spx * perPx, padB, shadow = true) }
+                    Image(soft, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = shadow }, contentScale = ContentScale.FillBounds)
+                }
+            }
+        } else if (shadow > 0f) {
             // CSS blur radius 24px = standard deviation 12; Android's blur radius r maps to sigma 0.57735r + 0.5.
             val r = ((12f - .5f) / .57735f).spx
             Image(
@@ -269,6 +285,8 @@ fun ArtCard(
     Box(
         Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
     ) {
+        // no backdrop on TMDB: the title card's charcoal (the title itself is drawn below, where the logo goes)
+        if (url == null) Box(Modifier.fillMaxSize().background(PlaceholderBrush))
         Crossfade(url, Modifier.fillMaxSize(), onReady = { ready = it }, fullDelay = fullDelay, fadeMs = fadeMs)
         Box(Modifier.fillMaxSize().artShade())
         video?.invoke()

@@ -55,6 +55,7 @@ private const val COLS = 9
 private val ON_OFF = listOf(true to "On", false to "Off")
 private val SHUFFLE = listOf(0 to "Off") + (5..60 step 5).map { it to "$it s" }
 private val NEXT_AFTER = listOf(0 to "Off") + (5..60 step 5).map { it to if (it == 60) "1 min" else "$it s" }
+private val RESUME_STREAM = listOf(0 to "Off", 24 to "Within a day", 72 to "Within 3 days", 168 to "Within a week", 720 to "Within a month")
 private val PLAYERS = listOf("exo" to "ExoPlayer", "vlc" to "libVLC", "external" to "External")
 private val TRAILER_START = listOf(-1 to "Off", 0 to "Instant") + (1..30).map { it to "After $it s" }
 private val SOUNDS = listOf("normal" to "Normal", "quiet" to "Quiet", "off" to "Off")
@@ -182,6 +183,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("subLang", "Subtitles", "Off, or a language to turn on by itself. Change them while watching too.", Settings.subLang, listOf("off" to "Off") + LANGS))
             add(choice("skipDetails", "Skip the Details page", "OK on a poster plays it. A series plays the episode you're on, or the next one.", Settings.skipDetails, ON_OFF))
             add(choice("autoSource", "Play the first source", "Skip the source list. Hold OK on Play or an episode to choose yourself.", Settings.autoSource, ON_OFF))
+            add(choice("resumeStream", "Resume with the last stream", "Resume plays the same stream you were watching, straight away, if it was this recent. If it no longer plays, Mirror finds sources as usual. Hold OK to choose yourself.", Settings.resumeStream, RESUME_STREAM))
             add(choice("skipSegments", "Skip intros and recaps", "Uses IntroDB's community timings, where a title has them.", Settings.skipSegments, listOf("button" to "Show a button", "auto" to "Automatically", "off" to "Off")))
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
@@ -249,11 +251,6 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     )
     val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(
         // Will (round 15): one described toggle per mockup; switching one on switches the others in its group off
-        variant("dvExtA", "Home extension: all landscape", "Round 11 mockup A. Down from Home's posters: every row as landscape cards.", Settings.devHomeExt, "A", "off"),
-        variant("dvExtB", "Home extension: landscape, then posters", "Round 11 mockup B (default). Continue watching and Up next as landscape cards, the other rows as posters.", Settings.devHomeExt, "B", "off"),
-        variant("dvExtC", "Home extension: films as posters, shows as stills", "Round 11 mockup C. Continue watching mixes posters and episode stills.", Settings.devHomeExt, "C", "off"),
-        variant("dvExtD", "Home extension: For you, built like Library", "Round 14 home-4 / home-5. Sections listed on the left, Library's grid; Continue watching as landscape stills.", Settings.devHomeExt, "D", "off"),
-        variant("dvHome8", "Home: resume first", "Round 14 home-8. Home's row starts with what you're watching, then a divider, then the picks.", Settings.devHome, "resume", "classic"),
         choice("devMode", "Developer settings", "Hide this section again (OK on Credits 7 times brings it back).", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) sec = 0 },
     ))
     val rows = sections[sec.coerceIn(0, sections.size - 1)].second

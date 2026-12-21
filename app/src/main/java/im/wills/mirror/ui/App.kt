@@ -179,7 +179,7 @@ private fun Morph(m: MorphState) {
                     model = Images.posterRequest(m.url, 440.spx.toInt(), 620.spx.toInt()),
                     contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                 )
-            }
+            } else PersonFigure() // no photo: the figure travels too, standing on the bottom edge all the way
         }
     }
 }
