@@ -20,7 +20,8 @@ val vName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.maxParallelForks = 3 } // each test class in its own process, three at a time
+        // each test class in its own process (some swap in a fake image loader), three at a time
+        unitTests.all { it.maxParallelForks = 3; it.forkEvery = 1 }
     }
     namespace = "im.wills.mirror"
     compileSdk {

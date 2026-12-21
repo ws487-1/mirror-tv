@@ -57,6 +57,13 @@ abstract class ShotBase {
 
     val nav: Nav get() = MainActivity::class.java.getDeclaredField("nav").apply { isAccessible = true }.get(rule.activity) as Nav
 
+    /** Pictures must load for a screenshot to mean anything: says why when they don't (network, decoder). */
+    fun imagesWork() = kotlinx.coroutines.runBlocking {
+        val u = im.wills.mirror.data.img(im.wills.mirror.data.Tmdb.home().first().poster)!!
+        val r = coil3.SingletonImageLoader.get(rule.activity).execute(im.wills.mirror.ui.Images.posterRequest(u, 90, 135))
+        (r as? coil3.request.ErrorResult)?.let { throw AssertionError("Images don't load", it.throwable) }
+    }
+
     fun shot(name: String) {
         val bm = rule.onRoot().captureToImage().asAndroidBitmap()
         File(out, "$name.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -68,6 +75,7 @@ abstract class ShotBase {
 
     /** A lived-in profile: saved titles, a few things part watched (so Continue watching and Library have content). */
     fun seed() = kotlinx.coroutines.runBlocking {
+        imagesWork()
         val tm = im.wills.mirror.data.Tmdb
         val saved = listOf("movie" to 693134, "tv" to 95396, "movie" to 872585, "tv" to 136315, "movie" to 157336, "tv" to 126308,
             "movie" to 335984, "tv" to 83867, "movie" to 545611, "tv" to 100088, "movie" to 329865, "tv" to 95480,
