@@ -70,13 +70,15 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     // a poster focused for a moment: fetch its Details page ahead, so opening it is smooth
     LaunchedEffect(items.getOrNull(c)?.key) { val it = items.getOrNull(c) ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
 
+    fun snapOf(it: im.wills.mirror.data.Item) = rects[c]?.let { r -> CardSnap(r.scaled(1.06f), poster = img(it.poster), posterW = 172f, posterH = 258f, posterTop = true) }
+    entry.quick = { items.getOrNull(c)?.let { it -> rects[c]?.let { r -> QuickTarget(it, r.scaled(1.06f), snapOf(it), card = false) } } }
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
         if (p == null) { if (k == Key.Ok && error) load(); return@handler true }
         when (k) {
             Key.Left -> col = maxOf(0, c - 1)
             Key.Right -> col = minOf(items.size - 1, c + 1)
-            Key.Ok -> items.getOrNull(c)?.let { nav.open(it, rects[c]?.let { r -> CardSnap(r.scaled(1.06f), poster = img(it.poster), posterW = 172f, posterH = 258f, posterTop = true) }, card = false) }
+            Key.Ok -> items.getOrNull(c)?.let { nav.open(it, snapOf(it), card = false) }
             else -> {}
         }
         true

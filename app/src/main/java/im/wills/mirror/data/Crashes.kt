@@ -47,9 +47,21 @@ object Crashes {
         ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "A part it needed died"
         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "Failed to start"
         ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "A permission changed"
+        16 /* REASON_PACKAGE_UPDATED, Android 14 */ -> "Closed to install an update"
         ApplicationExitInfo.REASON_OTHER -> "Other"
         else -> "Unknown ($r)"
     }
+
+    /** A freeze: the top of the main thread's stack as Android saved it, which names the call Mirror was waiting on. */
+    @androidx.annotation.RequiresApi(30)
+    private fun stuckAt(x: ApplicationExitInfo): String? = runCatching {
+        x.traceInputStream?.bufferedReader()?.useLines { l ->
+            l.dropWhile { !it.startsWith("\"main\"") }.drop(1).takeWhile { it.isNotBlank() }
+                .map { it.trim() }.filter { it.startsWith("at ") || it.startsWith("native: ") }
+                .map { it.removePrefix("at ").replace(Regex("native: #\\d+ pc [0-9a-f]+ +"), "").substringAfterLast('/').take(70) }
+                .take(9).joinToString(" < ")
+        }?.ifEmpty { null }
+    }.getOrNull()
 
     fun report(ctx: Context): List<String> {
         val out = ArrayList<String>()
@@ -60,10 +72,12 @@ object Crashes {
         val exits = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { am.getHistoricalProcessExitReasons(ctx.packageName, 0, 6) }.getOrDefault(emptyList()) else emptyList()
         if (android.os.Build.VERSION.SDK_INT < 30) out += "Android ${android.os.Build.VERSION.RELEASE} keeps no record of why apps close."
         else if (exits.isEmpty()) out += "Android has no record of Mirror closing."
+        var traced = false
         if (android.os.Build.VERSION.SDK_INT >= 30) for (x in exits) {
             out += fmt.format(Date(x.timestamp)) + "  " + reason(x.reason) +
                 (x.description?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
                 "  · memory then ${x.pss / 1024} MB (rss ${x.rss / 1024} MB)"
+            if (x.reason == ApplicationExitInfo.REASON_ANR && !traced) stuckAt(x)?.let { traced = true; out += "    stuck in: $it" }
         }
         File(ctx.filesDir, "lastplay.txt").takeIf { it.exists() }?.let { out += ""; out += "Player, last note: " + it.readText() }
         File(ctx.filesDir, "crash.txt").takeIf { it.exists() }?.let { out += ""; out += "Last Java crash:"; out += it.readLines().take(14) }

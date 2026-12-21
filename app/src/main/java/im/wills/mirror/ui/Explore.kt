@@ -147,6 +147,10 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     val item = items.getOrNull(if (zone == "grid") fi else page * PER)
     LaunchedEffect(item?.key, zone) { val it = item?.takeIf { zone == "grid" } ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
     entry.cardSnap = { art.snap(ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f) }
+    entry.quick = { item?.takeIf { zone == "grid" }?.let { it ->
+        val j = fi % PER
+        QuickTarget(it, Rect(X0 + (j % COLS) * (PW + GAP), GRID_TOP + (j / COLS) * (PH + GAP), PW, PH).scaled(1.05f), art.snap(ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
+    } }
 
     nav.handler(entry.uid) { k ->
         when (zone) {

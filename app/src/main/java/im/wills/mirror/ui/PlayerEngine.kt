@@ -3,6 +3,10 @@ package im.wills.mirror.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
 import android.view.SurfaceView
 import android.view.View
 import androidx.media3.common.C
@@ -37,6 +41,8 @@ import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 import org.videolan.libvlc.interfaces.IMedia
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One audio or subtitle choice. id "off" turns subtitles off. [detail] is the second line (codec, channels, kind). */
 class TrackOpt(val id: String, val label: String, val selected: Boolean, val detail: String = "")
@@ -272,7 +278,13 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L, val ret
         p.addAnalyticsListener(analytics)
         p.setMediaItem(MediaItem.fromUri(s.url!!), startMs)
         p.playWhenReady = true
-        p.prepare()
+        prepare(SystemClock.uptimeMillis())
+    }
+
+    /** Starts loading, once a VLC player that's still closing has let go of the video decoder (4 s at most). */
+    private fun prepare(since: Long) {
+        if (released) return
+        if (VlcEngine.closing && SystemClock.uptimeMillis() - since < 4000) main.postDelayed({ prepare(since) }, 50) else p.prepare()
     }
 
     override fun view(ctx: Context): View = SurfaceView(ctx).also { p.setVideoSurfaceView(it) }
@@ -361,115 +373,243 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L, val ret
     }
 }
 
+/**
+ * libVLC. Every call into VLC runs on this engine's own thread, never on the screen's: VLC's calls wait on its
+ * network and decoder threads (stopping a stream that is still opening can take 10 s or more), which froze Mirror
+ * until Android closed it (Will's crash report, 2026-12-21). The screen only reads the values kept here.
+ */
 class VlcEngine(ctx: Context, private val s: Stream, startMs: Long) : Engine {
     override val name = "VLC"
     override val scalesItself = true
     override var onFirstFrame: () -> Unit = {}
     override var onError: (String, Boolean) -> Unit = { _, _ -> }
     override var onCues: (List<SubCue>) -> Unit = {}
-    // Subtitle look from the Subtitles panel (VLC draws its own subtitles): text scale and lift, read when it starts.
-    private val lib = LibVLC(ctx.applicationContext, arrayListOf(
-        "--http-reconnect", "--network-caching=2000", "--file-caching=1000", "--audio-time-stretch",
-        "--sub-text-scale=" + (SUB_SIZES[Settings.subSize.value.coerceIn(0, SUB_SIZES.size - 1)] / 46f * 100).toInt(),
-        "--sub-margin=" + Settings.subPos.value * 11,
-        "--freetype-background-opacity=" + if (Settings.subBg.value == "box") 160 else 0,
-        "--freetype-outline-thickness=" + if (Settings.subBg.value == "none") 0 else 4,
-    ))
-    private val mp = MediaPlayer(lib)
-    @Volatile private var buf = true
+    private val app = ctx.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("vlc").apply { start() }
+    private val w = Handler(thread.looper)
+    /** Opened when this engine has let go of the decoder and its memory. */
+    private val gone = CountDownLatch(1)
+
+    /** Made on the VLC thread; the screen touches it only to attach and detach the picture. */
+    @Volatile private var mp: MediaPlayer? = null
+    private var layout: VLCVideoLayout? = null // main thread
+    private var attached = false // main thread
     @Volatile private var released = false
-    private var length = 0L
-    private var started = false
-    private var subsChecked = false
-    private val media = Media(lib, Uri.parse(s.url!!)).apply {
-        s.headers["User-Agent"]?.let { addOption(":http-user-agent=$it") }
-        (s.headers["Referer"] ?: s.headers["referer"])?.let { addOption(":http-referrer=$it") }
-        if (startMs > 0) addOption(":start-time=${startMs / 1000}")
-        addOption(":audio-language=" + Settings.audioLang.value)
-        if (Settings.subLang.value == "off") addOption(":no-sub-autodetect-file") else addOption(":sub-language=" + Settings.subLang.value)
-        // hardware video only: a cheap box can never decode 4K in software, and trying is what runs it out of memory
-        setHWDecoderEnabled(true, true)
-    }
+    @Volatile private var buf = true
+    @Volatile private var shown = false
+    @Volatile private var time = startMs
+    @Volatile private var length = 0L
+    @Volatile private var want = true
+    @Volatile private var speed = 1f
+    @Volatile private var fit = 0
+    @Volatile private var audioDelayMs = Settings.audioDelay.value
+    @Volatile private var subDelayMs = 0
+    @Volatile private var audioList: List<TrackOpt> = emptyList()
+    @Volatile private var subList: List<TrackOpt> = emptyList()
+    @Volatile private var play = PlayInfo(name)
+    private var started = false // VLC thread
+
+    /** Runs on the VLC thread while this engine is alive. */
+    private fun vlc(f: (MediaPlayer) -> Unit) { w.post { val p = mp; if (p != null && !released) runCatching { f(p) } } }
+    private fun fail(msg: String) = main.post { if (!released) onError(msg, false) }
 
     init {
-        mp.setEventListener { e ->
-            if (released) return@setEventListener
-            when (e.type) {
-                MediaPlayer.Event.Buffering -> buf = e.buffering < 100f
-                MediaPlayer.Event.Playing -> {
-                    buf = false
-                    if (!subsChecked) { subsChecked = true; if (Settings.subLang.value == "off") mp.setSpuTrack(-1); mp.setAudioDelay(Settings.audioDelay.value * 1000L) }
-                }
-                MediaPlayer.Event.Vout -> if (e.voutCount > 0) onFirstFrame()
-                MediaPlayer.Event.LengthChanged -> length = e.lengthChanged
-                MediaPlayer.Event.EncounteredError -> onError("VLC couldn't play this source either", false)
-            }
+        w.post {
+            // the player before this one may still be closing: two at once is too much for a 2 GB box
+            before?.await(CLOSE_WAIT_S, TimeUnit.SECONDS)
+            if (released) return@post
+            runCatching {
+                val p = MediaPlayer(library(app))
+                p.setEventListener { e -> onEvent(e) } // delivered on the main thread
+                mp = p
+                main.post { attach() }
+            }.onFailure { Crashes.player("VLC couldn't start: ${it.message}"); fail("VLC couldn't start") }
+        }
+        // a source VLC can't open says nothing at all: give up rather than spin for ever
+        main.postDelayed({ if (!released && !shown && want && time <= startMs) onError("VLC got no picture from this source", false) }, NO_PICTURE_MS)
+    }
+
+    private fun onEvent(e: MediaPlayer.Event) {
+        if (released) return
+        when (e.type) {
+            MediaPlayer.Event.Buffering -> buf = e.buffering < 100f
+            MediaPlayer.Event.TimeChanged -> { time = e.timeChanged; buf = false }
+            MediaPlayer.Event.Playing -> { buf = false; vlc { settle(it) } }
+            MediaPlayer.Event.Vout -> if (e.voutCount > 0) { shown = true; onFirstFrame() }
+            MediaPlayer.Event.LengthChanged -> length = e.lengthChanged
+            MediaPlayer.Event.EndReached -> if (length > 0) time = length
+            MediaPlayer.Event.EncounteredError -> onError("VLC couldn't play this source either", false)
         }
     }
 
-    override fun view(ctx: Context): View = VLCVideoLayout(ctx).also { layout ->
-        mp.attachViews(layout, null, true, false)
-        if (!started) { started = true; mp.media = media; media.release(); mp.play() }
+    /** First "playing": what can only be set on a running player. */
+    private var settled = false
+    private fun settle(p: MediaPlayer) {
+        if (settled) return
+        settled = true
+        if (Settings.subLang.value == "off") p.setSpuTrack(-1)
+        if (audioDelayMs != 0) p.setAudioDelay(audioDelayMs * 1000L)
+        if (subDelayMs != 0) p.setSpuDelay(subDelayMs * 1000L)
+        if (speed != 1f) p.setRate(speed)
+        if (!want) p.pause()
+        poll.run()
     }
-    override fun positionMs() = if (released) 0L else mp.time.coerceAtLeast(0L)
-    override fun durationMs() = if (released) 0L else (if (length > 0) length else mp.length).coerceAtLeast(0L)
-    override fun buffering() = buf
-    override var playing: Boolean
-        get() = !released && mp.isPlaying
-        set(v) { if (released) return; if (v) mp.play() else mp.pause() }
-    override fun seekTo(ms: Long) { if (!released) mp.setTime(ms) }
-    override fun audio(): List<TrackOpt> {
-        if (released) return emptyList()
-        val cur = mp.audioTrack
-        val info = tracks().filterIsInstance<IMedia.AudioTrack>()
-        return (mp.audioTracks ?: emptyArray()).filter { it.id >= 0 }.mapIndexed { n, t ->
-            val a = info.getOrNull(n)
+
+    override fun view(ctx: Context): View = VLCVideoLayout(ctx).also { layout = it; attach() }
+
+    /** Main thread: once both the view and the player exist, join them, then start playing on the VLC thread. */
+    private fun attach() {
+        val p = mp ?: return
+        val l = layout ?: return
+        if (released || attached) return
+        attached = true
+        p.attachViews(l, null, true, false)
+        applyFit(p)
+        vlc { start(it) }
+    }
+
+    private fun start(p: MediaPlayer) {
+        if (started) return
+        started = true
+        val media = Media(p.libVLC, Uri.parse(s.url!!)).apply {
+            s.headers["User-Agent"]?.let { addOption(":http-user-agent=$it") }
+            (s.headers["Referer"] ?: s.headers["referer"])?.let { addOption(":http-referrer=$it") }
+            if (time > 0) addOption(":start-time=${time / 1000}")
+            addOption(":audio-language=" + Settings.audioLang.value)
+            if (Settings.subLang.value == "off") addOption(":no-sub-autodetect-file") else addOption(":sub-language=" + Settings.subLang.value)
+            // the box's video chip first
+            setHWDecoderEnabled(true, true)
+        }
+        p.media = media
+        media.release()
+        p.play()
+    }
+
+    /** Twice a second on the VLC thread: tracks and what's playing, for the panels and the Info page. */
+    private val poll = object : Runnable {
+        override fun run() {
+            val p = mp ?: return
+            if (released) return
+            w.removeCallbacks(this)
+            runCatching { refresh(p) }
+            w.postDelayed(this, 500)
+        }
+    }
+
+    private fun refresh(p: MediaPlayer) {
+        val media = p.media
+        val found = ArrayList<IMedia.AudioTrack>()
+        var stats: IMedia.Stats? = null
+        if (media != null) try {
+            for (i in 0 until media.trackCount) (media.getTrack(i) as? IMedia.AudioTrack)?.let { found += it }
+            stats = media.stats
+        } finally { media.release() }
+        val tracks = (p.audioTracks ?: emptyArray()).filter { it.id >= 0 }
+        val cur = p.audioTrack
+        audioList = tracks.mapIndexed { n, t ->
+            val a = found.getOrNull(n)
             TrackOpt(t.id.toString(), t.name.substringBefore(" - [").ifBlank { "Audio ${n + 1}" }, t.id == cur,
                 listOfNotNull(vlcCodec(a?.codec), a?.channels?.let { channels(it) }, a?.rate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" }).joinToString(" · "))
         }
-    }
-    override fun subs(): List<TrackOpt> {
-        if (released) return emptyList()
-        val cur = mp.spuTrack
-        return listOf(TrackOpt("off", "Off", cur < 0)) + (mp.spuTracks ?: emptyArray()).filter { it.id >= 0 }.map {
-            TrackOpt(it.id.toString(), it.name.substringBefore(" - [").ifBlank { "Subtitles" }, it.id == cur, "Embedded")
+        val sub = p.spuTrack
+        subList = listOf(TrackOpt("off", "Off", sub < 0)) + (p.spuTracks ?: emptyArray()).filter { it.id >= 0 }.map {
+            TrackOpt(it.id.toString(), it.name.substringBefore(" - [").ifBlank { "Subtitles" }, it.id == sub, "Embedded")
         }
-    }
-    override fun selectAudio(id: String) { if (!released) mp.setAudioTrack(id.toInt()) }
-    override fun selectSub(id: String) { if (!released) mp.setSpuTrack(if (id == "off") -1 else id.toInt()) }
-    override fun setSpeed(s: Float) { if (!released) mp.setRate(s) }
-    override fun setFit(mode: Int) {
-        if (released) return
-        mp.videoScale = when (mode) { 1 -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN; 2 -> MediaPlayer.ScaleType.SURFACE_FILL; else -> MediaPlayer.ScaleType.SURFACE_BEST_FIT }
-    }
-    override fun aspect() = 0f
-    override fun setAudioDelay(ms: Int) { if (!released) mp.setAudioDelay(ms * 1000L) }
-    override fun setSubDelay(ms: Int) { if (!released) mp.setSpuDelay(ms * 1000L) }
-
-    private fun tracks(): List<IMedia.Track> {
-        val m = runCatching { mp.media }.getOrNull() ?: return emptyList()
-        return try { (0 until m.trackCount).mapNotNull { m.getTrack(it) } } catch (_: Throwable) { emptyList() } finally { m.release() }
-    }
-    override fun info(): PlayInfo {
-        if (released) return PlayInfo(name)
-        val v = runCatching { mp.currentVideoTrack }.getOrNull()
-        val a = tracks().filterIsInstance<IMedia.AudioTrack>().let { l -> l.getOrNull((mp.audioTracks ?: emptyArray()).filter { it.id >= 0 }.indexOfFirst { it.id == mp.audioTrack }) ?: l.firstOrNull() }
-        val st = runCatching { mp.media?.let { m -> try { m.stats } finally { m.release() } } }.getOrNull()
-        val dur = durationMs().takeIf { it > 0 }
-        return PlayInfo(
+        val v = p.currentVideoTrack
+        val a = found.getOrNull(tracks.indexOfFirst { it.id == cur }) ?: found.firstOrNull()
+        play = PlayInfo(
             name, vlcCodec(v?.codec), v?.width ?: 0, v?.height ?: 0,
             if (v != null && v.frameRateDen > 0) v.frameRateNum.toFloat() / v.frameRateDen else 0f, null,
             vlcCodec(a?.codec), a?.channels ?: 0, a?.rate ?: 0, a?.language?.let { langName(it) },
             "Chosen by VLC",
-            0, 0, ((st?.inputBitrate ?: 0f) * 8_000_000).toLong(), st?.lostPictures ?: 0,
-            s.size?.let { sz -> dur?.let { sz * 8 * 1000 / it } } ?: 0L,
+            0, 0, ((stats?.inputBitrate ?: 0f) * 8_000_000).toLong(), stats?.lostPictures ?: 0,
+            s.size?.let { sz -> length.takeIf { it > 0 }?.let { sz * 8 * 1000 / it } } ?: 0L,
         )
     }
+
+    override fun positionMs() = if (released) 0L else time.coerceAtLeast(0L)
+    override fun durationMs() = if (released) 0L else length
+    override fun buffering() = buf
+    override var playing: Boolean
+        get() = !released && want
+        set(v) { want = v; vlc { if (started) { if (v) it.play() else it.pause() } } }
+    override fun seekTo(ms: Long) {
+        if (released) return
+        time = ms
+        // held arrows: only the newest position is worth seeking to
+        w.removeCallbacksAndMessages(SEEK)
+        w.postAtTime({ val p = mp; if (p != null && !released && started) runCatching { p.setTime(time) } }, SEEK, SystemClock.uptimeMillis())
+    }
+    override fun audio() = audioList
+    override fun subs() = subList
+    override fun selectAudio(id: String) {
+        audioList = audioList.map { TrackOpt(it.id, it.label, it.id == id, it.detail) }
+        vlc { it.setAudioTrack(id.toInt()) }
+    }
+    override fun selectSub(id: String) {
+        subList = subList.map { TrackOpt(it.id, it.label, it.id == id, it.detail) }
+        vlc { it.setSpuTrack(if (id == "off") -1 else id.toInt()) }
+    }
+    override fun setSpeed(s: Float) { speed = s; vlc { if (settled) it.setRate(s) } }
+    override fun setFit(mode: Int) { fit = mode; if (attached && !released) mp?.let { applyFit(it) } }
+    private fun applyFit(p: MediaPlayer) {
+        p.videoScale = when (fit) { 1 -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN; 2 -> MediaPlayer.ScaleType.SURFACE_FILL; else -> MediaPlayer.ScaleType.SURFACE_BEST_FIT }
+    }
+    override fun aspect() = 0f
+    override fun setAudioDelay(ms: Int) { audioDelayMs = ms; vlc { if (settled) it.setAudioDelay(ms * 1000L) } }
+    override fun setSubDelay(ms: Int) { subDelayMs = ms; vlc { if (settled) it.setSpuDelay(ms * 1000L) } }
+    override fun info() = play
+
     override fun release() {
         if (released) return
         released = true
-        mp.setEventListener(null)
-        runCatching { mp.stop() }; runCatching { mp.detachViews() }; mp.release(); lib.release()
+        before = gone
+        main.removeCallbacksAndMessages(null)
+        // the picture goes now, on the screen's thread; stopping and freeing VLC happens behind it
+        if (attached) runCatching { mp?.vlcVout?.detachViews() }
+        layout = null
+        w.removeCallbacksAndMessages(null)
+        w.post {
+            mp?.let { p -> runCatching { p.setEventListener(null) }; runCatching { p.stop() }; runCatching { p.release() } }
+            gone.countDown()
+            thread.quitSafely()
+        }
+    }
+
+    companion object {
+        private val SEEK = Any()
+        private const val CLOSE_WAIT_S = 4L
+        private const val NO_PICTURE_MS = 30_000L
+        /** The VLC player closed last, while it may still be closing. */
+        @Volatile private var before: CountDownLatch? = null
+        /** True while a closed VLC player is still letting go of the decoder. */
+        val closing get() = (before?.count ?: 0L) > 0L
+
+        // One VLC for the whole app, made once: loading it takes a second or more on a TV box. Made again only when
+        // the subtitle look (which VLC reads as it starts) changes.
+        private var lib: LibVLC? = null
+        private var libLook = ""
+        @Synchronized private fun library(app: Context): LibVLC {
+            val look = listOf(
+                "--sub-text-scale=" + (SUB_SIZES[Settings.subSize.value.coerceIn(0, SUB_SIZES.size - 1)] / 46f * 100).toInt(),
+                "--sub-margin=" + Settings.subPos.value * 11,
+                "--freetype-background-opacity=" + if (Settings.subBg.value == "box") 160 else 0,
+                "--freetype-outline-thickness=" + if (Settings.subBg.value == "none") 0 else 4,
+            )
+            lib?.let { if (libLook == look.joinToString()) return it }
+            val old = lib
+            return LibVLC(app, ArrayList(listOf("--http-reconnect", "--network-caching=1500", "--file-caching=1000", "--audio-time-stretch") + look)).also {
+                lib = it; libLook = look.joinToString()
+                old?.release() // VLC keeps it alive until the last player using it has closed
+            }
+        }
+
+        /** Loads VLC ahead of time (the Playback panel opened, or VLC is the chosen player), so switching to it is quick. */
+        fun warm(ctx: Context) {
+            val app = ctx.applicationContext
+            if (lib == null) Thread({ runCatching { library(app) } }, "vlc-warm").start()
+        }
     }
 }
 

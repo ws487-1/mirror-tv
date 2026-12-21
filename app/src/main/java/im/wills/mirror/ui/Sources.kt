@@ -89,7 +89,18 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var barI by remember { mutableIntStateOf(0) }
     val real = Addons.list.isNotEmpty()
 
+    // Settings > Resume with the last stream (as Nuvio's "Reuse last link" and Stremio's last stream per video): a title
+    // you're part-way through plays the stream you were watching, straight away. Holding OK (manual) skips it.
+    // Decided before the first frame, so the source list never flashes up on the way.
+    val last: Stream? = remember {
+        val hours = Settings.resumeStream.value
+        if (hours <= 0 || args.manual || args.stream != null || args.binge != null || !real) return@remember null
+        val key = Library.progressKey(args.imdb ?: args.title, args.season, args.episode)
+        if (Library.resumeAt(key) <= 0) null else Library.lastStream(key, hours * 3_600_000L)?.takeIf { it.playable }
+    }
+    LaunchedEffect(Unit) { if (real && Settings.player.value == "vlc") VlcEngine.warm(srcCtx) }
     LaunchedEffect(round) {
+        if (last != null) return@LaunchedEffect
         streams.clear(); failed = 0; i = 0
         val imdb = args.imdb ?: return@LaunchedEffect
         val id = Addons.streamId(args.type, imdb, args.season, args.episode)
@@ -106,16 +117,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     val shown = if (filter == null) streams.toList() else streams.filter { it.addon == filter }
 
-    // Settings > Resume with the last stream (as Nuvio's "Reuse last link" and Stremio's last stream per video): a title
-    // you're part-way through plays the stream you were watching, straight away. Holding OK (manual) skips it.
-    LaunchedEffect(Unit) {
-        val hours = Settings.resumeStream.value
-        if (hours <= 0 || args.manual || args.stream != null || args.binge != null || !real) return@LaunchedEffect
-        val key = Library.progressKey(args.imdb ?: args.title, args.season, args.episode)
-        if (Library.resumeAt(key) <= 0) return@LaunchedEffect
-        val last = Library.lastStream(key, hours * 3_600_000L)?.takeIf { it.playable } ?: return@LaunchedEffect
-        nav.replace(Screen.Player(args.with(last, lastLink = true)))
-    }
+    LaunchedEffect(Unit) { if (last != null) nav.replace(Screen.Player(args.with(last, lastLink = true))) }
 
     /** Play a source; the playable ones after it are kept to try next. Settings > Player > External hands it to the
      * chosen app instead (Mirror plays it itself if that app isn't there any more). */
@@ -131,7 +133,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var autoFailed by remember { mutableStateOf(false) }
     val auto = real && (Settings.autoSource.value || args.binge != null) && !args.manual
     LaunchedEffect(auto, round) {
-        if (!auto || autoDone) return@LaunchedEffect
+        if (!auto || autoDone || last != null) return@LaunchedEffect
         val t0 = System.currentTimeMillis()
         while (true) {
             val ok = streams.filter { it.playable }
@@ -176,7 +178,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
 
     // Play the first source: the list never shows; this looks exactly like the player starting (black, spinner)
-    if (auto && !autoFailed) {
+    if (last != null || auto && !autoFailed) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { Spinner(44f) }
         return
     }

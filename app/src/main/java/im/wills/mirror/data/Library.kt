@@ -80,7 +80,7 @@ object Library {
 
     /** Settings > Data: forget all watch progress. */
     fun clearWatched() {
-        prefs.edit().remove("resume").remove("progress").remove("lastEp").remove("history").apply()
+        prefs.edit().remove("resume").remove("progress").remove("lastEp").remove("history").remove("seen").apply()
         progress.intValue++
     }
 
@@ -100,7 +100,14 @@ object Library {
      */
     class Progress(val pos: Int, val dur: Int, val played: Int, val at: Long, val done: Boolean)
 
-    fun progressOf(key: String): Progress? = runCatching {
+    /**
+     * Progress of a movie or episode. An episode without its own entry counts as finished when its series was marked as
+     * watched up to there (see [markWatched]).
+     */
+    fun progressOf(key: String): Progress? = savedProgress(key) ?: if (inSeen(key)) Progress(0, 0, 0, 0L, true) else null
+
+    /** Only what was really recorded for this key (the player's own bookkeeping). */
+    fun savedProgress(key: String): Progress? = runCatching {
         val o = JSONObject(prefs.getString("progress", "{}")!!).optJSONObject(key) ?: return@runCatching null
         Progress(o.optInt("p"), o.optInt("d"), o.optInt("w"), o.optLong("t"), o.optBoolean("f"))
     }.getOrNull()
@@ -113,6 +120,56 @@ object Library {
         prefs.edit().putString("progress", o.toString()).apply()
         progress.intValue++
     }
+
+    // Series marked as watched as a whole: show key -> the newest episode that had aired then ("season:episode").
+    // One entry per show, so marking a long series never pushes other titles out of the progress list.
+    private fun json(key: String) = runCatching { JSONObject(prefs.getString(key, "{}")!!) }.getOrDefault(JSONObject())
+
+    private fun inSeen(key: String): Boolean {
+        val e = key.substringAfterLast(':', "").toIntOrNull() ?: return false
+        val rest = key.substringBeforeLast(':')
+        val s = rest.substringAfterLast(':', "").toIntOrNull() ?: return false
+        val upTo = seenUpTo(rest.substringBeforeLast(':')) ?: return false
+        return s in 1..upTo.first && (s < upTo.first || e <= upTo.second)
+    }
+
+    /** The episode a series was marked as watched up to; null when it isn't marked. */
+    fun seenUpTo(show: String): Pair<Int, Int>? {
+        val v = json("seen").optString(show).split(':').mapNotNull { it.toIntOrNull() }
+        return if (v.size == 2) v[0] to v[1] else null
+    }
+
+    /** A movie that's finished, or a series marked as watched up to its newest episode ([lastAired]). */
+    fun isWatched(show: String, tv: Boolean, lastAired: Pair<Int, Int>?): Boolean {
+        if (!tv) return savedProgress(show)?.done == true
+        val s = seenUpTo(show) ?: return false
+        val l = lastAired ?: return true
+        return s.first > l.first || (s.first == l.first && s.second >= l.second)
+    }
+
+    /**
+     * Marks a movie, or a whole series up to its newest aired episode, as watched or not watched. Either way its resume
+     * points go. Unwatched also takes it out of Continue watching and Up next.
+     */
+    @Synchronized fun markWatched(show: String, tv: Boolean, upTo: Pair<Int, Int>?, on: Boolean) {
+        val prog = json("progress"); val resume = json("resume"); val last = json("lastEp"); val seen = json("seen")
+        val keys = (prog.keys().asSequence() + resume.keys().asSequence()).toSet()
+        val mine = if (!tv) setOf(show) else keys.filter { it.startsWith("$show:") && it.removePrefix("$show:").matches(EP_KEY) }.toSet()
+        val dur = if (tv) 0 else prog.optJSONObject(show)?.optInt("d") ?: 0
+        val played = if (tv) 0 else prog.optJSONObject(show)?.optInt("w") ?: 0
+        mine.forEach { prog.remove(it); resume.remove(it) }
+        last.remove(show); seen.remove(show)
+        if (on && !tv) prog.put(show, JSONObject().put("p", 0).put("d", dur).put("w", played).put("t", System.currentTimeMillis()).put("f", true))
+        if (on && tv && upTo != null) {
+            seen.put(show, "${upTo.first}:${upTo.second}")
+            // Play then moves on to whatever airs next
+            last.put(show, JSONObject().put("s", upTo.first).put("e", upTo.second).put("n", "S${upTo.first} E${upTo.second}").put("still", "").put("rt", 0).put("f", true))
+        }
+        while (prog.length() > 400) prog.remove(prog.keys().next())
+        prefs.edit().putString("progress", prog.toString()).putString("resume", resume.toString()).putString("lastEp", last.toString()).putString("seen", seen.toString()).apply()
+        if (!on) saveHistory(history().filter { it.show != show }) else progress.intValue++
+    }
+    private val EP_KEY = Regex("\\d+:\\d+")
 
     /**
      * The stream last played for a movie or episode (Settings > Resume with the last stream). Kept on this box only,

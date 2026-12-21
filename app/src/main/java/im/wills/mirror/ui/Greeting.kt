@@ -79,6 +79,10 @@ fun GreetingOverlay() {
                 val list = runCatching { Tmdb.home() }.getOrNull() ?: return@withTimeoutOrNull
                 val first = list.firstOrNull()
                 first?.let { f -> runCatching { img(Tmdb.logo(f.type, f.id))?.let { u -> Images.logo(u) } } }
+                // the first row is Continue watching when there's something to resume, otherwise Trending
+                val cw = HomeExtData.continueCards().take(6)
+                cw.forEach { Images.warmLogo(it.item) }
+                if (cw.isNotEmpty()) Images.warmStillsNow(cw.map { it.art }, LAND_W, LAND_H)
                 Images.warmPostersNow(list.take(14), POSTER_W, POSTER_H)
             }
             Greeting.prepared.value = true

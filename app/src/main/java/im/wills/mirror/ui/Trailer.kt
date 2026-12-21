@@ -216,7 +216,7 @@ private suspend fun firstFrame(p: ExoPlayer): Boolean = suspendCancellableCorout
 suspend fun trailerTest(ctx: android.content.Context) {
     Trailers.log.clear()
     Trailers.note("Mirror ${im.wills.mirror.update.Updater.version} · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
-    for ((type, id, name) in listOf(Triple("movie", 693134, "Dune: Part Two"), Triple("tv", 1399, "Game of Thrones"))) {
+    for ((type, id, name) in listOf(Triple("movie", 693134, "Dune: Part Two"), Triple("movie", 12, "Finding Nemo (made for kids)"), Triple("tv", 1399, "Game of Thrones"))) {
         Trailers.note("— $name")
         val list = Trailers.candidates(type, id, if (Settings.trailerQuality.value >= 2160) 2160 else 1080)
         for (src in list.take(4)) {
@@ -249,13 +249,20 @@ private fun buildTrailerPlayer(ctx: android.content.Context, src: Trailers.Sourc
         .setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
     // YouTube's file servers cut a single long download off after a few seconds' worth: fetch in short ranges instead
     val chunked = androidx.media3.datasource.DataSource.Factory { ChunkedDataSource(http.createDataSource()) }
+    // a refused file (403, 404, 410) stays refused: go to the next way to play at once instead of asking it again
+    val errors = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if ((info.exception as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode in setOf(403, 404, 410)) androidx.media3.common.C.TIME_UNSET
+            else super.getRetryDelayMsFor(info)
+    }
+    val files = ProgressiveMediaSource.Factory(chunked).setLoadErrorHandlingPolicy(errors)
     val ms = when {
-        src.hls -> HlsMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(src.video))
+        src.hls -> HlsMediaSource.Factory(http).setLoadErrorHandlingPolicy(errors).createMediaSource(MediaItem.fromUri(src.video))
         src.audio != null -> MergingMediaSource(
-            ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.video)),
-            ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.audio)),
+            files.createMediaSource(MediaItem.fromUri(src.video)),
+            files.createMediaSource(MediaItem.fromUri(src.audio)),
         )
-        else -> ProgressiveMediaSource.Factory(chunked).createMediaSource(MediaItem.fromUri(src.video))
+        else -> files.createMediaSource(MediaItem.fromUri(src.video))
     }
     // small buffers: a trailer runs beside the rest of the app on boxes with 1.5-2 GB of RAM
     val load = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 1_500, 3_000)

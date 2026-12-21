@@ -1,5 +1,15 @@
 # Changelog
 
+## v39
+- Continue watching: OK goes straight to the movie or episode. It plays the stream you last used, however long ago (Settings > Playback > Resume with the last stream now defaults to Always), otherwise it follows your source settings. The source list no longer flashes up on the way.
+- Hold OK on any poster for quick actions: View Details, Episodes (series; Back returns to the poster), Add to / Remove from Library, Play Trailer, Mark as Watched / Unwatched. Works on Home, Explore, Library, Search, a person's page and More like this. Continue watching also gets Choose a Source and Remove from Continue Watching. A series is marked as a whole, up to its newest aired episode, and says "Watched" on its Details page.
+- Home, rows open: Library-size posters (8 across) and landscape cards 4 across, two rows at a time (mockup "Library size"). The menu is larger and exactly as tall as the small art, with the clock to its right. Home at rest is unchanged. Details grows out of the small art and shrinks back into it, and every row's first posters are decoded before you reach the row, then the next page as you move.
+- Trailers: the YouTube client Mirror tried first is now refused by YouTube, so it's gone. A second client handles trailers marked "made for kids", which the remaining one can't get. Mirror tries up to four of a title's uploads, asks again when YouTube answers with its bot check, and moves on at once when a file is refused.
+- libVLC: it now starts, stops and closes away from the screen's thread, so a slow file can't freeze Mirror. Its engine is loaded once and kept, and warmed when you open the Playback panel, for a faster switch.
+- Crash report: shows where Mirror was stuck when Android closed it for not responding.
+- Ratings: IMDb scores come from Cinemeta (no key, no daily limit). OMDb is gone, and with it Rotten Tomatoes, Metacritic and episode ratings.
+- Developer settings are gone.
+
 ## v38
 - Android 7.0 and up: Mirror now installs on the same boxes as Nuvio, WuPlay and Stremio (minSdk 24, 32-bit and 64-bit ARM), still one APK. Android 12+ keeps the live blur; older boxes draw a backdrop Mirror blurs itself. Fonts, the updater (Unknown sources on Android 7), the crash report and the FFmpeg audio decoder all have their Android 7 paths. Release builds now refuse any call to newer Android without a version check, and a test walks the app on Android 7.0 and Android 15 before each release.
 - Home is now "Collapsing cinema" (round 19 concept 02). The menu is much larger, every button the same size, and Settings ends level with the bottom of the art. The first row is Continue watching (Trending when there's nothing to resume). Down opens the rows: the art shrinks to the top left with the title's logo, line, progress and synopsis beside it, the clock and menu shrink into the corner, and the rows come up two at a time: Up next, Recommended, Because you watched, Trending, recently added to Library. Up from the second row opens it back out. Hold OK on Continue watching for Resume, Mark as watched, Remove, Details. The old Home extension and its Developer toggles are gone.

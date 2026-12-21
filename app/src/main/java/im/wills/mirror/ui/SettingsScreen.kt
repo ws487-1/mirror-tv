@@ -55,7 +55,7 @@ private const val COLS = 9
 private val ON_OFF = listOf(true to "On", false to "Off")
 private val SHUFFLE = listOf(0 to "Off") + (5..60 step 5).map { it to "$it s" }
 private val NEXT_AFTER = listOf(0 to "Off") + (5..60 step 5).map { it to if (it == 60) "1 min" else "$it s" }
-private val RESUME_STREAM = listOf(0 to "Off", 24 to "Within a day", 72 to "Within 3 days", 168 to "Within a week", 720 to "Within a month")
+private val RESUME_STREAM = listOf(0 to "Off", 24 to "Within a day", 72 to "Within 3 days", 168 to "Within a week", 720 to "Within a month", Settings.RESUME_ALWAYS to "Always")
 private val PLAYERS = listOf("exo" to "ExoPlayer", "vlc" to "libVLC", "external" to "External")
 private val TRAILER_START = listOf(-1 to "Off", 0 to "Instant") + (1..30).map { it to "After $it s" }
 private val SOUNDS = listOf("normal" to "Normal", "quiet" to "Quiet", "off" to "Off")
@@ -73,10 +73,6 @@ private class SRow(
 /** A drop-down: single (pick one, closes) or several on/off switches (stays open until Back). */
 private class Menu(val title: String, val items: List<MenuItem>, val multi: Boolean)
 private class MenuItem(val label: String, val checked: () -> Boolean, val pick: () -> Unit)
-
-/** A Developer toggle for one mockup: On when [pref] is [value]; turning it on replaces the group's other choice, turning it off restores [off]. */
-private fun <T> variant(id: String, label: String, desc: String, pref: Pref<T>, value: T, off: T): SRow =
-    SRow(id, label, desc, if (pref.value == value) "On" else "Off", choice = true, step = { pref.value = if (pref.value == value) off else value })
 
 private fun <T> choice(id: String, label: String, desc: String, pref: Pref<T>, opts: List<Pair<T, String>>, after: (T) -> Unit = {}): SRow {
     val k = opts.indexOfFirst { it.first == pref.value }.coerceAtLeast(0)
@@ -116,7 +112,6 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var crashLines by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
-    var devTaps by remember { mutableIntStateOf(0) }
     // Android's own app picker for External (lists the apps that can really play a video link); its choice is kept
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
         val cn = r.data?.component
@@ -142,7 +137,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     fun mark(id: String, text: String) { done = "$id|$text" }
     fun doneFor(id: String) = done.takeIf { it.startsWith("$id|") }?.substringAfter("|")
 
-    val sections0: List<Pair<String, List<SRow>>> = listOf(
+    val sections: List<Pair<String, List<SRow>>> = listOf(
         "Appearance" to listOf(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
             choice("saverAfter", "Screensaver", "Artwork drifting full screen after this long without a key (not while playing).", Settings.saverAfter, listOf(0 to "Off", 2 to "After 2 min", 5 to "After 5 min", 10 to "After 10 min", 15 to "After 15 min", 30 to "After 30 min")),
@@ -181,7 +176,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             add(choice("subLang", "Subtitles", "Off, or a language to turn on by itself. Change them while watching too.", Settings.subLang, listOf("off" to "Off") + LANGS))
             add(choice("skipDetails", "Skip the Details page", "OK on a poster plays it. A series plays the episode you're on, or the next one.", Settings.skipDetails, ON_OFF))
             add(choice("autoSource", "Play the first source", "Skip the source list. Hold OK on Play or an episode to choose yourself.", Settings.autoSource, ON_OFF))
-            add(choice("resumeStream", "Resume with the last stream", "Resume plays the same stream you were watching, straight away, if it was this recent. If it no longer plays, Mirror finds sources as usual. Hold OK to choose yourself.", Settings.resumeStream, RESUME_STREAM))
+            add(choice("resumeStream", "Resume with the last stream", "Continue watching and Resume play the stream you were watching, straight away, if it was this recent. If it no longer plays, Mirror finds sources as usual. Off always goes to the sources. Hold OK on a poster or on Resume to choose yourself.", Settings.resumeStream, RESUME_STREAM))
             add(choice("skipSegments", "Skip intros and recaps", "Uses IntroDB's community timings, where a title has them.", Settings.skipSegments, listOf("button" to "Show a button", "auto" to "Automatically", "off" to "Off")))
             add(choice("nextAfter", "Try the next source after", "When a source shows nothing for this long, the next one is tried.", Settings.nextAfter, NEXT_AFTER))
             add(choice("playerClock", "Clock in the player", "The time and when the title ends, with the controls.", Settings.playerClock, ON_OFF))
@@ -240,17 +235,13 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             SRow("crashes", "Crash report", "Why Mirror last closed, according to Android (a crash, running out of memory...), and what the player was doing then. Take a photo and send it over.", "", ok = {
                 crashLines = runCatching { im.wills.mirror.data.Crashes.report(ctx) }.getOrElse { listOf("Couldn't read the report: ${it.message}") }
             }),
-            SRow("trailertest", "Trailer test", "Plays two known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
+            SRow("trailertest", "Trailer test", "Plays three known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
                 "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL)."),
         ),
     )
-    val sections = if (!Settings.devMode.value) sections0 else sections0 + ("Developer" to listOf(
-        // Will (round 15): one described toggle per mockup; switching one on switches the others in its group off
-        choice("devMode", "Developer settings", "Hide this section again (OK on Credits 7 times brings it back).", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) sec = 0 },
-    ))
     val rows = sections[sec.coerceIn(0, sections.size - 1)].second
     if (i >= rows.size) i = rows.size - 1
 
@@ -329,10 +320,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             Key.Down -> i = (i + 1).coerceAtMost(rows.size - 1)
             Key.Left -> if (r.choice) r.step?.invoke(-1) else inRows = false
             Key.Right -> if (r.choice) r.step?.invoke(1)
-            Key.Ok -> if (r.menu != null) openMenu(r.menu) else if (r.choice) r.step?.invoke(1) else if (r.id == "credits") {
-                // seven OKs on Credits show the hidden Developer settings
-                devTaps++; if (devTaps >= 7) { devTaps = 0; Settings.devMode.value = true; mark("credits", "") }
-            } else r.ok?.invoke()
+            Key.Ok -> if (r.menu != null) openMenu(r.menu) else if (r.choice) r.step?.invoke(1) else r.ok?.invoke()
             else -> {}
         }
         true

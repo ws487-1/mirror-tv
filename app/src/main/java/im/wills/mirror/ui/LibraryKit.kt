@@ -99,6 +99,9 @@ fun LibGrid(items: List<Item>, fi: Int, lit: Boolean, more: Boolean = false, onR
     PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * L_PER < items.size || more)
 }
 
+/** Where poster [fi] of the grid is on screen while it has focus. */
+internal fun libRect(fi: Int): Rect = (fi % L_PER).let { j -> Rect(L_EDGE + (j % L_COLS) * (L_W + L_GAP), L_TOP + (j / L_COLS) * (L_H + L_GAP), L_W, L_H).scaled(1.05f) }
+
 /** Library's grid keys: returns the new focus index, or null when the key leaves the grid (Up from the top row, Left from the first column of page 1). */
 fun libGridKey(k: Key, fi: Int, size: Int, onEnd: () -> Unit = {}): Int? {
     val page = fi / L_PER

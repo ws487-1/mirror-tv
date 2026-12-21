@@ -143,7 +143,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val resumeAt = remember { if (stream == null) 0 else if (args.startAt >= 0) args.startAt else Library.resumeAt(resumeKey) }
     val isEpisode = args.season > 0
     // seconds really played (not seeked) before this session and in it; see WatchRules
-    val playedBefore = remember { Library.progressOf(resumeKey)?.played ?: 0 }
+    val playedBefore = remember { Library.savedProgress(resumeKey)?.played ?: 0 }
     var playedNow by remember { mutableFloatStateOf(0f) }
     // IntroDB timings for this movie or episode (intro, recap, credits)
     var segs by remember { mutableStateOf<im.wills.mirror.data.IntroDb.Segments?>(null) }
@@ -208,18 +208,6 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (exit.isRunning || exit.value > 0f) return
         scope.launch { exit.animateTo(1f, tween(320, easing = CssEase)); nav.pop() }
     }
-    /** Settings > Try the next source: this one failed or showed nothing in time. */
-    fun next(): Boolean {
-        // the stream remembered from last time no longer plays: forget it and find sources the usual way
-        if (args.lastLink) {
-            Library.forgetLastStream(resumeKey)
-            nav.replace(Screen.Sources(args.with(null)))
-            return true
-        }
-        val n = args.alts.firstOrNull() ?: return false
-        nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))))
-        return true
-    }
     /**
      * Saves watch progress, but only once the title counts as started (WatchRules), so opening something and leaving
      * within seconds leaves no trace. Past the credits (or the end) it's marked finished: no resume point, and a
@@ -228,7 +216,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     fun record(p: Int, d: Int, ended: Boolean) {
         if (stream == null || d <= 0) return
         val played = playedBefore + playedNow.toInt()
-        val prev = Library.progressOf(resumeKey)
+        val prev = Library.savedProgress(resumeKey)
         if (prev == null && !WatchRules.started(played, d)) return
         val done = ended || p >= WatchRules.finishAt(d, isEpisode, segs?.outro?.start)
         Library.saveProgress(resumeKey, Library.Progress(if (done) 0 else p, d, played, System.currentTimeMillis(), done))
@@ -243,8 +231,22 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (at > 0) record((at / 1000).toInt(), (e.durationMs() / 1000).toInt(), false)
         handedOver += e
         e.release()
+        engine = null
         firstFrame = false; cues = emptyList(); buffering = true; info = null
         return at
+    }
+    /** Settings > Try the next source: this one failed or showed nothing in time. */
+    fun next(): Boolean {
+        if (args.lastLink || args.alts.isNotEmpty()) handOver()
+        // the stream remembered from last time no longer plays: forget it and find sources the usual way
+        if (args.lastLink) {
+            Library.forgetLastStream(resumeKey)
+            nav.replace(Screen.Sources(args.with(null)))
+            return true
+        }
+        val n = args.alts.firstOrNull() ?: return false
+        nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))))
+        return true
     }
     /** Playback > Player, Audio > Output: a fresh engine at the same point. */
     fun rebuild(vlc: Boolean) {
@@ -354,7 +356,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 if (++n % 60 == 0) record(pos, d, false) // every 15 s
                 delay(250)
             }
-        } else while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
+        } else if (stream == null) while (playing) { delay(1000); pos = (pos + 1).coerceAtMost(total) }
     }
     // Info page: live while it's open, whatever changes underneath (player switch, audio track or output, buffer,
     // network speed, pause). Twice a second, straight from the engine playing now.
@@ -405,6 +407,8 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     /** Next / previous episode: its sources, playing the first one straight away (from the same addon if it can). */
     fun goEpisode(ep: Episode) {
+        // let go of this player first: two at once (this page fades out over the next) is too much for a 2 GB box
+        handOver()
         val still = ep.still?.let { "https://image.tmdb.org/t/p/w1280$it" }
         nav.replace(Screen.Sources(SourcesArgs(still ?: args.backdrop, args.title, "S${ep.season} E${ep.n} · ${ep.name}",
             ep.runtime.takeIf { it > 0 } ?: args.runtime, logo = args.logo, still = im.wills.mirror.data.img(ep.still), type = "tv", imdb = args.imdb,
@@ -427,7 +431,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     fun switchTo(s: Stream) {
         if (s.url == stream?.url) { panel = null; return }
-        val at = engine?.positionMs()?.let { (it / 1000).toInt() } ?: 0
+        val at = (handOver() / 1000).toInt().takeIf { it > 0 } ?: resumeAt
         nav.replace(Screen.Player(args.with(s, alts = streams.filter { it !== s }, startAt = at)))
     }
 
@@ -504,6 +508,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     fun openPanel(kind: String) {
         panel = kind
         if (kind == "streams") loadStreams()
+        if (kind == "cog" && stream != null) VlcEngine.warm(ctx) // the player switch is in here: have VLC ready
         val spec = panelSpec(kind)
         // focus starts on what's selected in the first column
         pc = 0; px = 0
@@ -670,7 +675,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
                 center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
         })
-        if (e != null && stream != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
+        if (stream != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
         error?.let {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(it, 30f, weight = 400, color = Ink)

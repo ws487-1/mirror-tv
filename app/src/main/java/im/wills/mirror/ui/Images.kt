@@ -56,7 +56,7 @@ object Images {
 
     // Backdrops stay full quality (a 1080p backdrop is ~8 MB in memory), so only a handful are kept.
     private val backdrops = LruCache<String, ImageBitmap>(6)
-    private val logos = LruCache<String, Bmp>(24)
+    private val logos = LruCache<String, Bmp>(32)
 
     private const val LOGO_W = 1000
     private const val LOGO_H = 400
@@ -176,6 +176,11 @@ object Images {
     /** [warmPosters], waiting until every one is decoded. */
     suspend fun warmPostersNow(items: List<Item>, w: Float, h: Float) = kotlinx.coroutines.coroutineScope {
         items.mapNotNull { img(it.poster) }.map { u -> async { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }.forEach { d -> d.await() }
+    }
+
+    /** [warmPostersNow] for landscape cards: their pictures (TMDB paths) at the size the row draws them. */
+    suspend fun warmStillsNow(paths: List<String?>, w: Float, h: Float) = kotlinx.coroutines.coroutineScope {
+        paths.mapNotNull { img(it) }.map { u -> async { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }.forEach { d -> d.await() }
     }
 
     /** Fetch an episode still ahead of time: decoded into memory when [decode], otherwise only onto the disk. */

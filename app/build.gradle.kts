@@ -18,7 +18,10 @@ val vCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
 val vName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 
 android {
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.maxParallelForks = 3 } // each test class in its own process, three at a time
+    }
     namespace = "im.wills.mirror"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }

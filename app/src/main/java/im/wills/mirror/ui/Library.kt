@@ -98,6 +98,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
     LaunchedEffect(tabId) { items.take(L_PER).forEach { Images.warmQuick(img(it.backdrop)); Images.warmLogo(it) } }
 
     entry.cardSnap = { snap() }
+    entry.quick = { item?.takeIf { zone == "grid" }?.let { QuickTarget(it, libRect(fi), snap()) } }
 
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone != "grid" && items.isNotEmpty()) zone = "grid" else nav.pop(); return@handler true }

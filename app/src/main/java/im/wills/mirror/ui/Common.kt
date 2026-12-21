@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -96,7 +97,9 @@ fun clockText(t: java.time.temporal.TemporalAccessor): String =
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
-fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null, dateAlpha: () -> Float = { 1f }) {
+fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null, dateAlpha: () -> Float = { 1f },
+          /** The time's own width (px), without the date. */
+          onTimeWidth: (Int) -> Unit = {}) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) { delay(10_000); now = LocalDateTime.now() }
@@ -104,8 +107,8 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.co
     Column(modifier) {
         // DM Sans at line height 1: the digits' tops sit ~0.062em below the box top; pull them up so they line up
         if (im.wills.mirror.data.Settings.clock24.value)
-            T(now.format(timeFmt24), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px))
-        else androidx.compose.foundation.layout.Row(Modifier.offset(y = (-.062f * size).px), verticalAlignment = Alignment.Bottom) {
+            T(now.format(timeFmt24), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).onSizeChanged { onTimeWidth(it.width) })
+        else androidx.compose.foundation.layout.Row(Modifier.offset(y = (-.062f * size).px).onSizeChanged { onTimeWidth(it.width) }, verticalAlignment = Alignment.Bottom) {
             // 12-hour: "9:40" with a small "pm" on its baseline
             T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow)
             T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, shadow = shadow, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))

@@ -36,13 +36,18 @@ object Trailers {
 
     private class Client(val name: String, val id: String, val version: String, val ua: String, val extra: Map<String, Any>)
     private val CLIENTS = listOf(
-        // the iPhone client first: its files were checked to download in pieces (2026-12-17)
-        Client("IOS", "5", "20.10.1", "com.google.ios.youtube/20.10.1 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)",
-            mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "17.4.0.21E219")),
+        // The Vision Pro client: up to 4K, and its files download without YouTube's proof-of-origin token. The iPhone
+        // client (first until v38) now gets 403 on every file without one (Will's trailer test, 2026-12-21).
         Client("VISIONOS", "101", "1.02", WEB_UA, mapOf("deviceMake" to "Apple", "deviceModel" to "RealityDevice17,1", "osName" to "visionOS", "osVersion" to "26.5.23O471")),
+        // YouTube Studio's iPhone client: 1080p H.264 at most, no token either, and the only one of the two that is
+        // given videos marked "made for kids" (family film and cartoon trailers), which Vision Pro is refused.
+        Client("IOS_PRODUCER", "92", "0.147.945", "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            mapOf("deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "osName" to "iPhone", "osVersion" to "18.3.2.22D82")),
     )
 
-    private val keys = ConcurrentHashMap<String, String>() // title -> YouTube id ("" = none)
+    /** Title -> its YouTube ids, best first (empty = TMDB lists none). The next is tried when one won't play. */
+    private val keys = ConcurrentHashMap<String, List<String>>()
+    private const val KEYS_MAX = 4
     private val sources = object : LinkedHashMap<String, Pair<Long, List<Source>>>(16, .75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<Long, List<Source>>>) = size > 40
     }
@@ -51,27 +56,28 @@ object Trailers {
     private var visitor: String? = null
     private var configAt = 0L
 
-    /** TMDB's best trailer for a title: official YouTube trailers first, then teasers. */
     /** Drops a title's fetched stream links (Details closed): they're only good for a few hours anyway. */
     fun forget(type: String, id: Int) {
-        val k = keys["$type:$id"]?.ifEmpty { null } ?: return
-        synchronized(sources) { sources.keys.removeAll { it.startsWith("$k:") } }
+        val ks = keys["$type:$id"] ?: return
+        synchronized(sources) { sources.keys.removeAll { s -> ks.any { s.startsWith("$it:") } } }
     }
 
-    suspend fun youtubeKey(type: String, id: Int): String? {
+    /** TMDB's trailers for a title, best first: official YouTube trailers, then others, then teasers. */
+    suspend fun youtubeKeys(type: String, id: Int): List<String>? {
         val k = "$type:$id"
-        keys[k]?.let { return it.ifEmpty { null } }
+        keys[k]?.let { return it }
         val list = runCatching { Tmdb.get("/$type/$id/videos", mapOf("language" to "en-US")) }.getOrNull()?.optJSONArray("results") ?: return null
+        return rank(list).also { keys[k] = it }
+    }
+
+    private fun rank(list: JSONArray): List<String> {
         val vids = ArrayList<JSONObject>()
-        list.forEachObj { if (it.optString("site") == "YouTube" && it.optString("key").isNotEmpty()) vids += it }
-        val best = vids.sortedWith(compareBy(
-            { if (it.optString("type") == "Trailer") 0 else if (it.optString("type") == "Teaser") 1 else 2 },
+        list.forEachObj { if (it.optString("site") == "YouTube" && it.optString("key").isNotEmpty() && it.optString("type") in setOf("Trailer", "Teaser")) vids += it }
+        return vids.sortedWith(compareBy(
+            { if (it.optString("type") == "Trailer") 0 else 1 },
             { if (it.optBoolean("official")) 0 else 1 },
             { -(it.optInt("size")) },
-        )).firstOrNull { it.optString("type") in setOf("Trailer", "Teaser") }
-        val key = best?.optString("key") ?: ""
-        keys[k] = key
-        return key.ifEmpty { null }
+        )).map { it.optString("key") }.distinct().take(KEYS_MAX)
     }
 
     /** The trailer for a title, ready to play (null when there isn't one or it can't be fetched). */
@@ -83,24 +89,34 @@ object Trailers {
      * for 3 hours; a failed lookup only for 5 minutes, so a passing network hiccup doesn't switch trailers off.
      */
     /** True only when TMDB answered and lists no YouTube trailer for the title (not when a lookup merely failed). */
-    fun knownNone(type: String, id: Int) = keys["$type:$id"] == ""
+    fun knownNone(type: String, id: Int) = keys["$type:$id"]?.isEmpty() == true
 
-    /** The title's details brought its YouTube trailer key along (or none): kept so no separate lookup is needed. */
-    fun noteKey(type: String, id: Int, key: String?) { if (!keys.containsKey("$type:$id")) keys["$type:$id"] = key ?: "" }
+    /** The title's details brought TMDB's video list along: kept so no separate lookup is needed. */
+    fun noteVideos(type: String, id: Int, list: JSONArray?) { if (!keys.containsKey("$type:$id")) keys["$type:$id"] = list?.let { rank(it) } ?: emptyList() }
 
     /**
      * Whether the Trailer button shows (round 16): TMDB lists a YouTube trailer, and its streams weren't already
      * found unplayable. Asks the network only when the key isn't known yet (details normally bring it).
      */
     suspend fun playable(type: String, id: Int): Boolean {
-        val key = youtubeKey(type, id) ?: return false
-        val found = synchronized(sources) { sources.entries.filter { it.key.startsWith("$key:") }.map { it.value.second } }
-        return found.isEmpty() || found.any { it.isNotEmpty() }
+        val ks = youtubeKeys(type, id).orEmpty()
+        // each upload: not looked up yet, or looked up and playable
+        return ks.any { key ->
+            val found = synchronized(sources) { sources.entries.filter { it.key.startsWith("$key:") }.map { it.value.second } }
+            found.isEmpty() || found.any { it.isNotEmpty() }
+        }
     }
 
     suspend fun candidates(type: String, id: Int, maxHeight: Int, refresh: Boolean = false): List<Source> {
-        val key = youtubeKey(type, id)
-        if (key == null) { note("$type:$id: TMDB lists no YouTube trailer"); return emptyList() }
+        val ks = youtubeKeys(type, id)
+        if (ks == null) { note("$type:$id: couldn't ask TMDB for its trailers"); return emptyList() }
+        if (ks.isEmpty()) { note("$type:$id: TMDB lists no YouTube trailer"); return emptyList() }
+        // the best upload may be blocked in this country, taken down or age-limited: go on to the title's next one
+        for (key in ks) lookup(key, maxHeight, refresh).let { if (it.isNotEmpty()) return it }
+        return emptyList()
+    }
+
+    private suspend fun lookup(key: String, maxHeight: Int, refresh: Boolean): List<Source> {
         val ck = "$key:$maxHeight"
         synchronized(sources) { sources[ck] }?.let { (at, s) ->
             val ttl = if (s.isEmpty()) (if (refresh) 0L else 5 * 60_000L) else 3 * 3600_000L
@@ -111,7 +127,9 @@ object Trailers {
         return s
     }
 
-    private suspend fun config() = lock.withLock {
+    private suspend fun config(fresh: Boolean = false) = lock.withLock {
+        // [fresh]: a new visitor id, unless another lookup fetched one moments ago
+        if (fresh && System.currentTimeMillis() - configAt > 10_000L) configAt = 0L
         if (apiKey != null && System.currentTimeMillis() - configAt < 3600_000L) return@withLock
         val html = runCatching {
             Tmdb.http.newCall(Request.Builder().url("https://www.youtube.com/?hl=en").header("User-Agent", WEB_UA)
@@ -124,11 +142,15 @@ object Trailers {
 
     private suspend fun resolve(videoId: String, maxHeight: Int): List<Source> {
         config()
+        val first = CLIENTS.map { it to ask(videoId, it) }
+        // "Sign in to confirm you're not a bot" is handed out at random per visitor: ask again as a new one
+        val answers = if (first.any { it.second?.optJSONObject("streamingData") != null } || first.none { bot(it.second) }) first
+            else { note("$videoId: bot check, asking again"); config(fresh = true); CLIENTS.map { it to ask(videoId, it) } }
         val adaptive = ArrayList<Source>(); val hls = ArrayList<Source>(); val muxed = ArrayList<Source>()
         // with 4K chosen, the same files at 1080p come next, so a 4K stream that fails falls back to 1080p
         val lower = ArrayList<Source>()
-        for (c in CLIENTS) {
-            val res = runCatching { player(videoId, c) }.getOrElse { note("$videoId ${c.name}: ${it.message}"); null } ?: continue
+        for ((c, res) in answers) {
+            if (res == null) continue
             val ps = res.optJSONObject("playabilityStatus")
             val sd = res.optJSONObject("streamingData")
             if (sd == null) { note("$videoId ${c.name}: ${ps?.optString("status")} ${ps?.optString("reason") ?: ""}".trim()); continue }
@@ -137,13 +159,17 @@ object Trailers {
             sd.optStr("hlsManifestUrl")?.let { hls += Source(it, null, true, 0, c.ua, "${c.name} HLS") }
             parse(sd.optJSONArray("formats")).maxByOrNull { it.height }?.let { muxed += Source(it.url, null, false, it.height, c.ua, "${c.name} combined ${it.height}p") }
         }
-        val all = adaptive + lower + hls + muxed
+        // tallest first across the clients; the same height keeps the clients' order
+        val all = (adaptive + lower).distinctBy { it.video }.sortedByDescending { it.height } + hls + muxed
         note("$videoId: ${all.size} ways to play" + (all.firstOrNull()?.let { " (best: ${it.label})" } ?: ""))
         return all
     }
 
+    private fun ask(videoId: String, c: Client): JSONObject? = runCatching { player(videoId, c) }.getOrElse { note("$videoId ${c.name}: ${it.message}"); null }
+    private fun bot(r: JSONObject?) = r?.optJSONObject("playabilityStatus")?.let { it.optString("status") == "LOGIN_REQUIRED" && "bot" in it.optString("reason") } == true
+
     private fun player(videoId: String, c: Client): JSONObject {
-        val ctx = JSONObject().put("clientName", c.name).put("clientVersion", c.version).put("hl", "en").put("gl", "US")
+        val ctx = JSONObject().put("clientName", c.name).put("clientVersion", c.version).put("hl", "en")
         c.extra.forEach { (k, v) -> ctx.put(k, v) }
         val body = JSONObject()
             .put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)

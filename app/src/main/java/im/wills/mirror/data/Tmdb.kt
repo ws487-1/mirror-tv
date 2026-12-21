@@ -75,6 +75,8 @@ data class Details(
     val similar: List<Item>,
     val seasons: List<Season>,
     val imdbId: String?,
+    /** Series: season and episode number of the newest episode that has aired. */
+    val lastAired: Pair<Int, Int>? = null,
 )
 
 /** Rating texts ("7.8", "93%", "74", "7.6"); null where a source has none. */
@@ -270,17 +272,8 @@ object Tmdb {
         detailsCache["$type:$id"]?.let { return it }
         val append = if (type == "movie") "credits,images,recommendations,similar,release_dates,external_ids,videos" else "credits,aggregate_credits,images,recommendations,similar,content_ratings,external_ids,videos"
         val d = get("/$type/$id", mapOf("append_to_response" to append, "include_image_language" to "en,null", "include_video_language" to "en,null"))
-        // the trailer key rides along with the details, so Details knows at once whether to show its Trailer button
-        run {
-            val vids = ArrayList<JSONObject>()
-            d.optJSONObject("videos")?.optJSONArray("results")?.forEachObj { if (it.optString("site") == "YouTube" && it.optString("key").isNotEmpty()) vids += it }
-            val best = vids.sortedWith(compareBy(
-                { if (it.optString("type") == "Trailer") 0 else if (it.optString("type") == "Teaser") 1 else 2 },
-                { if (it.optBoolean("official")) 0 else 1 },
-                { -(it.optInt("size")) },
-            )).firstOrNull { it.optString("type") in setOf("Trailer", "Teaser") }
-            if (d.has("videos")) Trailers.noteKey(type, id, best?.optString("key"))
-        }
+        // the trailers ride along with the details, so Details knows at once whether to show its Trailer button
+        d.optJSONObject("videos")?.let { Trailers.noteVideos(type, id, it.optJSONArray("results")) }
         val base = normalize(d, type)
         val gs = ArrayList<String>(); val gids = ArrayList<Int>()
         d.optJSONArray("genres")?.forEachObj { gs += it.optString("name"); gids += it.getInt("id") }
@@ -326,6 +319,7 @@ object Tmdb {
             similar = pickMoreLike(d, type, genres()),
             seasons = if (seasons.isNotEmpty()) seasons else allSeasons,
             imdbId = d.optStr("imdb_id") ?: d.optJSONObject("external_ids")?.optStr("imdb_id"),
+            lastAired = d.optJSONObject("last_episode_to_air")?.let { e -> (e.optInt("season_number") to e.optInt("episode_number")).takeIf { it.first > 0 && it.second > 0 } },
         )
         val det2 = det.copy(similar = quickScreen(det.similar))
         val out = if (det2.similar.size < 8) det2.copy(similar = quickScreen(moreLikeFallback(det2, type, det2.similar))) else det2

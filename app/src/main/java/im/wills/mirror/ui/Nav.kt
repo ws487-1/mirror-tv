@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** LongOk: OK held for 100 ms (the play button or an episode: choose the source yourself). Elsewhere it acts as OK. */
+/** LongOk: OK held. On a poster: the quick actions (QuickMenu). On Play or an episode: choose the source yourself. Elsewhere it acts as OK. */
 enum class Key { Up, Down, Left, Right, Ok, Back, LongOk }
 enum class Phase { Opening, Open, Closing }
 enum class Dir { Open, Close }
@@ -107,8 +107,6 @@ sealed class Screen {
     class Player(val args: SourcesArgs) : Screen()
     /** A title's trailer full screen (Details > Trailer). */
     data class TrailerFull(val item: Item) : Screen()
-    /** Home's extension page (Down from Home's posters). */
-    data object HomeExt : Screen()
 }
 
 class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)
@@ -123,6 +121,8 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     val fadeIn = screen !is Screen.Home && !(screen is Screen.Details && hero != null)
     /** The card this screen would expand from / shrink back into, measured on demand. */
     var cardSnap: (() -> CardSnap?)? = null
+    /** The poster under focus, for the pop-up a held OK opens; null when focus isn't on one. */
+    var quick: (() -> QuickTarget?)? = null
 }
 
 class FlyState(val uid: Int, val dir: Dir, val bmp: ImageBitmap, val from: Rect, val to: Rect, val snap: CardSnap?, val key: String? = null) {
@@ -157,6 +157,13 @@ class Nav(private val scope: CoroutineScope) {
         private set
     private var busy = false
 
+    /** The quick actions pop-up, over whichever screen is on top (see QuickMenu). */
+    var menu by mutableStateOf<QuickMenu?>(null)
+        private set
+    private var menuJob: kotlinx.coroutines.Job? = null
+    internal fun showMenu(m: QuickMenu) { menuJob = null; if (fly == null && !busy) menu = m }
+    internal fun closeMenu(m: QuickMenu? = menu) { if (menu === m) menu = null }
+
     private val handlers = HashMap<Int, (Key) -> Boolean>()
     fun handler(uid: Int, h: (Key) -> Boolean) { handlers[uid] = h }
 
@@ -177,15 +184,19 @@ class Nav(private val scope: CoroutineScope) {
         if (fly != null || busy || t.phase != Phase.Open) return true
         // A leaving screen hands input to the screen below once it starts leaving.
         val live = if (t.leaving && stack.size > 1) stack[stack.size - 2] else t
+        menuJob?.cancel(); menuJob = null // any key while it's still being prepared
+        menu?.let { it.key(this, k); return true }
+        if (k == Key.LongOk) live.quick?.invoke()?.let { q -> menuJob = QuickMenu.open(this, q, scope); return true }
         val kk = if (k == Key.LongOk && live.screen !is Screen.Details && live.screen !is Screen.Episodes) Key.Ok else k
         return handlers[live.uid]?.invoke(kk) ?: true
     }
 
     /**
-     * Settings > Skip the Details page: a poster plays straight away. Movies play from the start (or resume); a
+     * Continue watching, and Settings > Skip the Details page: a poster plays straight away ([manual]: the source list
+     * shows whatever the settings say). Movies play from the start (or resume); a
      * series plays the episode in progress, the one after the last finished, or its first episode.
      */
-    fun play(item: Item) {
+    fun play(item: Item, manual: Boolean = false) {
         val t = top
         if (fly != null || busy || t.leaving || t.phase != Phase.Open) return
         busy = true
@@ -207,7 +218,7 @@ class Nav(private val scope: CoroutineScope) {
                         ep?.runtime?.takeIf { it > 0 } ?: 45, logo = logo, still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0, item = d.item)
                 }
                 busy = false
-                push(Screen.Sources(args))
+                push(Screen.Sources(if (manual) args.manual() else args))
             } catch (e: Exception) {
                 busy = false
                 // can't reach TMDB: fall back to the Details page, which has its own retry
@@ -226,6 +237,7 @@ class Nav(private val scope: CoroutineScope) {
         // curtain (whatever animation was running is dropped there, unseen), and Home fades up.
         if (stack.size < 2 || homing) return
         homing = true
+        menuJob?.cancel(); menuJob = null; menu = null
         scope.launch {
             try {
                 curtain.animateTo(1f, androidx.compose.animation.core.tween(220, easing = CssEase))
@@ -273,8 +285,9 @@ class Nav(private val scope: CoroutineScope) {
         }
     }
 
-    fun open(item: Item, snap: CardSnap?, card: Boolean = true) {
-        if (im.wills.mirror.data.Settings.skipDetails.value && !item.isPerson) { play(item); return }
+    /** [force]: the Details page even with Skip the Details page on (View Details in the pop-up). */
+    fun open(item: Item, snap: CardSnap?, card: Boolean = true, force: Boolean = false) {
+        if (!force && im.wills.mirror.data.Settings.skipDetails.value && !item.isPerson) { play(item); return }
         val t = top
         TrailerHandoff.opening = item.key // a trailer playing in this title's hero carries on into its Details page
         if (fly != null || busy || t.leaving || (t.screen is Screen.Details && t.phase != Phase.Open)) return

@@ -64,13 +64,13 @@ fun MirrorRoot(nav: Nav) {
                             is Screen.Sources -> SourcesScreen(nav, e, s.args)
                             is Screen.Player -> PlayerScreen(nav, e, s.args)
                             is Screen.TrailerFull -> TrailerScreen(nav, e, s.item)
-                            Screen.HomeExt -> HomeExtScreen(nav, e)
                         }
                     }
                 }
             }
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }
+            Box(Modifier.fillMaxSize().zIndex(3000f)) { QuickMenuLayer(nav) }
             if (nav.curtain.value > 0f) Box(Modifier.fillMaxSize().zIndex(4000f).graphicsLayer { alpha = nav.curtain.value }.background(androidx.compose.ui.graphics.Color.Black))
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }
             Box(Modifier.fillMaxSize().zIndex(5500f)) { UpdatePrompt(hidden = updatePromptHidden(nav) || im.wills.mirror.ui.Greeting.phase.value != GreetPhase.Done) }

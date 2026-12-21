@@ -161,6 +161,9 @@ fun SearchScreen(nav: Nav, entry: Entry) {
         else nav.open(it, art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
     }
 
+    entry.quick = { shown.getOrNull(fi)?.takeIf { zone == "grid" && !it.isPerson }?.let { it ->
+        QuickTarget(it, libRect(fi), art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
+    } }
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone == "grid" || zone == "filters") zone = "keys" else nav.pop(); return@handler true }
         when (zone) {

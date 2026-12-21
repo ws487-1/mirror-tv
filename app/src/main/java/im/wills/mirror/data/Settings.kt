@@ -24,6 +24,8 @@ class Pref<T>(val key: String, val default: T) {
 
 /** Every user setting (Settings screen, round 8). */
 object Settings {
+    /** "Resume with the last stream": however long ago (hours). */
+    const val RESUME_ALWAYS = 10 * 365 * 24
     private lateinit var prefs: SharedPreferences
     private val all = ArrayList<Pref<*>>()
     private fun <T> p(key: String, d: T) = Pref(key, d).also { all += it }
@@ -64,7 +66,7 @@ object Settings {
     /** Seconds without a picture before trying the next source; 0 = off. */
     val nextAfter = p("nextAfter", 0)
     /** Resume plays the stream you last used for that movie or episode, if it was this recent (hours; 0 = off). */
-    val resumeStream = p("resumeStream", 168)
+    val resumeStream = p("resumeStream", RESUME_ALWAYS)
     /** IntroDB intros and recaps: "button" (Skip intro shows), "auto" (skipped by itself), "off". */
     val skipSegments = p("skipSegments", "button")
     val playerClock = p("playerClock", true)
@@ -106,12 +108,6 @@ object Settings {
     val hideNotDigital = p("hideNotDigital", false)
     /** Hide anime: Japanese-language animation (TMDB genre 16 + original language ja). */
     val hideAnime = p("hideAnime", false)
-    /** Hidden Developer settings (OK on Settings > About > Credits 7 times): mockup variants for trying out. */
-    val devMode = p("devMode", false)
-    /** Home extension variant: off, A, B or C (round 11 mockups). */
-    val devHomeExt = p("devHomeExt", "B")
-    /** Round 14 A/B: "classic" or "resume" (home-8). */
-    val devHome = p("devHome", "classic")
 
     // Sounds: "normal" (100%), "quiet" (50%), "off"
     val sounds = p("sounds2", "normal")
