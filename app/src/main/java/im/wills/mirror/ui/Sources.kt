@@ -40,6 +40,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import im.wills.mirror.data.AddonServer
 import im.wills.mirror.data.Addons
+import im.wills.mirror.data.RemoteAddons
 import im.wills.mirror.data.Stream
 import im.wills.mirror.data.Settings
 import im.wills.mirror.data.Library
@@ -330,11 +331,12 @@ fun AddonsScreen(nav: Nav, entry: Entry) {
         Column(Modifier.offset(96.px, 140.px).width(900.px)) {
             T("Settings", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
             T("Addons", 56f, weight = 700, modifier = Modifier.padding(top = 12.px, bottom = 30.px))
-            T("On a phone or computer on the same Wi-Fi, scan the code or open this address, then paste your Stremio addon manifest URLs. They're saved on this box only.",
+            T("On a phone or computer on the same Wi-Fi, scan the code or open this address, then paste your Stremio addon manifest URLs, or the address of a remote list to follow. They're saved on this box only.",
                 26f, color = Ink80, lineHeight = 1.5f)
             T(address ?: if (tried) "Connect this box to your network to add addons." else "", 40f, weight = 500, modifier = Modifier.padding(top = 36.px))
             T("The page stays available while this screen is open.", 21f, color = Ink45, modifier = Modifier.padding(top = 14.px))
             T("Installed", 24f, weight = 400, modifier = Modifier.padding(top = 60.px, bottom = 16.px))
+            if (RemoteAddons.following.value) T("Following a remote list" + RemoteAddons.status.value.let { if (it.isEmpty()) "" else " · $it" }, 21f, color = Ink45, modifier = Modifier.padding(bottom = 12.px))
             if (Addons.list.isEmpty()) T("None yet", 26f, color = Ink45)
             Addons.list.forEachIndexed { n, a ->
                 T(a.name, 30f, weight = if (n == i) 400 else 300, color = if (n == i) Color.White else Ink60, modifier = Modifier.padding(vertical = 6.px))

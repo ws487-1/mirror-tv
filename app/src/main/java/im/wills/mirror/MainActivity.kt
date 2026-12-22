@@ -57,9 +57,14 @@ class MainActivity : ComponentActivity() {
         // and again every 6 hours while it stays open (automatic downloads, or just the pop-up)
         if (!updateLoop) {
             updateLoop = true
-            val again = object : Runnable { override fun run() { Updater.check(applicationContext, manual = false); Handler(Looper.getMainLooper()).postDelayed(this, 6 * 3600_000L) } }
+            val again = object : Runnable { override fun run() { Updater.check(applicationContext, manual = false); if (updateLoopRan) im.wills.mirror.data.RemoteAddons.refresh(); updateLoopRan = true; Handler(Looper.getMainLooper()).postDelayed(this, 6 * 3600_000L) } }
             Handler(Looper.getMainLooper()).postDelayed(again, 4000)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        im.wills.mirror.data.RemoteAddons.opened()
     }
 
     /** The 1920x1080 canvas scaled to fit the screen (letterboxed if the shape differs). */
@@ -157,5 +162,5 @@ class MainActivity : ComponentActivity() {
         if ((writes > 0 || k == Key.Back) && n.top.screen !is Screen.Player) Sound.play()
     }
 
-    companion object { const val LONG_OK_MS = 350L; @Volatile var updateLoop = false }
+    companion object { const val LONG_OK_MS = 350L; @Volatile var updateLoop = false; private var updateLoopRan = false }
 }

@@ -208,9 +208,11 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         "Sounds" to listOf(
             choice("sounds", "Navigation sounds", "Normal is full volume, Quiet is half.", Settings.sounds, SOUNDS) { im.wills.mirror.Sound.play(force = it != "off") },
         ),
-        "Addons" to listOf(
-            SRow("addons", "Manage addons", "Add or remove Stremio addons from your phone or computer.",
+        "Addons" to listOfNotNull(
+            SRow("addons", "Manage addons", "Add or remove Stremio addons, or follow a remote list, from your phone or computer.",
                 im.wills.mirror.data.Addons.list.size.let { if (it == 0) "None" else "$it installed" }, ok = { nav.push(Screen.Addons) }),
+            if (!im.wills.mirror.data.RemoteAddons.following.value) null else SRow("remote", "Check the remote list now", "This box follows an online list of addons. Mirror also checks it each time it opens.",
+                im.wills.mirror.data.RemoteAddons.status.value, ok = { im.wills.mirror.data.RemoteAddons.status.value = "Checking"; im.wills.mirror.data.RemoteAddons.refresh() }),
         ),
         "Data" to listOf(
             SRow("cache", "Clear image cache", "Frees storage. Images download again as you browse.",
@@ -223,7 +225,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             }),
             SRow("all", "Delete all data", "Library, progress, addons, settings and your name: Mirror as if just installed.", ok = {
                 confirm = Confirm("Delete all of Mirror's data?", "Everything is wiped, as if Mirror had just been installed. This can't be undone.", "Delete everything") {
-                    Library.resetAll(ctx); im.wills.mirror.data.Addons.init(ctx); Images.clearCache()
+                    Library.resetAll(ctx); im.wills.mirror.data.Addons.clear(); im.wills.mirror.data.RemoteAddons.init(ctx); Images.clearCache()
                     (ctx as? android.app.Activity)?.recreate()
                 }
             }),

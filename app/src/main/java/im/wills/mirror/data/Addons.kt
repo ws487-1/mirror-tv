@@ -11,7 +11,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** An installed Stremio-style addon. The URL stays on this device only (it can hold personal keys). */
-class Addon(val url: String, val name: String, val types: List<String>, val streams: Boolean, val idPrefixes: List<String>?) {
+class Addon(val url: String, val name: String, val types: List<String>, val streams: Boolean, val idPrefixes: List<String>?,
+    /** Came from the remote list ([RemoteAddons]), which also takes it away again. */
+    val remote: Boolean = false) {
     val base get() = url.removeSuffix("/manifest.json").trimEnd('/')
     fun handles(type: String, id: String) = streams && (types.isEmpty() || type in types) && (idPrefixes == null || idPrefixes.any { id.startsWith(it) })
 }
@@ -43,6 +45,7 @@ object Addons {
 
     fun init(ctx: Context) {
         prefs = ctx.getSharedPreferences("addons", Context.MODE_PRIVATE)
+        list.clear()
         try { JSONArray(prefs.getString("list", "[]")).forEachObj { fromJson(it)?.let { a -> list += a } } } catch (_: Exception) {}
     }
 
@@ -50,12 +53,12 @@ object Addons {
         val url = o.optStr("url") ?: return null
         val types = o.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
         val prefixes = o.optJSONArray("idPrefixes")?.let { a -> (0 until a.length()).map { a.optString(it) } }
-        return Addon(url, o.optString("name", "Addon"), types, o.optBoolean("streams", true), prefixes)
+        return Addon(url, o.optString("name", "Addon"), types, o.optBoolean("streams", true), prefixes, o.optBoolean("remote", false))
     }
 
     private fun save() {
         val a = JSONArray()
-        for (x in list) a.put(JSONObject().put("url", x.url).put("name", x.name).put("types", JSONArray(x.types)).put("streams", x.streams)
+        for (x in list) a.put(JSONObject().put("url", x.url).put("name", x.name).put("types", JSONArray(x.types)).put("streams", x.streams).put("remote", x.remote)
             .put("idPrefixes", x.idPrefixes?.let { JSONArray(it) } ?: JSONObject.NULL))
         prefs.edit().putString("list", a.toString()).apply()
     }
@@ -79,9 +82,8 @@ object Addons {
         }
     }
 
-    /** Adds (or refreshes) an addon from its manifest URL. Returns its name, or throws with a short reason. */
-    suspend fun add(raw: String): String {
-        val url = normalize(raw)
+    /** Reads an addon's manifest without installing it. Throws with a short reason. */
+    suspend fun load(url: String): Addon {
         val m = fetch(url)
         val name = m.optStr("name") ?: "Addon"
         val types = m.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
@@ -98,14 +100,32 @@ object Addons {
             }
         }
         if (!streams) throw IllegalArgumentException("$name doesn't offer streams")
-        val a = Addon(url, name, types, true, prefixes)
+        return Addon(url, name, types, true, prefixes)
+    }
+
+    /** Adds (or refreshes) an addon from its manifest URL. Returns its name, or throws with a short reason. */
+    suspend fun add(raw: String): String {
+        val a = load(normalize(raw))
         withContext(Dispatchers.Main) {
-            val i = list.indexOfFirst { it.url == url }
-            if (i >= 0) list[i] = a else list += a
+            val i = list.indexOfFirst { it.url == a.url }
+            if (i < 0) list += a else if (!list[i].remote) list[i] = a // one from the remote list stays the list's
             save()
         }
-        return name
+        return a.name
     }
+
+    /** Makes the remote list's addons exactly [next], in its order and ahead of those added by hand (main thread). */
+    fun setRemote(next: List<Addon>) {
+        val urls = next.map { it.url }.toSet()
+        val all = next.map { Addon(it.url, it.name, it.types, it.streams, it.idPrefixes, remote = true) } + list.filter { !it.remote && it.url !in urls }
+        fun same(a: Addon, b: Addon) = a.url == b.url && a.name == b.name && a.types == b.types && a.idPrefixes == b.idPrefixes && a.remote == b.remote
+        if (all.size == list.size && all.indices.all { same(all[it], list[it]) }) return // nothing new: nothing on screen reloads
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { list.clear(); list.addAll(all) }
+        save()
+    }
+
+    /** Delete all data: every addon and the remote list's address. */
+    fun clear() { prefs.edit().clear().apply(); list.clear() }
 
     fun remove(i: Int) {
         if (i in list.indices) { list.removeAt(i); save() }

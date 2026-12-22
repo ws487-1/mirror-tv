@@ -1,5 +1,10 @@
 # Changelog
 
+## v41
+- Remote addon list: a box can follow an online text file of addon manifest links (one per line, as many as you like), such as a secret GitHub Gist. Its address is pasted once, on the phone page in Settings > Addons. Mirror then matches the box's addons to the file each time it opens or comes back to the front, and every 6 hours while open. Settings > Addons > Check the remote list now does it on demand.
+- Addons added by hand are left alone. If the file or an addon can't be read, or the file is empty, the addons that worked stay. The word "none" as the file's only line removes them all.
+- The list's address and links stay on the box: never shown, logged or put in the crash report. A Gist's Raw link works too, always at its newest version.
+
 ## v40
 - Side menu on every page (mockup Edge rail "Always open", with Will's changes): the time and date at the top, the five buttons centred down the left. Left opens it once there's nothing further left; on Home, Back opens it too, and Back again leaves Mirror. It slides and fades in while the page steps back to the right as a whole, so nothing is covered or cut off. A held Left stops at the first poster instead of opening it. Not in the player or full-screen trailers.
 - Resting on a menu button fades its page in behind the menu. Right or OK enters it; Back puts everything back as it was. On a title's page, OK on the untouched button goes to that section's own page.

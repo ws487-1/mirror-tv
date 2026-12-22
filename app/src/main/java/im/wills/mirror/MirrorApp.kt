@@ -24,6 +24,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         deleteSharedPreferences("omdb") // OMDb answers from before v39
         Sound.init(this)
         im.wills.mirror.data.Addons.init(this)
+        im.wills.mirror.data.RemoteAddons.init(this)
         if (BuildConfig.SAMPLE_WATCH) kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { im.wills.mirror.data.SampleWatch.seedOnce() }
     }
 
