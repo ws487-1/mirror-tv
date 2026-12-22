@@ -22,7 +22,8 @@ build() { # edition, expected app id, APK path
   ./gradlew --no-daemon -q :app:assembleRelease -Pedition="$1" -PversionCode="$N" -PversionName="$N"
   cp app/build/outputs/apk/release/app-release.apk "$3"
   # an APK in the wrong channel would never install as an update: stop before publishing anything
-  "$AAPT" dump badging "$3" | grep -q "^package: name='$2' versionCode='$N'" || { echo "$3 is not $2 v$N" >&2; exit 1; }
+  local info; info=$("$AAPT" dump badging "$3")
+  [[ "$info" == "package: name='$2' versionCode='$N'"* ]] || { echo "$3 is not $2 v$N" >&2; exit 1; }
 }
 build main im.wills.mirror "$OUT/mirror-v$N.apk"
 build public im.wills.mirror.pub "$OUT/mirror-public-v$N.apk"
