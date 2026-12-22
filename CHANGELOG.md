@@ -1,5 +1,8 @@
 # Changelog
 
+## Next release
+- Mirror Public: a second app built from the same code in every release, for friends and general testing. It installs beside Mirror, starts empty, greets without a name (Settings > Profile > Your name adds one), and updates only from its own channel (updates/public/).
+
 ## v39
 - Continue watching: OK goes straight to the movie or episode. It plays the stream you last used, however long ago (Settings > Playback > Resume with the last stream now defaults to Always), otherwise it follows your source settings. The source list no longer flashes up on the way.
 - Hold OK on any poster for quick actions: View Details, Episodes (series; Back returns to the poster), Add to / Remove from Library, Play Trailer, Mark as Watched / Unwatched. Works on Home, Explore, Library, Search, a person's page and More like this. Continue watching also gets Choose a Source and Remove from Continue Watching. A series is marked as a whole, up to its newest aired episode, and says "Watched" on its Details page.

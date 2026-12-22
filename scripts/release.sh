@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Build, sign and publish a numbered Mirror build into updates/ (APK + version.json) on main.
-# The app's self update reads raw.githubusercontent.com/ws487-1/mirror-tv/main/updates/version.json.
-# Usage: scripts/release.sh N "notes"
+# Build, sign and publish a numbered Mirror release on main: always both editions, from the same code and with the
+# same number, in one commit, so Mirror Public can never fall behind Mirror.
+#   Mirror         updates/mirror-vN.apk                + updates/version.json
+#   Mirror Public  updates/public/mirror-public-vN.apk  + updates/public/version.json
+# Each app's self update reads only its own version.json from raw.githubusercontent.com (main branch).
+# Usage: scripts/release.sh N "notes"             builds, commits and pushes
+#        DRY_RUN=1 scripts/release.sh N "notes"   builds and checks both; leaves updates/ and git alone
+# SESSION_URL (optional) adds a Claude-Session line to the commit.
 set -euo pipefail
 N="$1"; NOTES="${2:-Mirror v$N}"
 REPO=ws487-1/mirror-tv
@@ -9,14 +14,31 @@ cd "$(dirname "$0")/.."
 # Android 7+ guard (round 20): walk the app on API 24 and 35 first; assembleRelease also fails on any unguarded
 # newer-Android call (lint NewApi is fatal in app/build.gradle.kts)
 ./gradlew --no-daemon -q :app:testDebugUnitTest --tests '*Android7Smoke*'
-./gradlew --no-daemon -q :app:assembleRelease -PversionCode="$N" -PversionName="$N"
-mkdir -p updates
-cp app/build/outputs/apk/release/app-release.apk "updates/mirror-v$N.apk"
-SIZE=$(stat -c %s "updates/mirror-v$N.apk")
-printf '{"versionCode": %s, "versionName": "v%s", "size": %s, "apkUrl": "https://raw.githubusercontent.com/%s/main/updates/mirror-v%s.apk"}\n' "$N" "$N" "$SIZE" "$REPO" "$N" > updates/version.json
-# keep the three newest APKs in the tree (older ones stay in git history)
-ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
-ls updates/mirror-v*.apk | sort -V | head -n -3 | xargs -r rm -f
+
+SDK="${ANDROID_HOME:-$(sed -n 's/^sdk.dir=//p' local.properties)}"
+AAPT=$(ls "$SDK"/build-tools/*/aapt2 | sort -V | tail -1)
+OUT=build/release-apks; rm -rf "$OUT"; mkdir -p "$OUT"
+build() { # edition, expected app id, APK path
+  ./gradlew --no-daemon -q :app:assembleRelease -Pedition="$1" -PversionCode="$N" -PversionName="$N"
+  cp app/build/outputs/apk/release/app-release.apk "$3"
+  # an APK in the wrong channel would never install as an update: stop before publishing anything
+  "$AAPT" dump badging "$3" | grep -q "^package: name='$2' versionCode='$N'" || { echo "$3 is not $2 v$N" >&2; exit 1; }
+}
+build main im.wills.mirror "$OUT/mirror-v$N.apk"
+build public im.wills.mirror.pub "$OUT/mirror-public-v$N.apk"
+if [ -n "${DRY_RUN:-}" ]; then ls -l "$OUT"; exit 0; fi
+
+publish() { # folder, APK name without -vN
+  local dir="$1" base="$2" apk="$1/$2-v$N.apk"
+  mkdir -p "$dir"; cp "$OUT/$base-v$N.apk" "$apk"
+  printf '{"versionCode": %s, "versionName": "v%s", "size": %s, "apkUrl": "https://raw.githubusercontent.com/%s/main/%s"}\n' "$N" "$N" "$(stat -c %s "$apk")" "$REPO" "$apk" > "$dir/version.json"
+  # keep the three newest APKs in the tree (older ones stay in git history)
+  ls "$dir/$base"-v*.apk | sort -V | head -n -3 | xargs -r git rm -q --cached --ignore-unmatch
+  ls "$dir/$base"-v*.apk | sort -V | head -n -3 | xargs -r rm -f
+}
+publish updates mirror
+publish updates/public mirror-public
 git add updates scripts
-git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>" -m "Claude-Session: https://claude.ai/code/session_019Et1YiC84M5xLLP6wmovco"
+git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>${SESSION_URL:+
+Claude-Session: $SESSION_URL}"
 git -c push.negotiate=true push -q origin main

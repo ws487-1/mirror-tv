@@ -23,9 +23,9 @@
     <application
         android:name=".MirrorApp"
         android:allowBackup="false"
-        android:banner="@drawable/banner"
+        android:banner="${appBanner}"
         android:icon="@mipmap/ic_launcher"
-        android:label="Mirror"
+        android:label="${appLabel}"
         android:largeHeap="true"
         android:usesCleartextTraffic="true"
         android:supportsRtl="false"

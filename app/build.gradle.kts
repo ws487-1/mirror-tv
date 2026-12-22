@@ -17,6 +17,15 @@ val signingProps = Properties().apply {
 val vCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
 val vName = (project.findProperty("versionName") as String?) ?: "0.1.0"
 
+// Two editions of the same code, always released together (scripts/release.sh). Default: Will's Mirror. -Pedition=public:
+// "Mirror Public" for friends and general testing: its own app id (installs beside Mirror, own data), its own update
+// channel, no preset name in the greeting, and starts empty. Edition differences belong here, as BuildConfig values, nowhere else.
+val publicEdition = when (val e = (project.findProperty("edition") as String?) ?: "main") {
+    "main" -> false
+    "public" -> true
+    else -> error("Unknown edition '$e' (main or public)")
+}
+
 android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -36,6 +45,13 @@ android {
         targetSdk = 35
         versionCode = vCode
         versionName = vName
+        if (publicEdition) applicationIdSuffix = ".pub"
+        manifestPlaceholders["appLabel"] = if (publicEdition) "Mirror Public" else "Mirror"
+        manifestPlaceholders["appBanner"] = if (publicEdition) "@drawable/banner_public" else "@drawable/banner"
+        buildConfigField("String", "DEFAULT_NAME", if (publicEdition) "\"\"" else "\"Will\"")
+        // folder on the main branch holding this edition's version.json and APKs
+        buildConfigField("String", "UPDATES_DIR", if (publicEdition) "\"updates/public\"" else "\"updates\"")
+        buildConfigField("boolean", "SAMPLE_WATCH", "${!publicEdition}")
         // TV boxes are ARM; leaving out x86 keeps libVLC's native code (and the update download) about half the size
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -227,7 +227,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             }),
         ),
         "Profile" to listOf(
-            SRow("name", "Your name", "Used in the greeting.", Library.name.value, ok = { draft = Library.name.value; nk = 0; editing = true }),
+            SRow("name", "Your name", "Used in the greeting.", Library.name.value.ifEmpty { "Not set" }, ok = { draft = Library.name.value; nk = 0; editing = true }),
         ),
         "About" to listOf(
             choice("autoUpdate", "Download updates automatically", "Mirror looks for a new build when it opens and every 6 hours, downloads it in the background, then asks before installing.", Settings.autoUpdate, ON_OFF) { if (it == true) Updater.check(ctx, manual = false) },
@@ -249,7 +249,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         when (k) {
             "space" -> if (draft.length < 20) draft += " "
             "delete" -> draft = draft.dropLast(1)
-            "done" -> { Library.set(ctx, "name", draft.trim().ifEmpty { "Will" }); editing = false }
+            "done" -> { Library.set(ctx, "name", draft.trim().ifEmpty { im.wills.mirror.BuildConfig.DEFAULT_NAME }); editing = false }
             else -> if (draft.length < 20) draft += k
         }
     }

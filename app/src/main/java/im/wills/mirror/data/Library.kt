@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import im.wills.mirror.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,7 +19,7 @@ object Library {
 
     // The focus outline is standard from round 8 (no setting). Other settings live in Settings.
     val outline = mutableStateOf(true)
-    val name = mutableStateOf("Will")
+    val name = mutableStateOf(BuildConfig.DEFAULT_NAME)
 
     fun init(ctx: Context) {
         prefs = ctx.getSharedPreferences("mirror", Context.MODE_PRIVATE)
@@ -29,7 +30,7 @@ object Library {
         }
         recent.clear()
         try { val a = JSONArray(prefs.getString("recent", "[]")); for (i in 0 until a.length()) recent += a.optString(i) } catch (_: Exception) {}
-        name.value = prefs.getString("name", "Will") ?: "Will"
+        name.value = prefs.getString("name", null) ?: BuildConfig.DEFAULT_NAME
         progress.value++
     }
 
