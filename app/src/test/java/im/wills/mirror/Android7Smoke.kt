@@ -54,9 +54,9 @@ class Android7Smoke {
         im.wills.mirror.ui.SoftBlur.blurredBitmap(b, 7.5f)
         im.wills.mirror.ui.SoftBlur.blurredBitmap(b, 20f, 40, shadow = true)
         rule.runOnUiThread { im.wills.mirror.update.Updater.later() }
-        // the side menu: every section shown behind it, then back to where it was opened
+        // the side menu: every section shown behind it; Back lands on the one on show (v42)
         key(KeyEvent.KEYCODE_DPAD_LEFT); check(nav.side.open)
-        repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN); pause(1000) }; key(KeyEvent.KEYCODE_BACK); pause(800); check(!nav.side.open && nav.stack.size == 1)
+        repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN); pause(1000) }; key(KeyEvent.KEYCODE_BACK); pause(800); check(!nav.side.open && nav.stack.size == 2 && nav.top.screen == Screen.Settings); home()
         // the original Home (Settings > Developer), then the usual one
         rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = true }; pause(1500); key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_DOWN, 2)
         rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = false }; pause(1500)
@@ -64,7 +64,10 @@ class Android7Smoke {
         key(KeyEvent.KEYCODE_DPAD_RIGHT, 2); key(KeyEvent.KEYCODE_DPAD_DOWN, 2); pause(1500)
         key(KeyEvent.KEYCODE_DPAD_UP, 3)
         // the main pages
-        go(Screen.Browse("explore")); key(KeyEvent.KEYCODE_DPAD_DOWN, 2); home()
+        go(Screen.Browse("explore")); key(KeyEvent.KEYCODE_DPAD_DOWN, 2)
+        // a fast run through both lists, then into the grid
+        fun run(k: im.wills.mirror.ui.Key, n: Int) = repeat(n) { rule.runOnUiThread { nav.key(k) }; pause(50) }
+        run(im.wills.mirror.ui.Key.Down, 10); run(im.wills.mirror.ui.Key.Right, 1); run(im.wills.mirror.ui.Key.Down, 25); pause(1500); key(KeyEvent.KEYCODE_DPAD_RIGHT); key(KeyEvent.KEYCODE_DPAD_DOWN, 2); home()
         go(Screen.Search); home()
         go(Screen.Browse("saved")); home()
         go(Screen.Settings); key(KeyEvent.KEYCODE_DPAD_DOWN, 4); home()
