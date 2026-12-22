@@ -1,5 +1,8 @@
 # Changelog
 
+## Next
+- Remote addon list: an edited Gist is picked up at once instead of after up to five minutes.
+
 ## v41
 - Remote addon list: a box can follow an online text file of addon manifest links (one per line, as many as you like), such as a secret GitHub Gist. Its address is pasted once, on the phone page in Settings > Addons. Mirror then matches the box's addons to the file each time it opens or comes back to the front, and every 6 hours while open. Settings > Addons > Check the remote list now does it on demand.
 - Addons added by hand are left alone. If the file or an addon can't be read, or the file is empty, the addons that worked stay. The word "none" as the file's only line removes them all.

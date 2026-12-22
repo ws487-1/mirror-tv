@@ -132,7 +132,9 @@ object RemoteAddons {
     private fun host(url: String) = url.toHttpUrlOrNull()?.host
 
     private fun read(url: String): String? = runCatching {
-        val rq = Request.Builder().url(url).cacheControl(CacheControl.Builder().noCache().noStore().build()).build()
+        // GitHub keeps serving the old copy of a Gist for 5 minutes after an edit; an address it hasn't seen gets the new one
+        val now = url.toHttpUrlOrNull()!!.let { if (it.host == "gist.githubusercontent.com") it.newBuilder().setQueryParameter("t", "${System.currentTimeMillis()}").build() else it }
+        val rq = Request.Builder().url(now).cacheControl(CacheControl.Builder().noCache().noStore().build()).build()
         Tmdb.http.newCall(rq).execute().use { r ->
             if (!r.isSuccessful) return null
             // a list is a few lines: never read more than 256 KB of whatever this is
