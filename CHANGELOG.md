@@ -7,6 +7,7 @@
 - The original Home is kept (Settings > Developer > Original Home). Seven OKs on About > Credits show the Developer section.
 - More like this: the art is a whole 16:9 picture on the right, with the title's logo, info, rating and story to its left, as on Library. Details grows out of that picture and shrinks back into it.
 - Explore: 20 genres (Reality is new) and 564 sub-genres, up from 19 and 142. The sub-genre column scrolls. Horror, Thriller, Romance, History and Music now have series. Moving to another genre starts at its Popular list.
+- Mirror Public: a second app built from the same code in every release, for friends and general testing. It installs beside Mirror, starts empty, greets without a name (Settings > Profile > Your name adds one), and updates only from its own channel (updates/public/).
 
 ## v39
 - Continue watching: OK goes straight to the movie or episode. It plays the stream you last used, however long ago (Settings > Playback > Resume with the last stream now defaults to Always), otherwise it follows your source settings. The source list no longer flashes up on the way.

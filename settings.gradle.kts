@@ -1,6 +1,7 @@
 pluginManagement {
     repositories {
         google()
+        // Google's copy of Central first here too: Central itself sometimes refuses with "too many requests" (429)
         maven("https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
         gradlePluginPortal()

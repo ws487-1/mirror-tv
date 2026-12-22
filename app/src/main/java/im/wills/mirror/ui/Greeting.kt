@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import im.wills.mirror.BuildConfig
 import im.wills.mirror.Sound
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
@@ -30,7 +31,7 @@ import java.time.LocalTime
 enum class GreetPhase { Hold, Reveal, Done }
 
 /**
- * Greeting on every launch: "Good evening, Will." over the blurred backdrop of the first Home title.
+ * Greeting on every launch: "Good evening, Will." ("Good evening." when no name is set) over the blurred backdrop of the first Home title.
  * Text fades in over 1s; after 1.9s it fades out, the backdrop holds for a beat, then Home's elements fade in.
  * Any key skips it.
  */
@@ -54,7 +55,7 @@ object Greeting {
     fun skip() { if (showing) out.value = true }
 
     fun text(name: String, h: Int = LocalTime.now().hour) =
-        (if (h < 5) "Good evening" else if (h < 12) "Good morning" else if (h < 18) "Good afternoon" else "Good evening") + ", " + name.ifEmpty { "Will" } + "."
+        (if (h < 5) "Good evening" else if (h < 12) "Good morning" else if (h < 18) "Good afternoon" else "Good evening") + name.ifEmpty { BuildConfig.DEFAULT_NAME }.let { if (it.isEmpty()) "." else ", $it." }
 }
 
 @Composable
