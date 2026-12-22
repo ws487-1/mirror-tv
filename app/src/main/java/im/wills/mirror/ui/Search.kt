@@ -164,12 +164,14 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     entry.quick = { shown.getOrNull(fi)?.takeIf { zone == "grid" && !it.isPerson }?.let { it ->
         QuickTarget(it, libRect(fi), art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
     } }
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone == "grid" || zone == "filters") zone = "keys" else nav.pop(); return@handler true }
         when (zone) {
             "field" -> when (k) {
                 Key.Down -> zone = "keys"
                 Key.Ok -> { editing = true; TextEntry.active = true }
+                Key.Left -> nav.side.show()
                 else -> {}
             }
             "keys" -> {
@@ -177,14 +179,14 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                 when (k) {
                     Key.Up -> if (kr == 0) zone = "field" else kr--
                     Key.Down -> if (kr < rows.size - 1) kr++ else toGrid()
-                    Key.Left -> kc = maxOf(0, c - 1)
+                    Key.Left -> if (c > 0) kc = c - 1 else nav.side.show()
                     Key.Right -> if (c < rows[kr].size - 1) kc = c + 1 else toGrid()
                     Key.Ok -> press(rows[kr][c])
                     else -> {}
                 }
             }
             "filters" -> when (k) {
-                Key.Left -> { filter = (filter - 1).coerceAtLeast(0); fi = 0 }
+                Key.Left -> if (filter > 0) { filter--; fi = 0 } else nav.side.show()
                 Key.Right -> { filter = (filter + 1).coerceAtMost(FILTERS.size - 1); fi = 0 }
                 Key.Up -> zone = "keys"
                 Key.Down, Key.Ok -> if (shown.isNotEmpty()) zone = "grid"
@@ -194,7 +196,10 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                 Key.Ok -> openResult(shown.getOrNull(fi))
                 else -> {
                     val n = libGridKey(k, fi, shown.size, onEnd = { feed.more() })
-                    if (n == null) zone = if (k == Key.Up) "filters" else "keys" else fi = n
+                    if (n != null) fi = n
+                    else if (k == Key.Up) zone = "filters"
+                    else if (nav.side.enabled) nav.side.show()
+                    else zone = "keys"
                 }
             }
         }
@@ -206,18 +211,20 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     LaunchedEffect(focused?.key, zone) { val it = focused?.takeIf { f -> !f.isPerson && zone == "grid" } ?: return@LaunchedEffect; delay(150); Images.prefetch(it) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(img(focused?.backdrop))
+        // everything but the backdrop makes room for the side menu
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
 
         // the query where Library's title is, then the keys (or, in the results, the filters and the count)
         // search-1: the keys need 13 across, so the result's info starts further right than Library's (x 760)
         Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((SEARCH_INFO_X - L_EDGE - 30f).px)) {
-            val fieldOn = zone == "field"
+            val fieldOn = here && zone == "field"
             Row(Modifier.height(90.px), verticalAlignment = Alignment.CenterVertically) {
                 if (q.isEmpty()) {
                     T(if (fieldOn) "Press OK to type or speak" else "Search", if (fieldOn) 40f else 64f, weight = 200, color = if (fieldOn) Ink80 else Ink45, maxLines = 1)
                     if (fieldOn || editing) Caret()
                 } else {
                     T(q, 64f, weight = 200, maxLines = 1, color = Color.White, letterSpacingEm = -.01f)
-                    if (zone == "keys" || fieldOn || editing) Caret()
+                    if (here && zone == "keys" || fieldOn || editing) Caret()
                 }
             }
             val results = zone == "grid" || zone == "filters"
@@ -226,7 +233,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                     rows.forEachIndexed { r, keys ->
                         Row(horizontalArrangement = Arrangement.spacedBy(if (r == 2) 22.px else 0.px)) {
                             keys.forEachIndexed { c, key ->
-                                val on = zone == "keys" && r == kr && c == minOf(kc, keys.size - 1)
+                                val on = here && zone == "keys" && r == kr && c == minOf(kc, keys.size - 1)
                                 val label = if (key == "123" && digits) "abc" else key
                                 KeyCap(label, on, if (r == 2) 0f else 46f)
                             }
@@ -237,7 +244,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                         FILTERS.forEachIndexed { n, (_, label) ->
                             if (n > 0) Spacer(Modifier.width(36.px))
                             val on = n == filter
-                            val foc = zone == "filters" && on
+                            val foc = here && zone == "filters" && on
                             val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "sf")
                             val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "sfs")
                             T(label, 28f, weight = 400, colorProducer = { c }, modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
@@ -274,7 +281,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
             if (msg != null) T(msg, 34f, weight = 300, modifier = Modifier.offset(SEARCH_INFO_X.px, (L_EDGE + 40f).px))
         }
 
-        LibGrid(shown, fi, lit = zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })
+        LibGrid(shown, fi, lit = here && zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })
+        }
     }
 }
 

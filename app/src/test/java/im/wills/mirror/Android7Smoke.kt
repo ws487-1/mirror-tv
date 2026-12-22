@@ -54,8 +54,13 @@ class Android7Smoke {
         im.wills.mirror.ui.SoftBlur.blurredBitmap(b, 7.5f)
         im.wills.mirror.ui.SoftBlur.blurredBitmap(b, 20f, 40, shadow = true)
         rule.runOnUiThread { im.wills.mirror.update.Updater.later() }
-        // Home: menu, first row, the rows opened, back
-        key(KeyEvent.KEYCODE_DPAD_DOWN); key(KeyEvent.KEYCODE_DPAD_LEFT); pause(1500)
+        // the side menu: every section shown behind it, then back to where it was opened
+        key(KeyEvent.KEYCODE_DPAD_LEFT); check(nav.side.open)
+        repeat(4) { key(KeyEvent.KEYCODE_DPAD_DOWN); pause(1000) }; key(KeyEvent.KEYCODE_BACK); pause(800); check(!nav.side.open && nav.stack.size == 1)
+        // the original Home (Settings > Developer), then the usual one
+        rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = true }; pause(1500); key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_DOWN, 2)
+        rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = false }; pause(1500)
+        // Home: first row, the rows opened, back
         key(KeyEvent.KEYCODE_DPAD_RIGHT, 2); key(KeyEvent.KEYCODE_DPAD_DOWN, 2); pause(1500)
         key(KeyEvent.KEYCODE_DPAD_UP, 3)
         // the main pages

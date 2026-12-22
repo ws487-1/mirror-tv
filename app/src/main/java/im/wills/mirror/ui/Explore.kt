@@ -68,7 +68,7 @@ private object ExploreMem {
 }
 
 private val TYPES = listOf("all" to "All", "movie" to "Movies", "tv" to "Series")
-private fun typeId(g: GenreDef, type: Int) = TYPES[type].first.let { if (it == "tv" && g.tv == null) "movie" else if (it == "all" && g.tv == null) "movie" else it }
+private fun typeId(g: GenreDef, type: Int) = TYPES[type].first.let { if (!g.hasTv) "movie" else if (g.movie == null) "tv" else it }
 
 private const val X0 = 700f
 private const val XW = 1920f - 72f - X0 // 1148
@@ -83,6 +83,8 @@ private val PAGE_STRIDE = PAGE_H + 160f
 private val ART = Rect(1336f, 72f, 512f, 288f)
 private const val LIST_TOP = 125f
 private const val STEP = 45f
+/** Words of the sub-genre column on screen at once (as many as there are genres); the rest scroll. */
+private const val SUBS_SHOWN = 20
 
 /** Home's menu rests on Explore: the list you'll land on and every genre's first artwork get ready. */
 fun explorePreload(scope: kotlinx.coroutines.CoroutineScope) {
@@ -117,6 +119,9 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     val g = Genres.all[gi]
     val picks = Genres.sorts.size + g.subs.size
     if (pick >= picks) pick = picks - 1
+    // the first sub-genre on screen: the column moves only when focus nears its top or bottom
+    var subTop by remember { mutableIntStateOf(0) }
+    subTop = when { pick < subTop + 2 -> pick - 2; pick > subTop + SUBS_SHOWN - 3 -> pick - SUBS_SHOWN + 3; else -> subTop }.coerceIn(0, maxOf(0, picks - SUBS_SHOWN))
     ExploreMem.gi = gi; ExploreMem.pick = pick; ExploreMem.type = type
     val tid = typeId(g, type)
     val feed = ExploreFeeds.of(g, pick, tid)
@@ -125,12 +130,12 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
     val items = feed.items
     val page = fi / PER
 
-    // Preloading (Will, round 16). Every genre's first list and every sub-genre of the genre you're on are fetched
+    // Preloading (Will, round 16). Every genre's first list and the sub-genres around focus are fetched
     // (small JSON), with their first title's small art decoded (a few KB each), so the background never goes black.
     // Posters are decoded only for the lists either side of focus, and for the next page of the grid, which keeps
     // memory small on 1.5 GB boxes.
     LaunchedEffect(tid) { warmLists(scope, Genres.all.map { ExploreFeeds.of(it, 0, typeId(it, type)) }) }
-    LaunchedEffect(gi, tid) { delay(120); warmLists(scope, (0 until picks).map { ExploreFeeds.of(g, it, tid) }) }
+    LaunchedEffect(gi, tid, pick / 4) { delay(120); warmLists(scope, (pick / 4 * 4 - 4..pick / 4 * 4 + 9).filter { it in 0 until picks }.map { ExploreFeeds.of(g, it, tid) }) }
     LaunchedEffect(gi, pick, tid, zone) {
         delay(90)
         val near = if (zone == "genres") listOf(gi - 1, gi + 1).mapNotNull { Genres.all.getOrNull(it) }.map { ExploreFeeds.of(it, 0, typeId(it, type)) }
@@ -152,15 +157,17 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
         QuickTarget(it, Rect(X0 + (j % COLS) * (PW + GAP), GRID_TOP + (j / COLS) * (PH + GAP), PW, PH).scaled(1.05f), art.snap(ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
     } }
 
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         when (zone) {
             "genres" -> when (k) {
                 Key.Back -> nav.pop()
-                Key.Up -> if (gi > 0) gi--
-                Key.Down -> if (gi < Genres.all.size - 1) gi++
+                Key.Up -> if (gi > 0) { gi--; pick = 0 }
+                Key.Down -> if (gi < Genres.all.size - 1) { gi++; pick = 0 }
                 // the lists behave like a grid: Right lands on the word level with this one, or the nearest
                 Key.Right -> { pick = gi.coerceAtMost(Genres.sorts.size + Genres.all[gi].subs.size - 1); zone = "subs" }
                 Key.Ok -> zone = "subs"
+                Key.Left -> nav.side.show()
                 else -> {}
             }
             "types" -> when (k) {
@@ -174,7 +181,7 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
                 Key.Back -> zone = "genres"
                 Key.Up -> if (pick > 0) pick-- else zone = "types"
                 Key.Down -> if (pick < picks - 1) pick++
-                Key.Left -> { gi = pick.coerceAtMost(Genres.all.size - 1); zone = "genres" }
+                Key.Left -> { val to = (pick - subTop).coerceAtMost(Genres.all.size - 1); if (to != gi) { gi = to; pick = 0 }; zone = "genres" }
                 Key.Right, Key.Ok -> if (items.isNotEmpty()) { fi = page * PER; zone = "grid" }
                 else -> {}
             }
@@ -201,23 +208,35 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
         var lastBg by remember { mutableStateOf<String?>(null) }
         item?.backdrop?.let { lastBg = it }
         BlurBackdrop(img(item?.backdrop ?: lastBg), heavyShade = true)
+        // everything but the backdrop makes room for the side menu
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
 
         // Genres
         T("Genres", 40f, weight = 300, modifier = Modifier.offset(72.px, 60.px))
         Genres.all.forEachIndexed { i, gg ->
-            ListWord(gg.name, on = i == gi, focused = zone == "genres" && i == gi, w = 240f, modifier = Modifier.offset(72.px, (LIST_TOP + i * STEP).px))
+            ListWord(gg.name, on = i == gi, focused = here && zone == "genres" && i == gi, w = 240f, modifier = Modifier.offset(72.px, (LIST_TOP + i * STEP).px))
         }
         // All / Movies / Series: the same look as the lists (outline when focused, a gentle background when chosen)
         Row(Modifier.offset(374.px, 58.px), horizontalArrangement = Arrangement.spacedBy(6.px)) {
             TYPES.forEachIndexed { n, (_, label) ->
-                ListWord(label, on = n == type, focused = zone == "types" && n == type, w = 0f, size = 24f)
+                ListWord(label, on = n == type, focused = here && zone == "types" && n == type, w = 0f, size = 24f)
             }
         }
         // sorts and sub-genres, level with the genres
         val names = Genres.sorts + g.subs.map { it.name }
-        names.forEachIndexed { i, s ->
-            ListWord(s, on = i == pick, focused = zone == "subs" && i == pick, w = 254f, modifier = Modifier.offset(374.px, (LIST_TOP + i * STEP).px))
+        val top by animateFloatAsState(subTop.toFloat(), tween(160, easing = RailGlide), label = "subs")
+        for (i in (subTop - 4)..(subTop + SUBS_SHOWN + 3)) {
+            val s = names.getOrNull(i) ?: continue
+            key(g.name, i) {
+                ListWord(s, on = i == pick, focused = here && zone == "subs" && i == pick, w = 254f, modifier = Modifier.offset(374.px, LIST_TOP.px).graphicsLayer {
+                    val at = i - top // its place in the column: whole words only, fading as they pass the ends
+                    translationY = (at * STEP).spx
+                    alpha = minOf(1f + at, SUBS_SHOWN - at).coerceIn(0f, 1f)
+                })
+            }
         }
+        val moreSubs by animateFloatAsState(if (subTop + SUBS_SHOWN < names.size) 1f else 0f, tween(200, easing = CssEase), label = "subsdn")
+        NavChevron(ChevronDir.Down, Modifier.offset((374f + 127f - CHEVRON_BOX / 2).px, (LIST_TOP + SUBS_SHOWN * STEP - 2f).px).graphicsLayer { alpha = moreSubs })
 
         // the focused title, with a quick fade as it changes
         ArtCard(item ?: items.firstOrNull() ?: return@Box, ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, showLogo = false, res = "w780")
@@ -239,7 +258,7 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
                             val it = items.getOrNull(n) ?: break
                             key(it.key) {
                                 Box(Modifier.offset(((j % COLS) * (PW + GAP)).px, (pg * PAGE_STRIDE + (j / COLS) * (PH + GAP)).px)) {
-                                    Poster(it, PW, PH, lit = zone == "grid" && n == fi, near = abs(pg - page) <= 1, litScale = 1.05f)
+                                    Poster(it, PW, PH, lit = here && zone == "grid" && n == fi, near = abs(pg - page) <= 1, litScale = 1.05f)
                                 }
                             }
                         }
@@ -250,6 +269,7 @@ fun ExploreScreen(nav: Nav, entry: Entry) {
             val more = (page + 1) * PER < items.size || !feed.done
             val a by animateFloatAsState(if (more) 1f else 0f, tween(200, easing = CssEase), label = "exdn")
             NavChevron(ChevronDir.Down, Modifier.offset((X0 + XW / 2 - CHEVRON_BOX / 2).px, (GRID_TOP + PAGE_H + 26f).px).graphicsLayer { alpha = a })
+        }
         }
     }
 }

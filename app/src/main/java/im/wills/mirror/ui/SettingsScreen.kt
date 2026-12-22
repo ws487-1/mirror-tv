@@ -109,6 +109,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var cacheMb by remember { mutableIntStateOf(-1) }
     var menu by remember { mutableStateOf<Menu?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var devTaps by remember { mutableIntStateOf(0) }
     var crashLines by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
@@ -137,15 +138,15 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     fun mark(id: String, text: String) { done = "$id|$text" }
     fun doneFor(id: String) = done.takeIf { it.startsWith("$id|") }?.substringAfter("|")
 
-    val sections: List<Pair<String, List<SRow>>> = listOf(
-        "Appearance" to listOf(
+    val sections: List<Pair<String, List<SRow>>> = listOfNotNull(
+        "Appearance" to listOfNotNull(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
             choice("saverAfter", "Screensaver", "Artwork drifting full screen after this long without a key (not while playing).", Settings.saverAfter, listOf(0 to "Off", 2 to "After 2 min", 5 to "After 5 min", 10 to "After 10 min", 15 to "After 15 min", 30 to "After 30 min")),
             choice("saverEvery", "Screensaver pictures change every", "", Settings.saverEvery, listOf(8 to "8 s", 12 to "12 s", 20 to "20 s", 30 to "30 s", 60 to "1 min")),
             choice("saverArt", "Screensaver artwork", "", Settings.saverArt, listOf("trending" to "Trending", "library" to "My Library")),
             choice("saverClock", "Clock on the screensaver", "", Settings.saverClock, ON_OFF),
             choice("saverTitle", "Titles on the screensaver", "", Settings.saverTitle, ON_OFF),
-            choice("clock24", "Clock", "On Home and in the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
+            choice("clock24", "Clock", if (Settings.originalHome.value) "On Home and in the player." else "In the side menu and the player.", Settings.clock24, listOf(true to "24-hour", false to "12-hour")),
             run {
                 val on = listOfNotNull("Home".takeIf { Settings.logosHome.value }, "Explore".takeIf { Settings.logosExplore.value }, "Details".takeIf { Settings.logosDetails.value }, "Search".takeIf { Settings.logosSearch.value })
                 val m = Menu("Title logos", listOf(
@@ -157,7 +158,8 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 SRow("logos", "Title logos", "Choose where logos show over artwork. Details without a logo shows the title as text.",
                     if (on.isEmpty()) "Off" else if (on.size == 4) "Everywhere" else on.joinToString(", "), menu = m)
             },
-            choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
+            // only the original Home has a slideshow: on this one the art is always the poster you're on
+            if (!Settings.originalHome.value) null else choice("shuffle", "Home artwork changes every", "How long each title stays on Home before the next. Off keeps the first one.", Settings.shuffle, SHUFFLE),
             choice("epDetails", "Episode details", "Air date and synopsis beside the episode stills.", Settings.epDetails, ON_OFF),
         ),
         "Ratings" to listOf(
@@ -239,7 +241,14 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
-                "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL)."),
+                "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL).", ok = {
+                // seven OKs show the Developer section
+                if (++devTaps >= 7) { devTaps = 0; Settings.devMode.value = true }
+            }),
+        ),
+        if (!Settings.devMode.value) null else "Developer" to listOf(
+            choice("originalHome", "Original Home", "The Home Mirror had before the side menu, with the clock and menu beside the art. The side menu is off on every page while this is on.", Settings.originalHome, ON_OFF),
+            choice("devMode", "Developer settings", "Hides this section. Press OK seven times on About > Credits to bring it back.", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) { sec = 0; inRows = false } },
         ),
     )
     val rows = sections[sec.coerceIn(0, sections.size - 1)].second
@@ -254,6 +263,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         }
     }
 
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         if (editing) {
             when (k) {
@@ -308,6 +318,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 Key.Up -> { sec = (sec - 1).coerceAtLeast(0); i = 0 }
                 Key.Down -> { sec = (sec + 1).coerceAtMost(sections.size - 1); i = 0 }
                 Key.Right, Key.Ok -> inRows = true
+                Key.Left -> nav.side.show()
                 Key.Back -> nav.pop()
                 else -> {}
             }
@@ -329,13 +340,15 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // the same blurred artwork as Explore and Search (Home's first title), instead of plain black
         BlurBackdrop(img(Tmdb.peekHome()?.firstOrNull()?.backdrop))
+        // everything but the backdrop makes room for the side menu
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
         // left: title and sections
         Column(Modifier.offset(96.px, 72.px).width(420.px)) {
             T("Settings", 64f, weight = 200, lineHeight = 1.2f, letterSpacingEm = -.01f)
             Column(Modifier.padding(top = 56.px)) {
                 sections.forEachIndexed { n, (name, _) ->
                     val on = n == sec
-                    val foc = on && !inRows
+                    val foc = here && on && !inRows
                     val c by animateColorAsState(if (foc) Color.White else if (on) Ink80 else Ink60, tween(220, easing = CssEase), label = "sc")
                     val sc by animateFloatAsState(if (foc) 1.06f else 1f, tween(250, easing = Ease), label = "ss")
                     Row(Modifier.height(72.px), verticalAlignment = Alignment.CenterVertically) {
@@ -348,7 +361,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         // right: the section's settings. A quick fade between sections; the list scrolls to keep the focused row
         // (and its open drop-down) on screen.
         val secNow = sec.coerceIn(0, sections.size - 1)
-        androidx.compose.animation.Crossfade(secNow, Modifier.offset(640.px, 0.px).size(1184.px, 1080.px), tween(180, easing = CssEase), label = "sec") { sn ->
+        androidx.compose.animation.Crossfade(secNow, Modifier.offset(640.px, 0.px).size(1184.px, 1080.px).sideFade(nav), tween(180, easing = CssEase), label = "sec") { sn ->
             val srows = sections.getOrNull(sn)?.second ?: emptyList()
             val scroll = androidx.compose.foundation.rememberScrollState()
             val tops = remember(sn) { HashMap<Int, Pair<Int, Int>>() }
@@ -382,6 +395,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     }
                 }
             }
+        }
         }
         if (editing) NameEditor(draft, nk)
         confirm?.let { ConfirmDialog(it, ci) }

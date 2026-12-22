@@ -76,7 +76,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         if (k == Key.Back) { nav.pop(); return@handler true }
         if (p == null) { if (k == Key.Ok && error) load(); return@handler true }
         when (k) {
-            Key.Left -> col = maxOf(0, c - 1)
+            Key.Left -> if (c > 0) col = c - 1 else nav.side.show()
             Key.Right -> col = minOf(items.size - 1, c + 1)
             Key.Ok -> items.getOrNull(c)?.let { nav.open(it, snapOf(it), card = false) }
             else -> {}
@@ -94,6 +94,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
             return@Box
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA.value }) { BlurBackdrop(img(person.backdrop)) }
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
         Row(Modifier.offset(96.px, 84.px)) {
             Box(Modifier.size(440.px, 620.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
                 // the photo the cast list showed, so the morph lands on the very same picture
@@ -114,10 +115,11 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
                 count = items.size, step = P_STEP, focus = c, per = 9, width = 1728f, height = 258f, pad = 22f,
                 modifier = Modifier.offset((96 - 22).px, (760 - 22).px).graphicsLayer { alpha = pageA.value },
             ) { i ->
-                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
+                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = !nav.side.open && i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
             }
             PageArrow(48f, 760f + 129f, left = true, on = c >= 9)
             PageArrow(1872f, 760f + 129f, left = false, on = (c / 9 + 1) * 9 < items.size)
+        }
         }
     }
 }

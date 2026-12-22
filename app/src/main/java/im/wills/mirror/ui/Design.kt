@@ -39,6 +39,8 @@ object Canvas {
     /** Where the canvas starts on screen, in screen pixels (letterbox offset). */
     var originX = 0f
     var originY = 0f
+    /** How far pages have stepped back for the side menu right now (1 = not at all; see sidePage). */
+    var sideK = 1f
 }
 
 val Number.px: Dp get() = (toFloat() * Canvas.scale).dp

@@ -100,10 +100,11 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
     entry.cardSnap = { snap() }
     entry.quick = { item?.takeIf { zone == "grid" }?.let { QuickTarget(it, libRect(fi), snap()) } }
 
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone != "grid" && items.isNotEmpty()) zone = "grid" else nav.pop(); return@handler true }
         if (zone == "tabs") when (k) {
-            Key.Left -> { tab = (tab - 1).coerceAtLeast(0); fiState = 0 }
+            Key.Left -> if (tab > 0) { tab--; fiState = 0 } else nav.side.show()
             Key.Right -> { tab = (tab + 1).coerceAtMost(EXPLORE_TABS.size - 1); fiState = 0 }
             Key.Down, Key.Ok -> if (items.isNotEmpty()) zone = "grid"
             else -> {}
@@ -112,7 +113,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
             val r = inPage / L_COLS
             val c = inPage % L_COLS
             when (k) {
-                Key.Left -> if (c > 0) fiState = fi - 1 else if (page > 0) fiState = (fi - L_PER + L_COLS - 1).coerceAtMost(items.size - 1)
+                Key.Left -> if (c > 0) fiState = fi - 1 else if (page > 0) fiState = (fi - L_PER + L_COLS - 1).coerceAtMost(items.size - 1) else nav.side.show()
                 Key.Right -> if (c < L_COLS - 1 && fi + 1 < items.size) fiState = fi + 1
                     else if ((page + 1) * L_PER < items.size) fiState = minOf(items.size - 1, (page + 1) * L_PER + r * L_COLS)
                 Key.Up -> if (r > 0) fiState = fi - L_COLS else zone = "tabs"
@@ -126,6 +127,8 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(img(item?.backdrop))
+        // everything but the backdrop makes room for the side menu
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
 
         // title and tabs
         Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px)) {
@@ -134,7 +137,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
                 EXPLORE_TABS.forEachIndexed { n, (_, label) ->
                     if (n > 0) Spacer(Modifier.width(40.px))
                     val on = n == tab
-                    val foc = zone == "tabs" && on
+                    val foc = here && zone == "tabs" && on
                     val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "lt")
                     val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "lts")
                     Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
@@ -192,7 +195,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
                         val it = items.getOrNull(n) ?: break
                         val x = pg * L_PAGE_W + (j % L_COLS) * (L_W + L_GAP)
                         val y = (j / L_COLS) * (L_H + L_GAP)
-                        key(it.key) { Box(Modifier.offset(x.px, y.px)) { Poster(it, L_W, L_H, lit = n == fi && zone == "grid", near = abs(pg - page) <= 1, litScale = 1.05f) } }
+                        key(it.key) { Box(Modifier.offset(x.px, y.px)) { Poster(it, L_W, L_H, lit = here && n == fi && zone == "grid", near = abs(pg - page) <= 1, litScale = 1.05f) } }
                     }
                 }
             }
@@ -200,5 +203,6 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         val midY = L_TOP + L_H + L_GAP / 2
         PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
         PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * L_PER < items.size)
+        }
     }
 }

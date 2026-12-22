@@ -151,11 +151,13 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     // the bar above the list: All, each addon, Refresh
     val bar = if (real) listOf<String?>(null) + Addons.list.map { it.name } + listOf(REFRESH) else emptyList()
 
+    val listed = !(last != null || auto && !autoFailed) // the list is on screen, not a stream about to start
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
         if (onBar) {
             when (k) {
-                Key.Left -> barI = (barI - 1).coerceAtLeast(0)
+                Key.Left -> if (barI > 0) barI-- else if (listed) nav.side.show()
                 Key.Right -> barI = (barI + 1).coerceAtMost(bar.size - 1)
                 Key.Down -> if (count > 0) onBar = false
                 Key.Ok -> when (val b = bar.getOrNull(barI)) {
@@ -169,6 +171,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         when (k) {
             Key.Up -> if (i == 0 && real) { onBar = true; barI = bar.indexOf(filter).coerceAtLeast(0) } else i = (i - 1).coerceAtLeast(0)
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, count - 1))
+            Key.Left -> if (listed) nav.side.show()
             Key.Ok -> if (!real) {
                 nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })))
             } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s -> play(s, shown.drop(i + 1).filter { it.playable }) }
@@ -184,6 +187,8 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         BlurBackdrop(args.backdrop, heavyShade = true)
+        // everything but the backdrop makes room for the side menu
+        Box(Modifier.fillMaxSize().sidePage(nav)) {
         // left: logo (or title), the episode still, then the episode line
         Box(Modifier.offset(96.px, 0.px).size(560.px, 1080.px)) {
             val logo = rememberLogo(args.logo)
@@ -222,7 +227,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             bar.forEachIndexed { n, b ->
                 if (n > 0) Spacer(Modifier.width(34.px))
                 val sel = b == filter && b != REFRESH
-                val foc = onBar && n == barI
+                val foc = here && onBar && n == barI
                 val c by animateColorAsState(if (foc) Color.White else if (sel) Ink80 else Ink45, tween(200, easing = CssEase), label = "fb")
                 val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "fs")
                 Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
@@ -239,11 +244,12 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = ty.spx }, verticalArrangement = Arrangement.spacedBy(ROW_GAP.px)) {
                 if (real) shown.forEachIndexed { n, s ->
                     key(s.addon, s.name, s.title, s.url, s.infoHash) {
-                        if (n in (first - 3)..(first + VISIBLE + 3)) Cascade(n - first) { StreamRow(s, n == i && !onBar) } else Box(Modifier.height(ROW_H.px))
+                        if (n in (first - 3)..(first + VISIBLE + 3)) Cascade(n - first) { StreamRow(s, here && n == i && !onBar) } else Box(Modifier.height(ROW_H.px))
                     }
                 }
-                else PLACEHOLDER.forEachIndexed { n, s -> SourceRow("Source ${n + 1}", "${s.q} · ${s.v} · ${s.size}", s.a, n == i, true) }
+                else PLACEHOLDER.forEachIndexed { n, s -> SourceRow("Source ${n + 1}", "${s.q} · ${s.v} · ${s.size}", s.a, here && n == i, true) }
             }
+        }
         }
     }
 }
@@ -312,6 +318,7 @@ fun AddonsScreen(nav: Nav, entry: Entry) {
     nav.handler(entry.uid) { k ->
         when (k) {
             Key.Back -> nav.pop()
+            Key.Left -> nav.side.show()
             Key.Up -> i = (i - 1).coerceAtLeast(0)
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, Addons.list.size - 1))
             else -> {}
@@ -319,7 +326,7 @@ fun AddonsScreen(nav: Nav, entry: Entry) {
         true
     }
     val qr = remember(address) { address?.let { qrBitmap(it, 360) } }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).sidePage(nav)) {
         Column(Modifier.offset(96.px, 140.px).width(900.px)) {
             T("Settings", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
             T("Addons", 56f, weight = 700, modifier = Modifier.padding(top = 12.px, bottom = 30.px))

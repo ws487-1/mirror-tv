@@ -1,5 +1,13 @@
 # Changelog
 
+## v40
+- Side menu on every page (mockup Edge rail "Always open", with Will's changes): the time and date at the top, the five buttons centred down the left. Left opens it once there's nothing further left; on Home, Back opens it too, and Back again leaves Mirror. It slides and fades in while the page steps back to the right as a whole, so nothing is covered or cut off. A held Left stops at the first poster instead of opening it. Not in the player or full-screen trailers.
+- Resting on a menu button fades its page in behind the menu. Right or OK enters it; Back puts everything back as it was. On a title's page, OK on the untouched button goes to that section's own page.
+- Home: the art runs the full width, focus starts on the first poster, and the clock and menu that sat beside the art are gone. A trailer waits for your first key press, so none starts by itself when Mirror opens. "Home artwork changes every" only shows with the original Home.
+- The original Home is kept (Settings > Developer > Original Home). Seven OKs on About > Credits show the Developer section.
+- More like this: the art is a whole 16:9 picture on the right, with the title's logo, info, rating and story to its left, as on Library. Details grows out of that picture and shrinks back into it.
+- Explore: 20 genres (Reality is new) and 564 sub-genres, up from 19 and 142. The sub-genre column scrolls. Horror, Thriller, Romance, History and Music now have series. Moving to another genre starts at its Popular list.
+
 ## v39
 - Continue watching: OK goes straight to the movie or episode. It plays the stream you last used, however long ago (Settings > Playback > Resume with the last stream now defaults to Always), otherwise it follows your source settings. The source list no longer flashes up on the way.
 - Hold OK on any poster for quick actions: View Details, Episodes (series; Back returns to the poster), Add to / Remove from Library, Play Trailer, Mark as Watched / Unwatched. Works on Home, Explore, Library, Search, a person's page and More like this. Continue watching also gets Choose a Source and Remove from Continue Watching. A series is marked as a whole, up to its newest aired episode, and says "Watched" on its Details page.

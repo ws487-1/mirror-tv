@@ -3,6 +3,7 @@ package im.wills.mirror
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import kotlinx.coroutines.launch
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,5 +83,33 @@ class ExploreShot {
         shot("explore-6-page2")
         key(im.wills.mirror.ui.Key.Back); key(im.wills.mirror.ui.Key.Up, 5); pause(2000)
         shot("explore-7-types")
+    }
+
+    /** v40's longer list: the sub-genre column scrolls, and every genre and type finds something. */
+    @Test fun longList() {
+        rule.mainClock.autoAdvance = false
+        pause(7000); im.wills.mirror.ui.Greeting.skip(); pause(1500)
+        rule.runOnUiThread { nav().push(im.wills.mirror.ui.Screen.Browse("explore")) }; pause(6000)
+        shot("long-1")
+        key(im.wills.mirror.ui.Key.Right); key(im.wills.mirror.ui.Key.Down, 22); pause(4000); shot("long-2-scrolled")
+        key(im.wills.mirror.ui.Key.Down, 14); pause(3000); shot("long-3-end")
+        key(im.wills.mirror.ui.Key.Left); pause(3000); shot("long-4-back-to-genres")
+    }
+
+    @Test fun everyList() {
+        val G = im.wills.mirror.data.Genres
+        val empty = java.util.Collections.synchronizedList(ArrayList<String>())
+        kotlinx.coroutines.runBlocking {
+            val gate = kotlinx.coroutines.sync.Semaphore(8)
+            for (g in G.all) for (pick in 0 until G.sorts.size + g.subs.size) for (t in listOf("all", "tv")) if (t == "all" || g.tvKeyword != null) launch(kotlinx.coroutines.Dispatchers.IO) {
+                gate.acquire()
+                try {
+                    var r = runCatching { im.wills.mirror.data.Tmdb.explorePage(G.defs(g, pick, t), 1) }
+                    if (r.isFailure) { kotlinx.coroutines.delay(1500); r = runCatching { im.wills.mirror.data.Tmdb.explorePage(G.defs(g, pick, t), 1) } }
+                    if ((r.getOrNull()?.items?.size ?: -1) < 6) empty += "${g.name} / ${G.pickName(g, pick)} / $t: ${r.getOrNull()?.items?.size ?: r.exceptionOrNull()}"
+                } finally { gate.release() }
+            }
+        }
+        println("GENRES ${G.all.size} genres, ${G.all.sumOf { it.subs.size }} sub-genres; short lists: ${empty.size}"); empty.sorted().forEach { println("GENRES $it") }
     }
 }

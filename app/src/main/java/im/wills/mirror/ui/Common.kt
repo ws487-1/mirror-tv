@@ -94,10 +94,12 @@ private val ampmFmt = DateTimeFormatter.ofPattern("a", Locale.UK)
 /** The time as Settings > Clock says: "21:40", or "9:40 pm". */
 fun clockText(t: java.time.temporal.TemporalAccessor): String =
     if (im.wills.mirror.data.Settings.clock24.value) timeFmt24.format(t) else timeFmt12.format(t) + " " + ampmFmt.format(t).lowercase()
+private val dateFmtShort = DateTimeFormatter.ofPattern("EEE d MMMM", Locale.UK)
 private val dateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.UK)
 
 @Composable
 fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.compose.ui.graphics.Shadow? = null, dateAlpha: () -> Float = { 1f },
+          dateSize: Float = 24f, shortDate: Boolean = false,
           /** The time's own width (px), without the date. */
           onTimeWidth: (Int) -> Unit = {}) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
@@ -113,7 +115,7 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.co
             T(now.format(timeFmt12), size, weight = 300, lineHeight = 1f, letterSpacingEm = -.02f, shadow = shadow)
             T(now.format(ampmFmt).lowercase(), size * .28f, weight = 400, color = Ink60, shadow = shadow, modifier = Modifier.padding(start = (size * .08f).px, bottom = (size * .1f).px))
         }
-        T(now.format(dateFmt), 24f, color = if (shadow != null) Ink80 else Ink60, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px).graphicsLayer { alpha = dateAlpha() })
+        T(now.format(if (shortDate) dateFmtShort else dateFmt), dateSize, color = if (shadow != null) Ink80 else Ink60, shadow = shadow, modifier = Modifier.offset(y = (-.062f * size).px).padding(top = 2.px).graphicsLayer { alpha = dateAlpha() })
     }
 }
 

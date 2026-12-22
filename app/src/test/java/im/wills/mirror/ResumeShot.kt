@@ -12,7 +12,7 @@ class ResumeShot : ShotBase() {
         rule.mainClock.autoAdvance = false
         pause(2500); seed(); pause(8000)
         ui { im.wills.mirror.update.Updater.later(); im.wills.mirror.data.Settings.trailerHome.value = -1 }
-        left(); pause(1000); ok(); pause(2500)
+        ok(); pause(2500)
         check(nav.top.screen is Screen.Sources) { "${nav.top.screen}" }; shot("r01-sources")
         back(); pause(1500); check(nav.top.screen is Screen.Home); shot("r02-back")
         // the title under focus has a stream from last time (from two months ago would do: the default is Always)

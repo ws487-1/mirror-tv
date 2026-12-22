@@ -99,7 +99,7 @@ class TourShots {
         pause(9000)
         shot("01-home")
         // Home rail: posters, then the Home extension below
-        left(); pause(2500); shot("02-home-poster-focused")
+        shot("02-home-poster-focused")
         right(3); pause(2500); shot("03-home-poster-focused-2")
         down(); pause(7000); shot("04-home-extension")
         down(2); pause(4000); shot("05-home-extension-rows")

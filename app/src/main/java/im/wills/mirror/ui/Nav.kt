@@ -39,7 +39,7 @@ fun Modifier.trackRect(onRect: (Rect) -> Unit) = onGloballyPositioned { c ->
     val a = c.localToRoot(Offset.Zero)
     val b = c.localToRoot(Offset(c.size.width.toFloat(), c.size.height.toFloat()))
     val k = Canvas.pxPerUnit
-    onRect(Rect((a.x - Canvas.originX) / k, (a.y - Canvas.originY) / k, (b.x - a.x) / k, (b.y - a.y) / k))
+    onRect(Rect((a.x - Canvas.originX) / k, (a.y - Canvas.originY) / k, (b.x - a.x) / k, (b.y - a.y) / k).withoutSide())
 }
 
 /**
@@ -111,14 +111,16 @@ sealed class Screen {
 
 class Hero(val url: String, val bmp: ImageBitmap, val rect: Rect, val card: Boolean, val from: CardSnap? = null)
 
-class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val hero: Hero? = null) {
+class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val hero: Hero? = null,
+            /** Built behind the side menu, which does the fading. */
+            still: Boolean = false) {
     var phase by mutableStateOf(phase)
     /** Details: its own backdrop is on screen (the fly can go). */
     var bgReady by mutableStateOf(false)
     /** Fading out over the screen below (Back from screens other than Details, or a replace). */
     var leaving by mutableStateOf(false)
     /** Fades in over the screen below. */
-    val fadeIn = screen !is Screen.Home && !(screen is Screen.Details && hero != null)
+    val fadeIn = !still && screen !is Screen.Home && !(screen is Screen.Details && hero != null)
     /** The card this screen would expand from / shrink back into, measured on demand. */
     var cardSnap: (() -> CardSnap?)? = null
     /** The poster under focus, for the pop-up a held OK opens; null when focus isn't on one. */
@@ -164,6 +166,22 @@ class Nav(private val scope: CoroutineScope) {
     internal fun showMenu(m: QuickMenu) { menuJob = null; if (fly == null && !busy) menu = m }
     internal fun closeMenu(m: QuickMenu? = menu) { if (menu === m) menu = null }
 
+    /** The menu on the left edge, on every page. */
+    val side = SideMenu(this, scope)
+    /** The key being handled is an arrow held down: it scrolls, but never opens the menu. */
+    var held = false
+    /** Nothing is moving between pages. */
+    internal val still get() = fly == null && !busy && !homing && morph == null && menu == null && !top.leaving && top.phase == Phase.Open
+    internal fun newEntry(s: Screen) = Entry(++uid, s, still = true)
+    /** The menu's choice: [e] straight on top of Home (or Home itself). Returns the pages dropped, for [forget]. */
+    internal fun goTo(e: Entry): List<Entry> {
+        val drop = stack.filterIndexed { i, x -> i > 0 && x !== e }
+        if (e !in stack) stack += e
+        stack.removeAll(drop)
+        return drop
+    }
+    internal fun forget(e: Entry) { handlers.remove(e.uid) }
+
     private val handlers = HashMap<Int, (Key) -> Boolean>()
     fun handler(uid: Int, h: (Key) -> Boolean) { handlers[uid] = h }
 
@@ -180,6 +198,7 @@ class Nav(private val scope: CoroutineScope) {
 
     /** Returns false when the key was not used (Back on Home's menu: leave the app). */
     fun key(k: Key): Boolean {
+        if (side.open) return side.key(k)
         val t = top
         if (fly != null || busy || t.phase != Phase.Open) return true
         // A leaving screen hands input to the screen below once it starts leaving.
@@ -241,7 +260,7 @@ class Nav(private val scope: CoroutineScope) {
         scope.launch {
             try {
                 curtain.animateTo(1f, androidx.compose.animation.core.tween(220, easing = CssEase))
-                morph = null; fly = null; busy = false
+                morph = null; fly = null; busy = false; side.reset()
                 val drop = stack.subList(1, stack.size).toList()
                 stack.removeAll(drop)
                 drop.forEach { handlers.remove(it.uid) }

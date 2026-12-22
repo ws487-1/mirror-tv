@@ -44,6 +44,12 @@ import im.wills.mirror.data.Item
 @Composable
 fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boolean = false, infoX: Float = L_INFO_X) {
     ArtCard(item, L_ART, entryArt, hideLogo = hideLogo, radius = 6f, showLogo = false, res = "w780")
+    FocusInfo(item, logos, infoX, L_EDGE, L_ART.x - L_GAP - infoX)
+}
+
+/** The focused title beside its art: logo or name, info line and rating chips, story. [text]: the story's size, [lines] its most lines. */
+@Composable
+fun FocusInfo(item: Item, logos: Boolean, x: Float, y: Float, w: Float, logoW: Float = 520f, logoH: Float = L_LOGO_H, text: Float = 22f, lines: Int = 4, logoAt: Alignment = Alignment.BottomStart) {
     var info by remember(item.key) { mutableStateOf(Tmdb.peekInfo(item)) }
     LaunchedEffect(item.key) {
         if (!item.isPerson && info == null) info = runCatching { Tmdb.info(item) }.getOrNull()
@@ -56,18 +62,17 @@ fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boole
     LaunchedEffect(item.key, logos) {
         if (logos && !logoDone) { logoPath = runCatching { Tmdb.logo(item.type, item.id) }.getOrNull(); logoDone = true }
     }
-    val colW = L_ART.x - L_GAP - infoX
-    Column(Modifier.offset(infoX.px, L_EDGE.px).width(colW.px)) {
-        Box(Modifier.height(L_LOGO_H.px).width(colW.px), contentAlignment = Alignment.BottomStart) {
+    Column(Modifier.offset(x.px, y.px).width(w.px)) {
+        Box(Modifier.height(logoH.px).width(w.px), contentAlignment = logoAt) {
             val lp = logoPath
-            if (logos && lp != null) LateLogo(img(lp), show = true, instant = true, maxW = 520f, maxH = L_LOGO_H, shadowAlpha = 0f)
-            else if (!logos || logoDone) T(item.title, 40f, weight = 400, color = Color.White, lineHeight = 1f, maxLines = 2, ellipsis = true)
+            if (logos && lp != null) LateLogo(img(lp), show = true, instant = true, maxW = logoW, maxH = logoH, shadowAlpha = 0f)
+            else if (!logos || logoDone) T(item.title, text * 20 / 11, weight = 400, color = Color.White, lineHeight = 1f, maxLines = 2, ellipsis = true)
         }
         Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
-            T(parts.joinToString(" · "), 22f, weight = 400, color = Ink80)
+            T(parts.joinToString(" · "), text, weight = 400, color = Ink80)
             info?.ratings?.let { RatingChips(it, 17f, lead = 16f) }
         }
-        if (item.overview.isNotBlank()) T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 10.px))
+        if (item.overview.isNotBlank()) T(item.overview, text, color = Ink80, lineHeight = 1.5f, maxLines = lines, ellipsis = true, modifier = Modifier.padding(top = 10.px))
     }
 }
 

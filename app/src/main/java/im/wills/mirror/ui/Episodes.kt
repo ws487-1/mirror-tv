@@ -212,7 +212,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             Key.Left, Key.Right -> {
                 val dir = if (k == Key.Left) -1 else 1
                 val n = (si + dir).coerceIn(0, maxOf(0, dd.seasons.size - 1))
-                if (n != si) {
+                if (n == si) { if (dir < 0) nav.side.show() } else {
                     // the season changes at once on every press (holding the key flicks straight through); only a short
                     // slide-in plays, restarted by the next press instead of queued behind it
                     wantN = ep?.n ?: wantN ?: 1
@@ -271,7 +271,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)))
 
         // side: logo (or title) and season count
-        Box(Modifier.offset(96.px, 0.px).size(560.px, 1080.px).zIndex(7f)) {
+        Box(Modifier.fillMaxSize().zIndex(7f).sidePage(nav)) { Box(Modifier.offset(96.px, 0.px).size(560.px, 1080.px)) {
             EpLogo(dd, x.title)
             if (dd != null) T(dd.seasonCount.toString() + if (dd.seasonCount == 1) " season" else " seasons", 24f, weight = 400, color = Color.White.copy(.55f),
                 modifier = Modifier.offset(0.px, 252.px).graphicsLayer { alpha = rest() })
@@ -288,10 +288,10 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                     }
                 }
             }
-        }
+        } }
 
         // the list
-        Box(Modifier.fillMaxSize().zIndex(2f)) {
+        Box(Modifier.fillMaxSize().zIndex(2f).sidePage(nav)) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx }) {
                 // Only the rows near focus exist: a season can have well over a thousand episodes (Doraemon), and
                 // composing every row froze the app until Android closed it.
@@ -325,8 +325,8 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
             meas.let { for (n in 0 until si) off += (widths[n] ?: 130f) + 40f }
             val sx by animateFloatAsState(-off, tween(200, easing = RailGlide), label = "ssx")
             val clipL = 420f // the row is clipped here (right of the logo) with a soft fade into it
-            Box(
-                Modifier.offset(clipL.px, 80.px).size((1920f - clipL).px, 56.px).zIndex(6f)
+            Box(Modifier.fillMaxSize().zIndex(6f).sidePage(nav)) { Box(
+                Modifier.offset(clipL.px, 80.px).size((1920f - clipL).px, 56.px)
                     .graphicsLayer { alpha = rest(); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen; clip = true }
                     .drawWithContent {
                         drawContent()
@@ -343,7 +343,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                             modifier = Modifier.onSizeChanged { val w = it.width / Canvas.pxPerUnit; if (widths[i] != w) { widths[i] = w; meas++ } })
                     }
                 }
-            }
+            } }
         }
     }
 }

@@ -42,7 +42,9 @@ fun MirrorRoot(nav: Nav) {
             val topE = stack[top]
             // Details is opaque once open: skip drawing what is underneath.
             val covered = topE.screen is Screen.Details && topE.phase == Phase.Open && nav.fly == null
-            stack.forEachIndexed { i, e ->
+            val side = nav.side
+            // the pages the side menu shows behind it join the stack's own; choosing one moves it over without rebuilding it
+            (stack + side.extra.filter { it !in stack }).forEachIndexed { i, e ->
                 key(e.uid) {
                     // A screen stays alive (keeps its focus) but is only drawn when on top or directly underneath.
                     val visible = i >= top - 1 && !(covered && i < top)
@@ -51,9 +53,9 @@ fun MirrorRoot(nav: Nav) {
                     LaunchedEffect(Unit) { if (fadeIn) enter.animateTo(1f, tween(450, easing = Ease)) }
                     val leave = remember { Animatable(1f) }
                     LaunchedEffect(e.leaving) { if (e.leaving) leave.animateTo(0f, tween(280, easing = CssEase)) }
-                    Box(Modifier.fillMaxSize().zIndex(10f + i * 10).graphicsLayer { alpha = if (visible) enter.value * leave.value else 0f }) {
+                    Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) enter.value * leave.value else 0f }) {
                         when (val s = e.screen) {
-                            Screen.Home -> HomeScreen(nav, e)
+                            Screen.Home -> if (im.wills.mirror.data.Settings.originalHome.value) OriginalHome(nav, e) else HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
                             Screen.Settings -> SettingsScreen(nav, e)
                             is Screen.Browse -> if (s.section == "saved") LibraryScreen(nav, e) else ExploreScreen(nav, e)
@@ -70,6 +72,7 @@ fun MirrorRoot(nav: Nav) {
             }
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }
+            Box(Modifier.fillMaxSize().zIndex(2500f)) { SideMenuLayer(nav) }
             Box(Modifier.fillMaxSize().zIndex(3000f)) { QuickMenuLayer(nav) }
             if (nav.curtain.value > 0f) Box(Modifier.fillMaxSize().zIndex(4000f).graphicsLayer { alpha = nav.curtain.value }.background(androidx.compose.ui.graphics.Color.Black))
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay() }

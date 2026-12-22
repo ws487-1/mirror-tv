@@ -69,7 +69,9 @@ private const val CAST_PER = 6
 private const val EDGE_D = 72f
 private const val LOGO_SLOT_W = 560f
 private const val LOGO_SLOT_H = 170f
-val STAGE_RECT = Rect(96f, 470f, 1728f, 540f)
+/** More like this: the focused title's art, a whole 16:9 picture on the right, its details to the left of it (round 23, as on Library). */
+val STAGE_RECT = Rect(864f, 470f, 960f, 540f)
+private const val STAGE_INFO_X = 96f
 
 // Content entry and exit (round 2): elements rise in from slightly below, one after another, and on Back sink out
 // in reverse order before the backdrop shrinks.
@@ -218,10 +220,10 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         }
     }
 
-    entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f) else null }
+    entry.cardSnap = { if (cur == "more") stageArt.snap(STAGE_RECT) else null }
 
     entry.quick = { if (cur != "more") null else similar.getOrNull(moreCol)?.let { it ->
-        QuickTarget(it, Rect(96f + (moreCol % ML_PER) * ML_STEP, 180f, 144f, 216f).scaled(1.08f), stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f))
+        QuickTarget(it, Rect(96f + (moreCol % ML_PER) * ML_STEP, 180f, 144f, 216f).scaled(1.08f), stageArt.snap(STAGE_RECT))
     } }
 
     fun sourcesForLast(l: Library.LastEp): SourcesArgs =
@@ -236,11 +238,13 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             logo = img(dd?.logo), type = type, imdb = dd?.imdbId, season = e?.season ?: 0, episode = e?.n ?: 0, item = x,
         )
 
+    val here = !nav.side.open
     nav.handler(entry.uid) { k ->
         idleKey++
         if (immersive && bgTrailer) { immersive = false; return@handler true }
         if (dd == null) {
             if (k == Key.Back) nav.pop()
+            if (k == Key.Left) nav.side.show()
             if ((k == Key.Ok || k == Key.LongOk) && error) load()
             return@handler true
         }
@@ -260,6 +264,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         nav.push(Screen.Sources(if (k == Key.LongOk) a.manual() else a))
                     }
                 }
+                Key.Left -> nav.side.show()
                 else -> {}
             }
             return@handler true
@@ -267,12 +272,12 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         when (k) {
             Key.Up -> row = (row - 1).coerceAtLeast(0)
             Key.Down -> { val n = (row + 1).coerceAtMost(rows.size - 1); if (n != row && rows[n] == "cast") castCol = 0; row = n }
-            Key.Left -> if (cur == "cast") castCol = (castCol - 1).coerceAtLeast(0) else moreCol = (moreCol - 1).coerceAtLeast(0)
+            Key.Left -> if (cur == "cast") { if (castCol > 0) castCol-- else nav.side.show() } else if (moreCol > 0) moreCol-- else nav.side.show()
             Key.Right -> if (cur == "cast") castCol = (castCol + 1).coerceAtMost(maxOf(0, dd.leads.size + dd.cast.size - 1)) else moreCol = (moreCol + 1).coerceAtMost(similar.size - 1)
             // a held OK counts as OK here (only Play treats a hold differently)
             Key.Ok, Key.LongOk -> if (cur == "cast") {
                 (dd.leads + dd.cast).getOrNull(castCol)?.let { c -> nav.openPerson(c.id, img(c.photo), "${dd.item.id}:${c.id}") }
-            } else similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT, 309f, 107f, 29f, 25f, 45f)) }
+            } else similar.getOrNull(moreCol)?.let { nav.open(it, stageArt.snap(STAGE_RECT)) }
             else -> {}
         }
         true
@@ -335,14 +340,14 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 QuickArt(img(x.backdrop ?: x.poster), Modifier.fillMaxSize(), softBlur = 24f)
             }
             // Settings > Trailers on Details: behind the overview, back to the artwork when it ends
-            TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions",
+            TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions" || !here,
                 onPlaying = { bgTrailer = it })
         }
         // Will (round 12): 10 s with no key while the background trailer plays, everything else fades away and the
         // trailer plays in full view; any key brings the page back (that key does nothing else)
-        LaunchedEffect(bgTrailer, idleKey, cur) {
+        LaunchedEffect(bgTrailer, idleKey, cur, here) {
             immersive = false
-            if (bgTrailer && cur == "actions") { delay(10_000); immersive = true }
+            if (bgTrailer && cur == "actions" && here) { delay(10_000); immersive = true }
         }
         val pageA by animateFloatAsState(if (immersive && bgTrailer) 0f else 1f, tween(if (immersive) 1200 else 400, easing = CssEase), label = "imm")
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA }) {
@@ -406,11 +411,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         add(if (saved) "In Library" else "Save")
                     }
                     val nextLabel = upNext?.let { "S${it.season} E${it.n}" }
-                    labels.forEachIndexed { i, label -> TextButton(label, on = cur == "actions" && i == btn, tv = tv, extra = if (i == 0) (resumeLabel?.ifEmpty { null } ?: nextLabel) else null) }
+                    labels.forEachIndexed { i, label -> TextButton(label, on = here && cur == "actions" && i == btn, tv = tv, extra = if (i == 0) (resumeLabel?.ifEmpty { null } ?: nextLabel) else null) }
                 }
             }
             val total = info.size + 3 // logo, info parts, buttons, pointers
-            Box(Modifier.size(1920.px, 1080.px)) {
+            Box(Modifier.size(1920.px, 1080.px).sidePage(nav)) {
                 head(Modifier.offset(EDGE_D.px, EDGE_D.px).stagger(1, total))
                 Column(Modifier.offset(EDGE_D.px, (EDGE_D + LOGO_SLOT_H + 34f).px)) {
                     info.forEachIndexed { i, p -> p(Modifier.stagger(i + 2, total)) }
@@ -426,7 +431,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             if (dd != null && lower) {
                 val pageMod = Modifier.stagger(1, 1)
                 // ---------- page 1: cast & details ----------
-                Box(Modifier.offset(y = 1080.px).size(1920.px, 1080.px).then(pageMod)) {
+                Box(Modifier.offset(y = 1080.px).size(1920.px, 1080.px).sidePage(nav).then(pageMod)) {
                     val poster = img(dd.item.poster)
                     if (poster != null) {
                         AsyncImage(
@@ -452,7 +457,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         ) { i ->
                             val c = people[i]
                             Box {
-                                CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = cur == "cast" && i == castCol)
+                                CastCell(nav, "${dd.item.id}:${c.id}", img(c.photo), c.name, c.role, focus = here && cur == "cast" && i == castCol)
                                 if (i == nl && nl > 0) Box(Modifier.offset((-20).px, 27.px).size(1.5f.px, 110.px).background(Color.White.copy(.18f)))
                             }
                         }
@@ -487,12 +492,11 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                 }
 
                 // ---------- page 2: more like this ----------
-                Box(Modifier.offset(y = 2160.px).size(1920.px, 1080.px).then(pageMod)) {
+                Box(Modifier.offset(y = 2160.px).size(1920.px, 1080.px).sidePage(nav).then(pageMod)) {
                     similar.getOrNull(moreCol)?.let { s ->
-                        var moreTrailer by remember { mutableStateOf(false) }
-                        ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, logoMaxW = 309f, logoMaxH = 107f, logoLeft = 29f, logoBottom = 25f, textSize = 45f, textMaxW = 535f,
-                            logos = im.wills.mirror.data.Settings.logosDetails.value, fadeLogo = moreTrailer,
-                            video = { TrailerLayer(s, cur == "more" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerMore.value, onPlaying = { moreTrailer = it }) })
+                        ArtCard(s, STAGE_RECT, stageArt, nav.logoHeld(entry), radius = 6f, showLogo = false,
+                            video = { TrailerLayer(s, here && cur == "more" && phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerMore.value) })
+                        FocusInfo(s, im.wills.mirror.data.Settings.logosDetails.value, STAGE_INFO_X, STAGE_RECT.y, STAGE_RECT.x - 56f - STAGE_INFO_X, logoW = 560f, logoH = 130f, text = 24f, lines = 8, logoAt = Alignment.TopStart)
                     }
                     Column(Modifier.offset(96.px, 56.px)) {
                         T("More like this", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
@@ -503,7 +507,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         modifier = Modifier.offset(84.px, 160.px),
                     ) { i ->
                         Box(Modifier.padding(top = 8.px)) {
-                            Poster(similar[i], 144f, 216f, lit = cur == "more" && i == moreCol)
+                            Poster(similar[i], 144f, 216f, lit = here && cur == "more" && i == moreCol)
                         }
                     }
                     PageArrow(48f, 288f, left = true, on = moreCol >= ML_PER)

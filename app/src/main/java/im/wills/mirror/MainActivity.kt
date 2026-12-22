@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else if (event.action == KeyEvent.ACTION_UP) {
                 handler.removeCallbacks(longOk)
+                n.held = false
                 if (!longFired) send(n, Key.Ok)
             }
             return true
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
             lastBack = now
             if (quick && n.stack.size > 1) { Sound.play(); n.home(); return true }
         }
+        n.held = event.repeatCount > 0
         send(n, k)
         return true
     }

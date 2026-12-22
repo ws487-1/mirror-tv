@@ -28,7 +28,7 @@ class QuickShot : ShotBase() {
         im.wills.mirror.ui.HomeExtData.peek()!!.filter { it.id != "cw" && it.id != "up" }.forEach { r ->
             println("TOUR preload ${r.id}: ${ready(r.cards.take(8).map { it.item }, 196f, 294f)} of ${r.cards.take(8).size} posters in memory before the row was opened")
         }
-        left(); pause(1500); hold(); shot("q01-cw-at-rest")
+        pause(1500); hold(); shot("q01-cw-at-rest")
         back(); pause(500); check(nav.menu == null && nav.top.screen is Screen.Home)
         down(); pause(2500); shot("q02-open")
         right(7); pause(1500); hold(); shot("q03-open-menu")
