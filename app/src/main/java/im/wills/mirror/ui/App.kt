@@ -1,6 +1,6 @@
 package im.wills.mirror.ui
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +27,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 @Composable
@@ -48,12 +49,9 @@ fun MirrorRoot(nav: Nav) {
                 key(e.uid) {
                     // A screen stays alive (keeps its focus) but is only drawn when on top or directly underneath.
                     val visible = i >= top - 1 && !(covered && i < top)
-                    val fadeIn = e.fadeIn
-                    val enter = remember { Animatable(if (fadeIn) 0f else 1f) }
-                    LaunchedEffect(Unit) { if (fadeIn) enter.animateTo(1f, tween(450, easing = Ease)) }
-                    val leave = remember { Animatable(1f) }
-                    LaunchedEffect(e.leaving) { if (e.leaving) leave.animateTo(0f, tween(280, easing = CssEase)) }
-                    Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) enter.value * leave.value else 0f }) {
+                    LaunchedEffect(e.fadeIn) { if (e.fadeIn) { animate(e.vis.floatValue, 1f, animationSpec = tween(450, easing = Ease)) { v, _ -> e.vis.floatValue = v }; e.fadeIn = false } }
+                    LaunchedEffect(e.leaving) { if (e.leaving) { e.fadeIn = false; animate(e.vis.floatValue, 0f, animationSpec = tween(280, easing = CssEase)) { v, _ -> e.vis.floatValue = v } } }
+                    Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) e.vis.floatValue else 0f }) {
                         when (val s = e.screen) {
                             Screen.Home -> if (im.wills.mirror.data.Settings.originalHome.value) OriginalHome(nav, e) else HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
@@ -69,6 +67,11 @@ fun MirrorRoot(nav: Nav) {
                         }
                     }
                 }
+            }
+            // once the first screen is up, the other sections' pages get built while the remote is quiet
+            LaunchedEffect(Unit) {
+                androidx.compose.runtime.snapshotFlow { Greeting.phase.value }.first { it == GreetPhase.Done }
+                nav.side.ready()
             }
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }

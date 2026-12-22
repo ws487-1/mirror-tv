@@ -120,9 +120,15 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     /** Fading out over the screen below (Back from screens other than Details, or a replace). */
     var leaving by mutableStateOf(false)
     /** Fades in over the screen below. */
-    val fadeIn = !still && screen !is Screen.Home && !(screen is Screen.Details && hero != null)
+    var fadeIn by mutableStateOf(!still && screen !is Screen.Home && !(screen is Screen.Details && hero != null))
+    /** How far it has faded in, or out as it leaves. */
+    val vis = androidx.compose.runtime.mutableFloatStateOf(if (fadeIn) 0f else 1f)
     /** The card this screen would expand from / shrink back into, measured on demand. */
     var cardSnap: (() -> CardSnap?)? = null
+    /** The shortest time between steps of a held arrow. */
+    var repeatMs: () -> Long = { 90 }
+    /** Back to how it opens (its lists, not deep in a grid): the page is put away, kept for its next visit. */
+    var putAway: () -> Unit = {}
     /** The poster under focus, for the pop-up a held OK opens; null when focus isn't on one. */
     var quick: (() -> QuickTarget?)? = null
 }
@@ -168,6 +174,8 @@ class Nav(private val scope: CoroutineScope) {
 
     /** The menu on the left edge, on every page. */
     val side = SideMenu(this, scope)
+    /** When the last key came (uptime, ms). */
+    var lastKey = 0L
     /** The key being handled is an arrow held down: it scrolls, but never opens the menu. */
     var held = false
     /** Nothing is moving between pages. */
@@ -198,6 +206,7 @@ class Nav(private val scope: CoroutineScope) {
 
     /** Returns false when the key was not used (Back on Home's menu: leave the app). */
     fun key(k: Key): Boolean {
+        lastKey = android.os.SystemClock.uptimeMillis()
         if (side.open) return side.key(k)
         val t = top
         if (fly != null || busy || t.phase != Phase.Open) return true
@@ -263,7 +272,7 @@ class Nav(private val scope: CoroutineScope) {
                 morph = null; fly = null; busy = false; side.reset()
                 val drop = stack.subList(1, stack.size).toList()
                 stack.removeAll(drop)
-                drop.forEach { handlers.remove(it.uid) }
+                drop.forEach { if (!side.keep(it)) handlers.remove(it.uid) }
                 delay(60)
                 curtain.animateTo(0f, androidx.compose.animation.core.tween(380, easing = CssEase))
             } finally { homing = false }
@@ -274,7 +283,8 @@ class Nav(private val scope: CoroutineScope) {
         val t = top
         if (fly != null || busy || t.leaving || t.phase != Phase.Open) return
         if (t.screen == screen) return // a repeated push of the same screen (double key press)
-        stack += Entry(++uid, screen)
+        // a section's page may be waiting already (see SideMenu.ready)
+        stack += side.take(screen)?.also { it.vis.floatValue = 0f; it.fadeIn = true } ?: Entry(++uid, screen)
     }
 
     /** Sources <-> Player: the new screen goes underneath and the old one fades out over it. */
@@ -395,7 +405,7 @@ class Nav(private val scope: CoroutineScope) {
         scope.launch {
             delay(300)
             stack.remove(t)
-            handlers.remove(t.uid)
+            if (!side.keep(t)) handlers.remove(t.uid)
         }
     }
 

@@ -94,6 +94,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
             return@Box
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA.value }) { BlurBackdrop(img(person.backdrop)) }
+        val here by nav.focusOn(entry)
         Box(Modifier.fillMaxSize().sidePage(nav)) {
         Row(Modifier.offset(96.px, 84.px)) {
             Box(Modifier.size(440.px, 620.px).graphicsLayer { alpha = if (morphing) 0f else 1f }.clip(RoundedCornerShape(4.px)).background(Color(0xFF111111))) {
@@ -115,7 +116,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
                 count = items.size, step = P_STEP, focus = c, per = 9, width = 1728f, height = 258f, pad = 22f,
                 modifier = Modifier.offset((96 - 22).px, (760 - 22).px).graphicsLayer { alpha = pageA.value },
             ) { i ->
-                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = !nav.side.open && i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
+                Box(Modifier.trackRect { rects[i] = it }) { Poster(items[i], 172f, 258f, lit = here && i == c, near = abs(i - c) <= 12, topCrop = true, litScale = 1.06f) }
             }
             PageArrow(48f, 760f + 129f, left = true, on = c >= 9)
             PageArrow(1872f, 760f + 129f, left = false, on = (c / 9 + 1) * 9 < items.size)

@@ -238,7 +238,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             logo = img(dd?.logo), type = type, imdb = dd?.imdbId, season = e?.season ?: 0, episode = e?.n ?: 0, item = x,
         )
 
-    val here = !nav.side.open
+    val here by nav.focusOn(entry)
     nav.handler(entry.uid) { k ->
         idleKey++
         if (immersive && bgTrailer) { immersive = false; return@handler true }

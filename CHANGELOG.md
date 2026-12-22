@@ -3,6 +3,14 @@
 ## Next
 - Remote addon list: an edited Gist is picked up at once instead of after up to five minutes.
 
+## v42
+- Explore: the genre and sub-genre lists move as fast as the remote can go. A step only redraws the words; the rest of the page follows once you stop, whole, with the art and background keeping up from memory meanwhile. Held arrows are no longer slowed down in the lists.
+- Explore gets the lists ahead of you ready in the direction you're moving, then the rest of the genre onto the box's storage. Content checks are remembered between days, and TMDB's lists stay on the box for as long as TMDB allows.
+- Art on every page: up to 24 images load at once instead of 5, more small art is kept in memory, and page backgrounds are blurred once in the background instead of on every frame.
+- Side menu: every section's page is built before you open the menu, so the first visit is as quick as the tenth. Back lands on the page you're looking at. Sections stay alive between visits.
+- Home and the original Home: opening and closing the rows no longer rebuilds the page on every frame.
+- A title's info loads the same way on More like this, Library, Search, Explore and Home: a quick fade between titles, and late details fade in.
+
 ## v41
 - Remote addon list: a box can follow an online text file of addon manifest links (one per line, as many as you like), such as a secret GitHub Gist. Its address is pasted once, on the phone page in Settings > Addons. Mirror then matches the box's addons to the file each time it opens or comes back to the front, and every 6 hours while open. Settings > Addons > Check the remote list now does it on demand.
 - Addons added by hand are left alone. If the file or an addon can't be read, or the file is empty, the addons that worked stay. The word "none" as the file's only line removes them all.

@@ -153,7 +153,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     val bar = if (real) listOf<String?>(null) + Addons.list.map { it.name } + listOf(REFRESH) else emptyList()
 
     val listed = !(last != null || auto && !autoFailed) // the list is on screen, not a stream about to start
-    val here = !nav.side.open
+    val here by nav.focusOn(entry)
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
         if (onBar) {

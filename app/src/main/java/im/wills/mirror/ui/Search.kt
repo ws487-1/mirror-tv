@@ -164,7 +164,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     entry.quick = { shown.getOrNull(fi)?.takeIf { zone == "grid" && !it.isPerson }?.let { it ->
         QuickTarget(it, libRect(fi), art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f))
     } }
-    val here = !nav.side.open
+    entry.putAway = { if (q.isEmpty()) { zone = "keys"; kr = 0; kc = 0; filter = 0; fi = 0 } else { q = ""; qLive = ""; zone = "keys"; kr = 0; kc = 0; filter = 0; fi = 0 } }
+    val here by nav.focusOn(entry)
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone == "grid" || zone == "filters") zone = "keys" else nav.pop(); return@handler true }
         when (zone) {

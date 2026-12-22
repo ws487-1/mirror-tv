@@ -53,8 +53,9 @@ internal val SECTIONS = listOf(
  * nothing further left to go to, on every page but the player; on Home, Back opens it too. While it's open the page
  * steps back to the right ([sidePage]), so nothing is covered or cut off.
  *
- * Resting on a button fades its page in behind the menu. That page is a real [Entry], kept in [extra] until you either
- * enter it (Right or OK: it takes the place of what was open) or leave with Back (everything is as it was).
+ * Resting on a button fades its page in behind the menu, and Right, OK or Back lands on it (Will, v42). The five
+ * sections' pages are real [Entry]s, built while the remote is quiet ([ready]) and kept for good, on the stack or in
+ * [extra]: showing one is only a fade, the first time too.
  */
 class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
     var open by mutableStateOf(false)
@@ -71,8 +72,43 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
         private set
     var fade by mutableFloatStateOf(1f)
         private set
-    /** Pages alive for the menu only: those rested on, and one fading out after a choice. */
+    /** Pages alive off the stack: the sections' pages waiting for a visit, and one fading out after a choice. */
     val extra = mutableStateListOf<Entry>()
+
+    /** The section [e] is the page of, or -1. */
+    private fun sectionOf(e: Entry) = SECTIONS.indexOfFirst { it.screen == e.screen }
+
+    /**
+     * Builds the sections' pages that aren't there yet, one at a time, each once the remote has been quiet for a moment (a
+     * page takes a long frame to build). With the menu open the ones around focus come first.
+     */
+    suspend fun ready() {
+        while (true) {
+            val quiet = if (open) 260L else 1200L
+            val wait = nav.lastKey + quiet - android.os.SystemClock.uptimeMillis()
+            if (wait > 0) { delay(wait); continue }
+            val next = if (!nav.still || settling || switching?.isActive == true || Images.lowMemory || android.os.SystemClock.uptimeMillis() < notBefore || nav.top.screen.let { it is Screen.Player || it is Screen.Sources || it is Screen.TrailerFull }) null
+                else SECTIONS.indices.sortedBy { kotlin.math.abs(it - (if (open) sel else 0)) }.map { SECTIONS[it].screen }.firstOrNull { s -> nav.stack.none { it.screen == s } && extra.none { it.screen == s } }
+            if (next != null) { warm(next); extra += nav.newEntry(next); withFrameNanos { } }
+            delay(if (next != null) 200 else 600)
+        }
+    }
+
+    /** A section's page has left the stack: kept, back to how it opens. False: not one to keep. */
+    internal fun keep(e: Entry): Boolean {
+        if (sectionOf(e) < 0 || extra.any { it !== e && it.screen == e.screen }) return false
+        e.putAway(); e.leaving = false; e.vis.floatValue = 1f
+        if (e !in extra) extra += e
+        return true
+    }
+    /** The page kept for [s], taken out to go on the stack. */
+    internal fun take(s: Screen): Entry? = extra.firstOrNull { it.screen == s && it !== peek && it !== prev }?.also { extra -= it }
+
+    private var notBefore = 0L
+    /** Let go of the pages nobody is looking at. [low]: memory is short, so they aren't built again for ten minutes. */
+    fun trim(low: Boolean) {
+        if (low) notBefore = android.os.SystemClock.uptimeMillis() + 600_000L
+        if (!open && !settling) { val gone = extra.toList(); extra.clear(); gone.forEach { nav.forget(it) } } }
 
     /** Will's original Home (Settings > Developer) brings its own menu, so this one stays away. */
     val enabled get() = !Settings.originalHome.value
@@ -104,7 +140,8 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
             Key.Right -> settle(target(moved))
             // on a title's page, OK on the untouched button goes to that section itself
             Key.Ok, Key.LongOk -> settle(target(true))
-            Key.Back -> if (byBack && !moved) return false else settle(null)
+            // Will (v42): Back lands on the page you're looking at, like Right
+            Key.Back -> if (byBack && !moved) return false else settle(target(moved))
         }
         return true
     }
@@ -151,15 +188,17 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
         if (!same) { fade = 0f; prev = peek ?: old; peek = to }
         val gone = if (to == null) emptyList() else nav.goTo(to)
         val keep = prev
-        extra.retainAll { it === keep }
+        if (to != null) extra -= to
+        // pages dropped from the stack: sections are kept, others go once they've faded out
+        for (e in gone) if (sectionOf(e) >= 0 && extra.none { it.screen == e.screen } && e !in extra) extra += e
         if (keep != null && keep !in nav.stack && keep !in extra) extra += keep
         scope.launch {
             try {
                 if (!same) { withFrameNanos { }; withFrameNanos { } }
                 animate(fade, 1f, animationSpec = tween(FADE_MS, easing = CssEase)) { v, _ -> fade = v }
             } finally {
-                peek = null; prev = null; extra.clear(); settling = false
-                gone.forEach { nav.forget(it) }
+                peek = null; prev = null; settling = false
+                gone.forEach { if (!(it in extra && keep(it))) { extra -= it; nav.forget(it) } }
             }
         }
     }
@@ -167,7 +206,7 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
     /** Back twice: Home, whatever was open (under the curtain). */
     internal fun reset() {
         rest?.cancel(); switching?.cancel()
-        open = false; peek = null; prev = null; extra.clear(); fade = 1f
+        open = false; peek = null; prev = null; fade = 1f
         scope.launch { t.snapTo(0f) }
     }
 
@@ -225,6 +264,11 @@ fun Modifier.sidePage(nav: Nav): Modifier = graphicsLayer {
     scaleX = k; scaleY = k
     transformOrigin = TransformOrigin(PAGE_RIGHT / Canvas.W, .5f)
 }
+
+/** Focus shows on [e]: it's on the stack and the menu isn't open. Pages waiting off the stack don't notice the menu at all. */
+@Composable
+fun Nav.focusOn(e: Entry): androidx.compose.runtime.State<Boolean> =
+    androidx.compose.runtime.remember(e) { androidx.compose.runtime.derivedStateOf { e in stack && !side.open } }
 
 /** A list that runs off the bottom of the screen ends above it while the page is stepped back: it fades out there instead. */
 fun Modifier.sideFade(nav: Nav): Modifier = graphicsLayer {

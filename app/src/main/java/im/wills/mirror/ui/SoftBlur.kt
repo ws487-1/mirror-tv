@@ -13,8 +13,8 @@ import kotlin.math.sqrt
 /**
  * Blur for every Android version, in one place.
  *
- * Android 12 and up blur live on the graphics chip (Compose's BlurEffect). Android 7 to 11 ignore BlurEffect, so
- * there the same screens draw a copy of the image that Mirror blurs itself: the picture is shrunk until the blur is
+ * Page backgrounds use it everywhere (see Images.peekBlur). Logo shadows are live on Android 12 and up (Compose's
+ * BlurEffect); Android 7 to 11 ignore that, so they get a copy blurred here too: the picture is shrunk until the blur is
  * only a few pixels wide, blurred with three box passes (close to a true Gaussian), and drawn back at full size, where
  * the GPU's smooth scaling finishes the job. Shrunk that far, a whole backdrop takes well under a millisecond.
  */
@@ -23,7 +23,7 @@ object SoftBlur {
     val live: Boolean = Build.VERSION.SDK_INT >= 31
 
     /** Target blur in the shrunk copy, in pixels (standard deviation). */
-    private const val SMALL_SIGMA = 2.5f
+    private const val SMALL_SIGMA = 4f
 
     private val cache = object : LruCache<String, ImageBitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4

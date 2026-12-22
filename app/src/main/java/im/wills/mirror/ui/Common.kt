@@ -275,8 +275,10 @@ fun ArtCard(
     /** See [Crossfade]: Home's hero waits for focus to rest before decoding the full image. */
     fullDelay: Long = -1,
     fadeMs: Int = 420,
+    /** Where the card is right now, while it moves: read as it's laid out, so nothing is composed again per frame. */
+    moving: (() -> Rect)? = null,
 ) {
-    val logoFade by androidx.compose.animation.core.animateFloatAsState(if (fadeLogo) 0f else 1f, androidx.compose.animation.core.tween(500, easing = CssEase), label = "lf")
+    val logoFade = androidx.compose.animation.core.animateFloatAsState(if (fadeLogo) 0f else 1f, androidx.compose.animation.core.tween(500, easing = CssEase), label = "lf")
     val url = img(item.backdrop)?.replace("/original/", "/$res/")
     var ready by remember { mutableStateOf<String?>(null) }
     val cachedAtMount = remember { Tmdb.logoKnown(item) }
@@ -288,7 +290,11 @@ fun ArtCard(
         logoDone = true
     }
     Box(
-        Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
+        (if (moving == null) Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px) else Modifier.layout { m, _ ->
+            val r = moving()
+            val p = m.measure(Constraints.fixed(r.w.spx.toInt().coerceAtLeast(1), r.h.spx.toInt().coerceAtLeast(1)))
+            layout(p.width, p.height) { p.place(r.x.spx.toInt(), r.y.spx.toInt()) }
+        }).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
     ) {
         // no backdrop on TMDB: the title card's charcoal (the title itself is drawn below, where the logo goes)
         if (url == null) Box(Modifier.fillMaxSize().background(PlaceholderBrush))
@@ -300,7 +306,7 @@ fun ArtCard(
         }
         val lg = logo
         if (!showLogo || !logos) { state.logo = null; state.text = null }
-        else Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else logoFade }) {
+        else Box(Modifier.align(Alignment.BottomStart).padding(start = logoLeft.px, bottom = logoBottom.px).graphicsLayer { alpha = if (hideLogo) 0f else logoFade.value }) {
             if (lg != null) {
                 state.text = null
                 LateLogo(img(lg), show = cachedAtMount || ready == url, instant = cachedAtMount, maxW = logoMaxW, maxH = logoMaxH, onShown = { state.logo = it })

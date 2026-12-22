@@ -47,33 +47,69 @@ fun LibFocusInfo(item: Item, logos: Boolean, entryArt: ArtState, hideLogo: Boole
     FocusInfo(item, logos, infoX, L_EDGE, L_ART.x - L_GAP - infoX)
 }
 
-/** The focused title beside its art: logo or name, info line and rating chips, story. [text]: the story's size, [lines] its most lines. */
+/**
+ * The focused title beside its art: logo or name, info line and rating chips, story. Every page uses this one, so it loads
+ * in the same way everywhere: a quick fade from one title to the next (none while you scroll fast), and anything that
+ * arrives late (runtime, ratings, logo) fades in where it belongs.
+ * [text]: the story's size, [lines] its most lines.
+ */
 @Composable
-fun FocusInfo(item: Item, logos: Boolean, x: Float, y: Float, w: Float, logoW: Float = 520f, logoH: Float = L_LOGO_H, text: Float = 22f, lines: Int = 4, logoAt: Alignment = Alignment.BottomStart) {
+fun FocusInfo(item: Item, logos: Boolean, x: Float, y: Float, w: Float, logoW: Float = 520f, logoH: Float = L_LOGO_H, text: Float = 22f, lines: Int = 4, logoAt: Alignment = Alignment.BottomStart, titleSize: Float = text * 20 / 11) {
+    androidx.compose.animation.Crossfade(item, Modifier.offset(x.px, y.px).width(w.px), tween(infoFade(item.key), easing = CssEase), label = "info") {
+        FocusInfoOf(it, logos, w, logoW, logoH, text, lines, logoAt, titleSize)
+    }
+}
+internal const val INFO_MS = 140
+
+/** How long a title's info takes to fade in over the last one's: nothing while focus moves fast (steps under 250 ms apart). */
+@Composable
+internal fun infoFade(key: String): Int {
+    val pace = remember { object { var key = ""; var last = 0L; var ms = INFO_MS } }
+    if (pace.key != key) {
+        val now = Images.clock()
+        pace.ms = if (now - pace.last < 250) 0 else INFO_MS
+        pace.key = key; pace.last = now
+    }
+    return pace.ms
+}
+
+@Composable
+private fun FocusInfoOf(item: Item, logos: Boolean, w: Float, logoW: Float, logoH: Float, text: Float, lines: Int, logoAt: Alignment, titleSize: Float) {
     var info by remember(item.key) { mutableStateOf(Tmdb.peekInfo(item)) }
     LaunchedEffect(item.key) {
         if (!item.isPerson && info == null) info = runCatching { Tmdb.info(item) }.getOrNull()
     }
-    val parts = if (item.isPerson) listOf("Person")
-        else info?.parts?.let { p -> if (item.type == "tv" && p.size < 3) p.take(1) + "Series" + p.drop(1) else p }
-        ?: listOfNotNull(item.year.ifEmpty { null }, if (item.type == "tv") "Series" else "Film")
+    val known = remember(item.key) { !logos || item.isPerson || Tmdb.logoKnown(item) }
     var logoPath by remember(item.key) { mutableStateOf(Tmdb.cachedLogo(item)) }
     var logoDone by remember(item.key) { mutableStateOf(Tmdb.logoKnown(item) || item.isPerson) }
     LaunchedEffect(item.key, logos) {
         if (logos && !logoDone) { logoPath = runCatching { Tmdb.logo(item.type, item.id) }.getOrNull(); logoDone = true }
     }
-    Column(Modifier.offset(x.px, y.px).width(w.px)) {
+    Column(Modifier.width(w.px)) {
         Box(Modifier.height(logoH.px).width(w.px), contentAlignment = logoAt) {
             val lp = logoPath
             if (logos && lp != null) LateLogo(img(lp), show = true, instant = true, maxW = logoW, maxH = logoH, shadowAlpha = 0f)
-            else if (!logos || logoDone) T(item.title, text * 20 / 11, weight = 400, color = Color.White, lineHeight = 1f, maxLines = 2, ellipsis = true)
+            else if (!logos || logoDone) FadeLate(late = !known) { T(item.title, titleSize, weight = 400, color = Color.White, lineHeight = 1.05f, maxLines = 2, ellipsis = true) }
         }
-        Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
-            T(parts.joinToString(" · "), text, weight = 400, color = Ink80)
-            info?.ratings?.let { RatingChips(it, 17f, lead = 16f) }
+        androidx.compose.animation.Crossfade(info, Modifier.padding(top = 14.px), tween(INFO_MS, easing = CssEase), label = "line") { inf ->
+            Row(Modifier.height(34.px), verticalAlignment = Alignment.CenterVertically) {
+                val parts = if (item.isPerson) listOf("Person")
+                    else inf?.parts?.let { p -> if (item.type == "tv" && p.size < 3) p.take(1) + "Series" + p.drop(1) else p }
+                    ?: listOfNotNull(item.year.ifEmpty { null }, if (item.type == "tv") "Series" else "Film")
+                T(parts.joinToString(" · "), text, weight = 400, color = Ink80, maxLines = 1)
+                inf?.ratings?.let { RatingChips(it, 17f, lead = 16f) }
+            }
         }
         if (item.overview.isNotBlank()) T(item.overview, text, color = Ink80, lineHeight = 1.5f, maxLines = lines, ellipsis = true, modifier = Modifier.padding(top = 10.px))
     }
+}
+
+/** Fades in what arrives [late]; what's there from the start comes with the page around it. */
+@Composable
+private fun FadeLate(late: Boolean, content: @Composable () -> Unit) {
+    val a = remember { androidx.compose.animation.core.Animatable(if (late) 0f else 1f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(120, easing = CssEase)) }
+    Box(Modifier.graphicsLayer { alpha = a.value }) { content() }
 }
 
 /** The 8 x 2 grid, paged sideways; [more]: TMDB has more to load past what's here (the right chevron stays). */

@@ -21,11 +21,13 @@ class SideMenuShot : ShotBase() {
         pause(2500)
     }
     private val side get() = nav.side
-    private fun top(s: Screen, size: Int) = check(nav.top.screen == s && nav.stack.size == size && side.extra.isEmpty() && side.peek == null) { "${nav.stack.map { it.screen }} extra=${side.extra.size} peek=${side.peek?.screen}" }
+    private fun top(s: Screen, size: Int) = check(nav.top.screen == s && nav.stack.size == size && nav.stack.none { it in side.extra } && side.extra.map { it.screen }.distinct().size == side.extra.size && side.peek == null) { "${nav.stack.map { it.screen }} extra=${side.extra.map { it.screen }} peek=${side.peek?.screen}" }
 
     @Test fun menu() {
         start()
         shot("s01-home")
+        // every section's page is built before the menu is ever opened
+        pause(9000); check(side.extra.size == 4) { "ready: ${side.extra.map { it.screen }}" }
         right(2); left(2); check(!side.open)
         ui { nav.key(im.wills.mirror.ui.Key.Left) }; pause(110); shot("s02-sliding"); pause(1500)
         check(side.open); shot("s03-open")
@@ -38,8 +40,9 @@ class SideMenuShot : ShotBase() {
         // a held Left runs along the row but never opens the menu
         right(3); repeat(6) { ui { nav.held = true; nav.key(im.wills.mirror.ui.Key.Left); nav.held = false }; pause(100) }; check(!side.open)
         left(); check(side.open && side.sel == 3)
-        // Back puts everything back as it was
-        up(); pause(800); back(); check(!side.open); top(Screen.Browse("saved"), 2)
+        // Back untouched closes it; on another button it lands on that page (v42)
+        back(); check(!side.open); top(Screen.Browse("saved"), 2)
+        left(); up(); pause(800); back(); check(!side.open); top(Screen.Search, 2)
         back(); pause(600); top(Screen.Home, 1); check(!side.open)
         // Home: Back opens it, wherever you are in the rows
         down(2); pause(1500); shot("s09-rows"); back(); pause(900); check(side.open); shot("s10-rows-open")
@@ -58,7 +61,7 @@ class SideMenuShot : ShotBase() {
         ui { nav.open(d.item, null) }; pause(5000)
         left(); pause(1000); check(side.open && side.sel == 0); shot("s20-details")
         right(); pause(700); check(nav.top.screen is Screen.Details)
-        left(); down(2); pause(1500); up(2); pause(1000); shot("s21-details-home"); back(); pause(700); check(nav.top.screen is Screen.Details && nav.stack.size == 2)
+        left(); down(2); pause(1500); up(2); pause(1000); shot("s21-details-home"); back(); pause(900); top(Screen.Home, 1); ui { nav.open(d.item, null) }; pause(3000); left(); back(); check(nav.top.screen is Screen.Details && nav.stack.size == 2)
         down(4); pause(1500); shot("s22-cast"); left(); pause(900); check(side.open); shot("s23-cast-menu"); back()
         ui { nav.key(im.wills.mirror.ui.Key.Right) }; pause(300)
         down(); pause(5000); shot("s24-more")

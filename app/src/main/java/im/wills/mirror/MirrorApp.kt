@@ -21,6 +21,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         im.wills.mirror.data.Settings.init(this)
         Library.init(this)
         im.wills.mirror.data.RatingStore.init(this)
+        im.wills.mirror.data.CheckStore.init(this)
         deleteSharedPreferences("omdb") // OMDb answers from before v39
         Sound.init(this)
         im.wills.mirror.data.Addons.init(this)
@@ -32,7 +33,7 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
         super.onTrimMemory(level)
         // RUNNING_LOW while open, or the app went to the background: free decoded images and cached JSON
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            Images.trim()
+            Images.trim(low = level < android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
             Tmdb.trim()
         }
     }

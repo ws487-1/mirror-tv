@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import im.wills.mirror.ui.Canvas
+import im.wills.mirror.ui.Images
 import im.wills.mirror.ui.Key
 import im.wills.mirror.ui.TextEntry
 import im.wills.mirror.ui.GreetPhase
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val n = remember { Nav(scope) }
             nav = n
+            Images.onTrim = { low -> n.side.trim(low) }
             MirrorRoot(n)
         }
         // Quietly look for a newer build a few seconds after launch.
@@ -120,9 +122,10 @@ class MainActivity : ComponentActivity() {
         }
         if (event.action != KeyEvent.ACTION_DOWN) return true
         if (event.repeatCount > 0 && k == Key.Back) return true
-        // Held arrows: at most one step every 90 ms, so a held direction scrolls evenly instead of flooding the UI
+        // Held arrows: at most one step every 90 ms, so a held direction scrolls evenly instead of flooding the UI.
+        // Explore's word lists take every repeat the remote sends (they only redraw a few words).
         val now = event.eventTime
-        if (event.repeatCount > 0 && now - lastArrow < 90) return true
+        if (event.repeatCount > 0 && now - lastArrow < n.top.repeatMs()) return true
         if (k != Key.Back) lastArrow = now
         // Back twice within 450 ms: home
         if (k == Key.Back) {

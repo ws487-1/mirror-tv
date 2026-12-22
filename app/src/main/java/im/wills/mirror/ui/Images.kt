@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -29,6 +30,7 @@ import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.toBitmap
@@ -104,25 +106,40 @@ object Images {
     private val sizeSeg = Regex("/t/p/[a-z0-9]+/")
     fun quickUrl(url: String) = url.replace(sizeSeg, "/t/p/w300/")
     fun quickRequest(url: String) =
-        ImageRequest.Builder(app).data(quickUrl(url)).size(300, 169).scale(Scale.FILL).precision(Precision.INEXACT).build()
+        ImageRequest.Builder(app).data(quickUrl(url)).size(300, 169).scale(Scale.FILL).precision(Precision.INEXACT)
+            .allowHardware(false).build() // its blurred copy is made from its pixels
 
-    // Quick images live in their own small LRU (about 50 of them in 10 MB), so a page can hand one to the screen in the
-    // same frame focus moves: no request, no callback, nothing to wait for.
-    private val quicks = object : LruCache<String, ImageBitmap>(10 * 1024 * 1024) {
+    // Quick images live in their own small LRU (about 100 of them in 20 MB: Explore's two lists and a page of its grid),
+    // so a page can hand one to the screen in the same frame focus moves: no request, no callback, nothing to wait for.
+    private val quicks = object : LruCache<String, ImageBitmap>(20 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
     /** Time for telling fast scrolling apart from single steps (a test swaps in its own clock). */
     var clock: () -> Long = { android.os.SystemClock.uptimeMillis() }
     fun peekQuick(url: String?): ImageBitmap? = url?.let { quicks.get(quickUrl(it)) }
+    // Their blurred copies (page backgrounds): about 60 KB each, blurred once off the UI thread, so a background costs
+    // the graphics chip no more than any small picture. A live blur of the whole screen ran again on every frame of every fade.
+    private val blurs = object : LruCache<String, ImageBitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+    fun peekBlur(url: String?): ImageBitmap? = url?.let { blurs.get(quickUrl(it)) }
+    private suspend fun blur(url: String, b: ImageBitmap) {
+        if (blurs.get(url) != null) return
+        // .bg-blur: 48 px standard deviation on a 1920 px screen
+        blurs.put(url, kotlinx.coroutines.withContext(Dispatchers.Default) { SoftBlur.blurredBitmap(b.asAndroidBitmap(), 48f * b.width / 1920f).asImageBitmap() })
+    }
+
+    /** The quick image, decoded, with its blurred copy. */
     suspend fun quick(url0: String): ImageBitmap? {
         val url = quickUrl(url0)
-        quicks.get(url)?.let { return it }
+        quicks.get(url)?.let { blur(url, it); return it }
         val r = loader.execute(quickRequest(url).newBuilder().memoryCachePolicy(CachePolicy.DISABLED).build()) as? SuccessResult ?: return null
         val b = r.image.toBitmap().asImageBitmap()
         quicks.put(url, b)
+        blur(url, b)
         return b
     }
-    fun warmQuick(url: String?) { if (url != null && peekQuick(url) == null) scope.launch { runCatching { quick(url) } } }
+    fun warmQuick(url: String?) { if (url != null && (peekQuick(url) == null || peekBlur(url) == null)) scope.launch { runCatching { quick(url) } } }
 
     /** Warm just the logo (its file name from TMDB, then the image). */
     fun warmLogo(it: Item) {
@@ -173,6 +190,19 @@ object Images {
         for (it in items) img(it.poster)?.let { u -> scope.launch { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }
     }
 
+    /** Every one of these posters is decoded: they'd show in the same frame. */
+    fun postersReady(items: List<Item>, w: Float): Boolean {
+        val have = loader.memoryCache?.keys?.mapTo(HashSet()) { it.key } ?: return false
+        return items.all { val u = img(it.poster); u == null || sized(u, w.spx.toInt()) in have }
+    }
+
+    /** Fetch posters onto the box's storage only (they take no memory; showing them is then a few ms each). */
+    suspend fun stockPosters(items: List<Item>, w: Float, h: Float) {
+        for (it in items) img(it.poster)?.let { u ->
+            runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt()).newBuilder().size(8, 12).precision(Precision.INEXACT).memoryCachePolicy(CachePolicy.DISABLED).build()) }
+        }
+    }
+
     /** [warmPosters], waiting until every one is decoded. */
     suspend fun warmPostersNow(items: List<Item>, w: Float, h: Float) = kotlinx.coroutines.coroutineScope {
         items.mapNotNull { img(it.poster) }.map { u -> async { runCatching { loader.execute(posterRequest(u, w.spx.toInt(), h.spx.toInt())) } } }.forEach { d -> d.await() }
@@ -196,7 +226,8 @@ object Images {
     fun clearCache() {
         trim()
         runCatching { loader.diskCache?.clear() }
-        runCatching { app.cacheDir.listFiles()?.forEach { f -> if (f.name != "img") f.deleteRecursively() } }
+        Tmdb.clearApiCache()
+        runCatching { app.cacheDir.listFiles()?.forEach { f -> if (f.name != "img" && f.name != "api") f.deleteRecursively() } }
     }
 
     /** Everything in Mirror's cache folder, in MB (what Android's app info calls cache). */
@@ -204,10 +235,17 @@ object Images {
 
     private fun folderSize(f: java.io.File): Long = if (f.isFile) f.length() else (f.listFiles()?.sumOf { folderSize(it) } ?: 0L)
 
+    /** Pages kept ready off screen go too (set by MainActivity). */
+    var onTrim: (low: Boolean) -> Unit = {}
+    /** A small box (Android's own low-RAM flag): pages are built when they're visited, not ahead. */
+    val lowMemory by lazy { (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice }
+
     /** The system is short of memory: let go of decoded images (they reload from the disk cache). */
-    fun trim() {
+    fun trim(low: Boolean = false) {
+        onTrim(low)
         backdrops.evictAll()
         logos.evictAll()
+        quicks.evictAll()
         loader.memoryCache?.clear()
     }
 
@@ -334,7 +372,6 @@ private class QuickState {
     var url: String? = null
     var bmp: ImageBitmap? = null
     var prev: ImageBitmap? = null
-    var prevUrl: String? = null
     var anim: Animatable<Float, *>? = null
     var last = 0L
     var gen by mutableStateOf(0)
@@ -343,7 +380,6 @@ private class QuickState {
         val rapid = now - last < 250
         last = now
         prev = if (rapid || bmp == null || b == null) null else bmp
-        prevUrl = if (prev != null) url else null
         anim = if (prev != null) Animatable(0f) else null
         url = u; bmp = b
         gen++
@@ -352,13 +388,15 @@ private class QuickState {
 
 @Composable
 fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilter? = null,
-             /** Android 7-11 only: blur this much (CSS px, standard deviation) in software; 12+ blur live around it. */
+             /** The blurred copy instead (page backgrounds). */
+             blurred: Boolean = false,
+             /** Blurred less than that: this much (CSS px on a 1920 px screen, standard deviation). */
              softBlur: Float = 0f) {
     val st = remember { QuickState() }
     var loaded by remember { mutableStateOf(0) }
     loaded // a finished load recomposes, which swaps the image in below
     if (url != st.url) {
-        val b = Images.peekQuick(url)
+        val b = if (blurred) Images.peekBlur(url) else Images.peekQuick(url)
         if (url == null || b != null) st.swap(url, b)
     }
     LaunchedEffect(url) { if (url != null && st.url != url && runCatching { Images.quick(url) }.getOrNull() != null) loaded++ }
@@ -368,15 +406,13 @@ fun QuickArt(url: String?, modifier: Modifier = Modifier, colorFilter: ColorFilt
         a.animateTo(1f, tween(110, easing = CssEase))
         if (st.gen == gen) { st.prev = null; st.anim = null; loaded++ }
     }
-    // the quick image is 300 px wide across a 1920 px screen: scale the blur to its pixels
-    fun soft(b: ImageBitmap, u: String?): ImageBitmap =
-        if (softBlur <= 0f || SoftBlur.live || u == null) b else SoftBlur.blurred(u, b, softBlur * b.width / 1920f)
+    // about a millisecond, once per picture
+    fun soft(b: ImageBitmap) = if (softBlur <= 0f) b else SoftBlur.blurred("q" + System.identityHashCode(b), b, softBlur * b.width / 1920f)
     Box(modifier) {
-        st.prev?.let { Image(soft(it, st.prevUrl), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = colorFilter) }
-        st.bmp?.let { b0 ->
-            val b = soft(b0, st.url)
+        st.prev?.let { Image(soft(it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = colorFilter) }
+        st.bmp?.let { b ->
             val a = st.anim
-            Image(b, null, Modifier.fillMaxSize().graphicsLayer { alpha = a?.value ?: 1f }, contentScale = ContentScale.Crop, colorFilter = colorFilter)
+            Image(soft(b), null, Modifier.fillMaxSize().graphicsLayer { alpha = a?.value ?: 1f }, contentScale = ContentScale.Crop, colorFilter = colorFilter)
         }
     }
 }

@@ -124,7 +124,6 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     }
     val upd = Updater.status.value
     LaunchedEffect(done) { if (done.isNotEmpty()) { delay(2200); done = "" } }
-    LaunchedEffect(sec) { cacheMb = Images.cacheMb() }
 
     fun pickApp() {
         val view = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(android.net.Uri.parse("https://example.com/trailer.mp4"), "video/*")
@@ -265,7 +264,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         }
     }
 
-    val here = !nav.side.open
+    entry.putAway = { sec = 0; i = 0; inRows = false; editing = false; confirm = null; menu = null; testing = false; crashLines = null; apps = null; devTaps = 0 }
+    val here by nav.focusOn(entry)
+    LaunchedEffect(sec, here) { cacheMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Images.cacheMb() } }
     nav.handler(entry.uid) { k ->
         if (editing) {
             when (k) {

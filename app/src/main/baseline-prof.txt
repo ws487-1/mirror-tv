@@ -1,0 +1,4 @@
+# Mirror's own code compiled ahead of time once installed, not interpreted on first use (first visits to a page were slow).
+# Compose and the other libraries bring their own rules.
+HSPLim/wills/mirror/**;->**(**)**
+Lim/wills/mirror/**;

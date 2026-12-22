@@ -71,20 +71,12 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
     val art = remember { ArtState() }
     fun snap() = art.snap(L_ART, maxW = 230f, maxH = 84f, left = 26f, bottom = 22f, textSize = 30f)
 
-    var info by remember { mutableStateOf<List<String>>(emptyList()) }
-    var rating by remember { mutableStateOf<im.wills.mirror.data.Ratings?>(null) }
-    // the info line comes from the shared cache, filled for the whole page ahead of time (no pop-in while moving)
-    fun libInfo(it: im.wills.mirror.data.Item, inf: Tmdb.Info?) = inf?.parts?.let { p -> if (it.type == "tv" && p.size < 3) p.take(1) + "Series" + p.drop(1) else p }
-        ?: listOfNotNull(it.year.ifEmpty { null }, if (it.type == "tv") "Series" else "Movie")
     LaunchedEffect(item?.key) {
         val it = item ?: return@LaunchedEffect
-        val cached = Tmdb.peekInfo(it)
-        info = libInfo(it, cached); rating = cached?.ratings
         // neighbours' logos and quick artwork, so flicking through stays instant
         for (k in intArrayOf(1, -1, 2, -2, L_COLS, -L_COLS, 3)) items.getOrNull(fi + k)?.let { n ->
             Images.warmQuick(img(n.backdrop)); Images.warmLogo(n)
         }
-        if (cached == null) { val inf = runCatching { Tmdb.info(it) }.getOrNull(); info = libInfo(it, inf); rating = inf?.ratings }
         delay(150)
         Images.prefetch(it)
     }
@@ -100,7 +92,8 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
     entry.cardSnap = { snap() }
     entry.quick = { item?.takeIf { zone == "grid" }?.let { QuickTarget(it, libRect(fi), snap()) } }
 
-    val here = !nav.side.open
+    entry.putAway = { zone = "grid" }
+    val here by nav.focusOn(entry)
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { if (zone != "grid" && items.isNotEmpty()) zone = "grid" else nav.pop(); return@handler true }
         if (zone == "tabs") when (k) {
@@ -163,25 +156,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         // the focused title: its logo (or name) level with the top of the artwork, details under it
         if (item != null) {
             ArtCard(item, L_ART, art, hideLogo = nav.logoHeld(entry), radius = 6f, showLogo = false, res = "w780")
-            var logoPath by remember(item.key) { mutableStateOf(Tmdb.cachedLogo(item)) }
-            var logoDone by remember(item.key) { mutableStateOf(Tmdb.logoKnown(item)) }
-            LaunchedEffect(item.key) {
-                if (!logoDone) { logoPath = runCatching { Tmdb.logo(item.type, item.id) }.getOrNull(); logoDone = true }
-            }
-            val colW = L_ART.x - L_GAP - L_INFO_X
-            Column(Modifier.offset(L_INFO_X.px, L_EDGE.px).width(colW.px)) {
-                Box(Modifier.height(L_LOGO_H.px).width(colW.px)) {
-                    val lp = logoPath
-                    if (lp != null) LateLogo(img(lp), show = true, instant = true, maxW = 520f, maxH = L_LOGO_H, shadowAlpha = 0f)
-                    else if (logoDone) T(item.title, 40f, weight = 400, color = Color.White, lineHeight = 1f, maxLines = 2, ellipsis = true,
-                        modifier = Modifier.offset(y = (-.062f * 40f).px))
-                }
-                Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
-                    T(info.joinToString(" · "), 22f, weight = 400, color = Ink80)
-                    rating?.let { RatingChips(it, 17f, lead = 16f) }
-                }
-                T(item.overview, 22f, color = Ink80, lineHeight = 1.5f, maxLines = 4, ellipsis = true, modifier = Modifier.padding(top = 10.px))
-            }
+            FocusInfo(item, logos = true, L_INFO_X, L_EDGE, L_ART.x - L_GAP - L_INFO_X, titleSize = 40f, logoAt = Alignment.TopStart)
         }
 
         // posters

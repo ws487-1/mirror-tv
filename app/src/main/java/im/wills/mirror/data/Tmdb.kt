@@ -96,7 +96,16 @@ object Tmdb {
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // the default lets only 5 images load at once, so the one you're looking at queued behind those being readied
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 24 })
         .build()
+
+    /** TMDB's lists and pages also stay on the box for as long as TMDB says they're good, so they open at once next time. */
+    private val api: OkHttpClient by lazy {
+        val dir = runCatching { im.wills.mirror.ui.Images.app.cacheDir.resolve("api") }.getOrNull()
+        if (dir == null) http else http.newBuilder().cache(okhttp3.Cache(dir, 20L * 1024 * 1024)).build()
+    }
+    fun clearApiCache() { runCatching { api.cache?.evictAll() } }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isV4 = TMDB_KEY.startsWith("eyJ")
@@ -131,7 +140,7 @@ object Tmdb {
         val d = synchronized(cache) { cache.getOrPut(key) {
             scope.async {
                 val req = Request.Builder().url(url).apply { if (isV4) header("Authorization", "Bearer $TMDB_KEY") }.build()
-                http.newCall(req).execute().use { r ->
+                api.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) throw RuntimeException("TMDB ${r.code}")
                     JSONObject(r.body.string())
                 }
@@ -448,6 +457,18 @@ object Tmdb {
         RowPage(out, page, ok.maxOf { it.totalPages })
     }
 
+    /** The title a list opens on, from its first page alone: no content lookups, so dozens of lists can be asked. */
+    suspend fun exploreHead(defs: List<RowDef>): Item? {
+        val g = genres()
+        for (def in defs) {
+            val d = runCatching { get(def.path, def.params + ("page" to "1")) }.getOrNull() ?: continue
+            val items = ArrayList<Item>()
+            d.optJSONArray("results")?.forEachObj { x -> if (usable(x, def.type)) items += normalize(x, def.type, g) }
+            quickScreen(items).firstOrNull { it.backdrop != null }?.let { return it }
+        }
+        return null
+    }
+
     /** Explore's info line for a title, built whole (year, runtime, rating, IMDb) so it appears in one piece. */
     class Info(val parts: List<String>, val ratings: Ratings?)
     private val infoCache = object : LinkedHashMap<String, Info>(64, .75f, true) {
@@ -477,14 +498,20 @@ object Tmdb {
     //  - its US certification is NC-17 or X, or its UK one is R18, or its French theatrical one is 18, or
     //  - TMDB tags it "softcore" or "unsimulated sex".
     // Series only use the adult flag and the two tags (TV ratings don't separate sex from violence).
-    private val explicitCache = lru<String, Boolean>(4000)
+    private val explicitCache = lru<String, Boolean>(9000)
     private val explicitGate = kotlinx.coroutines.sync.Semaphore(8)
     private val EXPLICIT_TAGS = setOf(155477, 282903)
+
+    /** Answers from earlier days (see [CheckStore]). */
+    internal fun knownCheck(key: String, bad: Boolean, home: Boolean?) {
+        explicitCache[key] = bad
+        if (home != null) digitalCache[key] = home
+    }
 
     // Not out on digital (Settings > Content): a film counts as out once any country has a digital, physical or
     // TV release dated today or earlier on TMDB. Only films from the last 9 months are checked: older ones are
     // taken as out (smaller films often have no home-release dates entered at all). Series are out once aired.
-    private val digitalCache = lru<String, Boolean>(4000)
+    private val digitalCache = lru<String, Boolean>(9000)
     private const val DIGITAL_DAYS = 270L
     private fun recentFilm(it: Item) = it.type == "movie" && !it.isPerson && it.release.isNotEmpty() &&
         it.release > java.time.LocalDate.now().minusDays(DIGITAL_DAYS).toString()
@@ -532,6 +559,7 @@ object Tmdb {
         }
         explicitCache[it.key] = bad
         if (it.type == "movie") digitalCache[it.key] = home
+        CheckStore.put(it.key, bad, home || it.type != "movie")
         return bad
     }
 
@@ -777,5 +805,38 @@ object RatingStore {
         val pr = prefs ?: return
         if (pr.all.size > 4000) pr.edit().clear().apply()
         pr.edit().putString(id, "${System.currentTimeMillis()}|$r").apply()
+    }
+}
+
+/**
+ * The content checks' answers (Settings > Content), kept on the box: a new list needs around 40 of them, and asking again
+ * every day is what made first visits slow. "Explicit" and "out on digital" don't change back, so they stay; "not out
+ * yet" is only good for a day. One short line per title, appended as they come.
+ */
+object CheckStore {
+    private const val MAX = 9000
+    private var file: java.io.File? = null
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "checks").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private fun today() = System.currentTimeMillis() / 86_400_000L
+
+    fun init(ctx: android.content.Context) {
+        val f = java.io.File(ctx.filesDir, "checks.txt")
+        file = f
+        io.execute { runCatching {
+            if (!f.exists()) return@execute
+            val all = f.readLines()
+            val lines = all.takeLast(MAX)
+            for (l in lines) {
+                val p = l.split(' ')
+                if (p.size != 4) continue
+                val home = p[2] == "1"
+                Tmdb.knownCheck(p[0], p[1] == "1", if (home) true else if (p[3].toLongOrNull() == today()) false else null)
+            }
+            if (all.size > MAX * 3 / 2) f.writeText(lines.joinToString("\n", postfix = "\n"))
+        } }
+    }
+    fun put(key: String, bad: Boolean, home: Boolean) {
+        val f = file ?: return
+        io.execute { runCatching { f.appendText("$key ${if (bad) 1 else 0} ${if (home) 1 else 0} ${today()}\n") } }
     }
 }

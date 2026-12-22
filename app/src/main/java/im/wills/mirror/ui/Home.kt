@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -66,11 +66,12 @@ val blurBgFilter = ColorFilter.colorMatrix(
 
 /** .bg-blur + .bg-shade: the blurred, darkened backdrop behind Home-like screens. */
 @Composable
-fun BlurBackdrop(url: String?, heavyShade: Boolean = false, shade: Boolean = true) {
-    val blur = ((48f - .5f) / .57735f).spx
-    Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(blur, blur, TileMode.Decal); scaleX = 1.15f; scaleY = 1.15f }) {
-        // blurred this much, the small quick image looks the same as the full one, and it changes instantly
-        QuickArt(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter, softBlur = 48f)
+fun BlurBackdrop(url: String?, heavyShade: Boolean = false, shade: Boolean = true,
+                 /** Drawn over the picture, under the shade. */
+                 over: Modifier = Modifier) {
+    Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.15f; scaleY = 1.15f }) {
+        QuickArt(url, Modifier.fillMaxSize(), colorFilter = blurBgFilter, blurred = true)
+        Box(Modifier.fillMaxSize().then(over))
     }
     if (shade) Box(
         Modifier.fillMaxSize().background(
@@ -196,15 +197,19 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     val col = cur?.let { colOf(it) } ?: 0
     val card = cur?.cards?.getOrNull(col)
     val shown: Item? = card?.item ?: list?.firstOrNull()
-    val here = !nav.side.open // the menu has focus otherwise
+    val here by nav.focusOn(entry) // the menu has focus otherwise
 
     // the rows open (t 0 to 1) once focus goes below the first row
     val collapsed = row > 0
-    val t by animateFloatAsState(if (collapsed) 1f else 0f, tween(520, easing = RailEase), label = "collapse")
-    val fr by animateFloatAsState(row.coerceAtLeast(1).toFloat(), tween(420, easing = RailEase), label = "rows")
+    // read only while laying out and drawing: the move costs no composition per frame
+    val tNow = animateFloatAsState(if (collapsed) 1f else 0f, tween(520, easing = RailEase), label = "collapse")
+    val frNow = animateFloatAsState(row.coerceAtLeast(1).toFloat(), tween(420, easing = RailEase), label = "rows")
     // the focused row's cards: only the first row is ever focused at rest
     val size = cur?.size(open = row > 0) ?: POSTERS_REST
-    val heroRect = CARD_RECT.lerp(HERO_SMALL, t)
+    val atRest by remember { derivedStateOf { tNow.value < .01f } }
+    val logoGone by remember { derivedStateOf { tNow.value > .35f } }
+    val restRow by remember { derivedStateOf { tNow.value < .6f } }
+    val openRow by remember { derivedStateOf { tNow.value > .15f } }
 
     // keep what's next warm: art and logos of the titles near focus, info lines for the page in view
     LaunchedEffect(list) { list?.forEach { Images.warmQuick(img(it.backdrop)) } }
@@ -282,13 +287,13 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
         // the art: full size at rest, Library-sized top left once the rows open. Trailers only play at rest.
         var trailerOn by remember { mutableStateOf(false) }
-        val trailerActive = here && touched && !collapsed && t < .01f && greet == GreetPhase.Done && nav.top === entry
+        val trailerActive = here && touched && !collapsed && atRest && greet == GreetPhase.Done && nav.top === entry
         val resumeAtRest = card?.takeIf { cur?.personal == true && it.line != null || it.progress > 0f }
-        ArtCard(shown, heroRect, art, fadeMs = 260, hideLogo = nav.logoHeld(entry) || t > .35f, fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
+        ArtCard(shown, CARD_RECT, art, moving = { CARD_RECT.lerp(HERO_SMALL, tNow.value) }, fadeMs = 260, hideLogo = nav.logoHeld(entry) || logoGone, fadeLogo = trailerOn, logos = im.wills.mirror.data.Settings.logosHome.value,
             logoBottom = if (resumeAtRest != null) ART_LOGO_BOTTOM + 78f else ART_LOGO_BOTTOM,
             video = { TrailerLayer(shown, trailerActive, im.wills.mirror.data.Settings.trailerHome.value, onPlaying = { trailerOn = it }) })
         // at rest, a card you're part-way through shows where you are, on the art
-        resumeAtRest?.let { rc -> Column(Modifier.offset((CARD_RECT.x + ART_LOGO_LEFT).px, (CARD_RECT.y + CARD_RECT.h - ART_LOGO_BOTTOM - 64f).px).graphicsLayer { alpha = (1f - t * 3f).coerceIn(0f, 1f) }) {
+        resumeAtRest?.let { rc -> Column(Modifier.offset((CARD_RECT.x + ART_LOGO_LEFT).px, (CARD_RECT.y + CARD_RECT.h - ART_LOGO_BOTTOM - 64f).px).graphicsLayer { alpha = (1f - tNow.value * 3f).coerceIn(0f, 1f) }) {
             T(rc.line ?: "", 26f, weight = 400, color = Color.White, shadow = logoShadow)
             Row(Modifier.padding(top = 14.px), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(360.px, 5.px).background(Color.White.copy(.25f))) { Box(Modifier.fillMaxHeight().fillMaxWidth(rc.progress.coerceIn(0f, 1f)).background(Color.White)) }
@@ -296,31 +301,28 @@ fun HomeScreen(nav: Nav, entry: Entry) {
             }
         } }
         // beside the small art: logo, line, progress and synopsis of the focused title
-        if (t > .01f) HeroInfo(card ?: ExtCard(shown, shown.backdrop, shown.year), Modifier.graphicsLayer { alpha = ((t - .82f) / .18f).coerceIn(0f, 1f); translationY = (1f - t) * 60.spx })
+        if (!atRest) HeroInfo(card ?: ExtCard(shown, shown.backdrop, shown.year), Modifier.graphicsLayer { val t = tNow.value; alpha = ((t - .82f) / .18f).coerceIn(0f, 1f); translationY = (1f - t) * 60.spx })
 
         // the rows: at rest only the first, under the art; open, the one above and the focused one
-        rows.forEachIndexed { i, r ->
-            if (i > fr + 2 || i < fr - 3) return@forEachIndexed
-            val restY = REST_Y + i * 330f
-            val openY = r.openY(i - fr)
-            val y = restY + (openY - restY) * t
-            // rows leaving upwards fade as they pass the art; the next row down never peeks in at the bottom
-            val a = minOf(((y - 170f) / 150f).coerceIn(0f, 1f), ((1050f - y) / 300f).coerceIn(0f, 1f))
-            if (a <= 0f) return@forEachIndexed
+        /** Where row [i] is right now, and how visible. */
+        fun rowY(i: Int): Float { val restY = REST_Y + i * 330f; return restY + (rows[i].openY(i - frNow.value) - restY) * tNow.value }
+        // rows leaving upwards fade as they pass the art; the next row down never peeks in at the bottom
+        fun rowAlpha(i: Int): Float { val y = rowY(i); return minOf(((y - 170f) / 150f).coerceIn(0f, 1f), ((1050f - y) / 300f).coerceIn(0f, 1f)) }
+        val onScreen by remember(rows) { derivedStateOf { rows.indices.filter { i -> i <= frNow.value + 2 && i >= frNow.value - 3 && rowAlpha(i) > 0f } } }
+        for (i in onScreen) {
+            val r = rows.getOrNull(i) ?: continue
             val focusCol = colOf(r)
             key(r.id) {
-                val m = Modifier.offset(0.px, y.px)
-                if (i > 0) HomeRow(r, r.size(true), focusCol, edgeLeft = nav.side.enabled, lit = here && i == row, modifier = m.graphicsLayer { alpha = a })
+                if (i > 0) HomeRow(r, r.size(true), focusCol, edgeLeft = nav.side.enabled, lit = here && i == row, modifier = Modifier.graphicsLayer { translationY = rowY(i).spx; alpha = rowAlpha(i) })
                 else {
                     // The first row is larger once the rows are open: the two sizes trade places as it travels, each
                     // scaled to match the other, so the cards seem to grow (cheap: only layers move, nothing is laid out again).
                     val rest = r.size(false); val open = r.size(true)
                     val k = open.w / rest.w
-                    val grow = 1f + (k - 1f) * t
-                    if (t < .6f) HomeRow(r, rest, focusCol, edgeLeft = nav.side.enabled, lit = here && row == 0, label = false,
-                        modifier = m.graphicsLayer { alpha = a * (1f - t / .6f); growFrom(grow) })
-                    if (t > .15f) HomeRow(r, open, focusCol, edgeLeft = nav.side.enabled, lit = here && row == 0, labelAlpha = ((t - .5f) * 2f).coerceIn(0f, 1f),
-                        modifier = m.graphicsLayer { alpha = a * ((t - .15f) / .45f).coerceIn(0f, 1f); growFrom(grow / k) })
+                    if (restRow) HomeRow(r, rest, focusCol, edgeLeft = nav.side.enabled, lit = here && row == 0, label = false, modifier = Modifier.graphicsLayer {
+                        val t = tNow.value; translationY = rowY(0).spx; alpha = rowAlpha(0) * (1f - t / .6f).coerceIn(0f, 1f); growFrom(1f + (k - 1f) * t) })
+                    if (openRow) HomeRow(r, open, focusCol, edgeLeft = nav.side.enabled, lit = here && row == 0, labelAlpha = { ((tNow.value - .5f) * 2f).coerceIn(0f, 1f) }, modifier = Modifier.graphicsLayer {
+                        val t = tNow.value; translationY = rowY(0).spx; alpha = rowAlpha(0) * ((t - .15f) / .45f).coerceIn(0f, 1f); growFrom((1f + (k - 1f) * t) / k) })
                 }
             }
         }
@@ -334,22 +336,29 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
 /** Logo (or title), the line (episode and time left, or year · type · genre), progress, synopsis: beside the small art. */
 @Composable
-internal fun HeroInfo(c: ExtCard, modifier: Modifier, right: Float = 1600f) {
+internal fun HeroInfo(card: ExtCard, modifier: Modifier, right: Float = 1600f) {
+    // offset first, then the caller's fade layer: a layer placed before the offset would sit at 0,0 and cut the text off
+    androidx.compose.animation.Crossfade(card, Modifier.offset(INFO_X.px, EDGE.px).then(modifier).width((right - INFO_X).px), tween(infoFade(card.item.key), easing = CssEase), label = "hero") { HeroInfoOf(it) }
+}
+
+@Composable
+private fun HeroInfoOf(c: ExtCard) {
     val it = c.item
     var info by remember(it.key) { mutableStateOf(Tmdb.peekInfo(it)) }
     LaunchedEffect(it.key) { if (info == null) info = runCatching { Tmdb.info(it) }.getOrNull() }
     val logo by produceState(Tmdb.cachedLogo(it), it.key) { value = runCatching { Tmdb.logo(it.type, it.id) }.getOrNull() }
-    // offset first, then the caller's fade layer: a layer placed before the offset would sit at 0,0 and cut the text off
-    Column(Modifier.offset(INFO_X.px, EDGE.px).then(modifier).width((right - INFO_X).px)) {
+    Column {
         Box(Modifier.height(INFO_LOGO_H.px), contentAlignment = Alignment.CenterStart) {
             val logoUrl = img(logo)
             if (logoUrl != null && im.wills.mirror.data.Settings.logosHome.value) LateLogo(logoUrl, show = true, instant = true, maxW = 480f, maxH = INFO_LOGO_H)
             else T(it.title, 48f, weight = 500, lineHeight = 1.05f, maxLines = 1, ellipsis = true)
         }
-        Row(Modifier.padding(top = 14.px).height(34.px), verticalAlignment = Alignment.CenterVertically) {
-            val line = if (c.line != null) listOfNotNull(c.line, c.left).joinToString(" · ") else info?.parts?.joinToString(" · ") ?: it.year
-            T(line, 24f, weight = 400, color = Ink80, maxLines = 1, ellipsis = true)
-            if (c.line == null) info?.ratings?.let { r -> RatingChips(r, 18f, lead = 18f) }
+        androidx.compose.animation.Crossfade(info, Modifier.padding(top = 14.px), tween(INFO_MS, easing = CssEase), label = "line") { inf ->
+            Row(Modifier.height(34.px), verticalAlignment = Alignment.CenterVertically) {
+                val line = if (c.line != null) listOfNotNull(c.line, c.left).joinToString(" · ") else inf?.parts?.joinToString(" · ") ?: it.year
+                T(line, 24f, weight = 400, color = Ink80, maxLines = 1, ellipsis = true)
+                if (c.line == null) inf?.ratings?.let { r -> RatingChips(r, 18f, lead = 18f) }
+            }
         }
         if (c.progress > 0f) Box(Modifier.padding(top = 8.px).size(300.px, 5.px).background(Color.White.copy(.25f))) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(c.progress.coerceIn(0f, 1f)).background(Color.White))
@@ -369,14 +378,14 @@ internal fun androidx.compose.ui.graphics.GraphicsLayerScope.growFrom(k: Float) 
 
 /** One row: its name, then cards paged sideways like every row (posters, or landscape cards for Continue watching). */
 @Composable
-internal fun HomeRow(r: ExtRow, z: RowSize, col: Int, lit: Boolean, modifier: Modifier, label: Boolean = true, labelAlpha: Float = 1f,
+internal fun HomeRow(r: ExtRow, z: RowSize, col: Int, lit: Boolean, modifier: Modifier, label: Boolean = true, labelAlpha: () -> Float = { 1f },
                      /** The left arrow also shows on the first page: the side menu is that way. */
                      edgeLeft: Boolean = false) {
     val wide = r.wide()
     val w = z.w; val h = z.h; val per = z.per
     // its full height, label to caption: a fading layer cuts off anything outside its box
     Box(modifier.fillMaxWidth().height((LABEL_H + h + 60f).px)) {
-        if (label) T(r.title, 26f, weight = 400, color = if (lit) Color.White else Ink80, modifier = Modifier.offset(EDGE.px, 0.px).graphicsLayer { alpha = labelAlpha })
+        if (label) T(r.title, 26f, weight = 400, color = if (lit) Color.White else Ink80, modifier = Modifier.offset(EDGE.px, 0.px).graphicsLayer { alpha = labelAlpha() })
         Box(Modifier.offset(0.px, LABEL_H.px)) {
             Rail(count = r.cards.size, step = z.step, focus = col, per = per, width = 1920f - 2 * EDGE, height = h + (if (wide) 50f else 0f),
                 pad = 24f, // room for the grown, outlined card
