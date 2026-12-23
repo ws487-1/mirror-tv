@@ -26,6 +26,11 @@ val publicEdition = when (val e = (project.findProperty("edition") as String?) ?
     else -> error("Unknown edition '$e' (main or public)")
 }
 
+// A one-off copy that already follows a remote addon list (RemoteAddons): its address comes from the environment at build
+// time, never from a file here, as the repo and its releases are public. Empty in every published build.
+val remoteList = System.getenv("MIRROR_REMOTE_LIST").orEmpty().trim()
+require(remoteList.none { it == '"' || it == '\\' || it == '$' || it.isWhitespace() }) { "MIRROR_REMOTE_LIST is not a web address" }
+
 android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -51,6 +56,7 @@ android {
         buildConfigField("String", "DEFAULT_NAME", if (publicEdition) "\"\"" else "\"Will\"")
         // folder on the main branch holding this edition's version.json and APKs
         buildConfigField("String", "UPDATES_DIR", if (publicEdition) "\"updates/public\"" else "\"updates\"")
+        buildConfigField("String", "REMOTE_LIST", "\"$remoteList\"")
         buildConfigField("boolean", "SAMPLE_WATCH", "${!publicEdition}")
         // TV boxes are ARM; leaving out x86 keeps libVLC's native code (and the update download) about half the size
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

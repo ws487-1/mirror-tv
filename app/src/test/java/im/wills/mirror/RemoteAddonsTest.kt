@@ -107,6 +107,25 @@ class RemoteAddonsTest {
         Addons.init(app); assertTrue(names.isEmpty())
     }
 
+    /** A one-off build with its own list: followed from first launch, and still after updating to a normal build. */
+    @Test fun preset() {
+        pages["/list"] = "nothing here yet" // no links yet
+        RemoteAddons.init(app, "$at/list")
+        assertTrue(RemoteAddons.following.value); assertFalse(sync().ok); assertTrue(names.isEmpty())
+        list("A", "B"); assertTrue(sync().ok); assertEquals(listOf("A", "B"), names)
+        // updated to a normal build, which has no address of its own
+        Addons.init(app); RemoteAddons.init(app, "")
+        assertTrue(RemoteAddons.following.value); assertEquals(listOf("A", "B"), names)
+        list("C"); sync(); assertEquals(listOf("C"), names)
+        // stopped by hand: opening the one-off build again doesn't bring it back
+        RemoteAddons.stop(); RemoteAddons.init(app, "$at/list")
+        assertFalse(RemoteAddons.following.value); assertTrue(names.isEmpty())
+        // a copy with another address, over a box that follows one already: the new one wins
+        RemoteAddons.init(app, "$at/other"); pages["/other"] = link("B"); sync(); assertEquals(listOf("B"), names)
+        // a normal build on a new box follows nothing
+        Addons.clear(); RemoteAddons.init(app, ""); assertFalse(RemoteAddons.following.value)
+    }
+
     @Test fun readsAnyLayout() {
         val a = "https://a.example/k,1/manifest.json"; val b = "https://b.example/manifest.json"
         for (t in listOf("$a\n$b", "$a\r\n\r\n# note\r\n$b\r\n", "[\"$a\", \"$b\"]", "First: $a\n- $b,", "$a $b", "$a$b", "stremio://a.example/k,1/manifest.json\nb.example/manifest.json", "\uFEFF$a\n$b\n$a"))

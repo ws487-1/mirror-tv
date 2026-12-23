@@ -41,9 +41,12 @@ object RemoteAddons {
     val following = mutableStateOf(false)
     val status = mutableStateOf("")
 
-    fun init(ctx: Context) {
+    /** [preset]: a one-off build's own list. Saved like a pasted one, once, so it outlives an update to a normal build and can be stopped. */
+    fun init(ctx: Context, preset: String = im.wills.mirror.BuildConfig.REMOTE_LIST) {
         job?.cancel(); lastOpen = 0
         prefs = ctx.getSharedPreferences("addons", Context.MODE_PRIVATE)
+        if (preset.isNotEmpty() && prefs.getInt("preset", 0) != preset.hashCode())
+            prefs.edit().putString("remote", preset).putInt("preset", preset.hashCode()).apply()
         following.value = address() != null
         status.value = ""
     }

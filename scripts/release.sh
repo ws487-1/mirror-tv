@@ -11,6 +11,7 @@ set -euo pipefail
 N="$1"; NOTES="${2:-Mirror v$N}"
 REPO=ws487-1/mirror-tv
 cd "$(dirname "$0")/.."
+unset MIRROR_REMOTE_LIST # only for private one-off copies: a published build never carries a list address
 # Android 7+ guard (round 20): walk the app on API 24 and 35 first; assembleRelease also fails on any unguarded
 # newer-Android call (lint NewApi is fatal in app/build.gradle.kts)
 ./gradlew --no-daemon -q :app:testDebugUnitTest --tests '*Android7Smoke*'
