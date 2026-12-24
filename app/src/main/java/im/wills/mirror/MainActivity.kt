@@ -70,6 +70,11 @@ class MainActivity : ComponentActivity() {
         im.wills.mirror.data.RemoteAddons.opened()
     }
 
+    override fun onResume() {
+        super.onResume()
+        im.wills.mirror.ui.Screensaver.shown()
+    }
+
     override fun onStop() {
         super.onStop()
         im.wills.mirror.ui.Screensaver.hidden()

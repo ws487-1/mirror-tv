@@ -44,7 +44,8 @@ object Screensaver {
     fun poke() { lastKey = android.os.SystemClock.uptimeMillis() }
     /**
      * Mirror is on screen. Idle time only counts while it is: it used to go on counting behind other apps, so the screensaver
-     * started there, unseen, and was the first thing up when you came back (Will, v43).
+     * started there, unseen, and was the first thing up when you came back (Will, v43). Every return starts the count again from
+     * zero, also from something that only lay over Mirror (onResume), such as the assistant or a system panel.
      */
     @Volatile private var front = false
     fun shown() { poke(); active.value = false; front = true }
@@ -58,6 +59,7 @@ fun ScreensaverLayer(playing: Boolean) {
     val after = Settings.saverAfter.value
     LaunchedEffect(after, playing) {
         Screensaver.active.value = false
+        Screensaver.poke() // a film that ended by itself had no key for hours: count from now
         if (after <= 0 || playing) return@LaunchedEffect
         while (true) {
             delay(5000)

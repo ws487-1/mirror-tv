@@ -23,5 +23,10 @@ class ScreensaverTest : ShotBase() {
         idle(6); check(Screensaver.active.value) { "never starts" }
         s.moveToState(Lifecycle.State.CREATED); s.moveToState(Lifecycle.State.RESUMED)
         check(!Screensaver.active.value) { "still up on return" }
+        // from zero on every return, not on from where it was: 4 + 4 minutes is not 5
+        idle(4); s.moveToState(Lifecycle.State.CREATED); s.moveToState(Lifecycle.State.RESUMED)
+        idle(4); check(!Screensaver.active.value) { "went on counting after another app" }
+        s.moveToState(Lifecycle.State.STARTED); s.moveToState(Lifecycle.State.RESUMED)
+        idle(4); check(!Screensaver.active.value) { "went on counting after a panel over Mirror" }
     }
 }

@@ -1,5 +1,8 @@
 # Changelog
 
+## Next
+- Screensaver: its timer also starts again from zero after a panel that only covered Mirror, and when a film or trailer ends by itself.
+
 ## v43
 - Home and the original Home rebuilt for smooth movement: a press only moves finished layers, and the rows next to you are built while the remote rests.
 - Explore: holding Up or Down scrolls the genre and sub-genre lists evenly and stops on a word. While you race, the page holds still, a spinner shows, and the art, background, info and posters come back together.
