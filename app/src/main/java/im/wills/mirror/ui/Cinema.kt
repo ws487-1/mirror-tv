@@ -65,6 +65,13 @@ import kotlin.math.abs
 
 /** Where focus is on Home, and how far everything has got on its way there. Read it in drawing and in small derived states only. */
 internal class Cinema(val hero: Rect) {
+    /** Where the big art's left edge is right now: Sides switched moves it with the buttons beside it. Its right edge stays. */
+    var edge: () -> Float = { hero.x }
+    fun heroNow(): Rect { val x = edge(); return if (x == hero.x) hero else Rect(x, hero.y, hero.x + hero.w - x, hero.h) }
+    /** Back to rest at once, unseen: the next change of row jumps instead of gliding, until a key moves focus again. */
+    var jump = false; private set
+    fun rest() { if (open) { jump = true; rowId = null } }
+
     var rows by mutableStateOf<List<ExtRow>>(emptyList())
     var rowId by mutableStateOf<String?>(null)
     val cols = mutableStateMapOf<String, Int>()
@@ -101,6 +108,7 @@ internal class Cinema(val hero: Rect) {
     private var steps = 0
     /** A key moved focus. */
     fun step(scope: kotlinx.coroutines.CoroutineScope) {
+        jump = false
         val now = Images.clock()
         if (now - last < 200) run = true
         last = now
@@ -137,8 +145,8 @@ private fun <T> glide(threshold: T? = null) = spring<T>(dampingRatio = 1f, stiff
 /** Runs the springs, and keeps what's around focus in memory. */
 @Composable
 internal fun CinemaMotion(c: Cinema) {
-    LaunchedEffect(c) { snapshotFlow { c.open }.collectLatest { c.t.animateTo(if (it) 1f else 0f, glide()) } }
-    LaunchedEffect(c) { snapshotFlow { c.row.coerceAtLeast(1) }.collectLatest { c.fr.animateTo(it.toFloat(), glide()) } }
+    LaunchedEffect(c) { snapshotFlow { c.open }.collectLatest { if (c.jump) c.t.snapTo(if (it) 1f else 0f) else c.t.animateTo(if (it) 1f else 0f, glide()) } }
+    LaunchedEffect(c) { snapshotFlow { c.row.coerceAtLeast(1) }.collectLatest { if (c.jump) c.fr.snapTo(it.toFloat()) else c.fr.animateTo(it.toFloat(), glide()) } }
 
     val rows = c.rows
     LaunchedEffect(c.list) { c.list?.toList()?.forEach { Images.warmQuick(img(it.backdrop)) } }
@@ -199,7 +207,7 @@ internal fun CinemaArt(c: Cinema, trailer: () -> Boolean) {
     val pic = rememberPicture(url, full = true, calm = { c.calm() })
     Box(Modifier.offset(hero.x.px, (hero.y + (hero.h - fullH) / 2).px).size(hero.w.px, fullH.px).graphicsLayer {
         val t = c.t.value
-        val r = hero.lerp(HERO_SMALL, t)
+        val r = c.heroNow().lerp(HERO_SMALL, t)
         val s = r.w / hero.w
         scaleX = s; scaleY = s
         translationX = (r.x + r.w / 2 - hero.x - hero.w / 2).spx
@@ -254,7 +262,7 @@ internal fun CinemaCaption(c: Cinema, held: () -> Boolean) {
     fun cap(card: ExtCard) = Cap(card.item, c.resume(card))
     val trailer = remember { Animatable(1f) }
     LaunchedEffect(c.trailerOn) { trailer.animateTo(if (c.trailerOn) 0f else 1f, tween(500, easing = CssEase)) }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (held()) 0f else (1f - c.t.value * 3f).coerceIn(0f, 1f) * trailer.value; compositingStrategy = CompositingStrategy.ModulateAlpha }) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (held()) 0f else (1f - c.t.value * 3f).coerceIn(0f, 1f) * trailer.value; translationX = (c.edge() - c.hero.x).spx; compositingStrategy = CompositingStrategy.ModulateAlpha }) {
         Deck(c, now = { if (c.open) null else c.card?.let(::cap) ?: c.shown?.let { Cap(it, null) } }, next = {
             val r = c.rows.firstOrNull()
             // with the rows open: the title you'd come back to
@@ -330,7 +338,7 @@ private fun HeroInfoOf(c: ExtCard) {
 
 /** Every row, all the time: at rest only the first shows, under the art; open, the one above and the focused one. */
 @Composable
-internal fun CinemaRows(c: Cinema, here: () -> Boolean, edgeLeft: Boolean = false) {
+internal fun CinemaRows(c: Cinema, here: () -> Boolean, edgeLeft: () -> Boolean = { false }) {
     val rows = c.rows
     // rows further down join one by one while nothing moves (sooner if focus gets there first)
     var built by remember { mutableIntStateOf(1) }
@@ -371,7 +379,7 @@ private fun GraphicsLayerScope.growFrom(k: Float) {
  * either side is built once a slide has settled, two cards a frame, so turning the page only moves a layer.
  */
 @Composable
-private fun HomeStrip(c: Cinema, r0: ExtRow, z: RowSize, i: Int, lit: () -> Boolean, layer: GraphicsLayerScope.() -> Unit, label: Boolean = true, labelAlpha: () -> Float = { 1f }, edgeLeft: Boolean) {
+private fun HomeStrip(c: Cinema, r0: ExtRow, z: RowSize, i: Int, lit: () -> Boolean, layer: GraphicsLayerScope.() -> Unit, label: Boolean = true, labelAlpha: () -> Float = { 1f }, edgeLeft: () -> Boolean) {
     val r by rememberUpdatedState(r0)
     val wide = r0.wide()
     val w = z.w; val h = z.h; val per = z.per
@@ -408,7 +416,7 @@ private fun HomeStrip(c: Cinema, r0: ExtRow, z: RowSize, i: Int, lit: () -> Bool
                 }
             }
         }
-        val left by remember(z) { derivedStateOf { lit() && (page.value > 0 || edgeLeft) && !sideIcons() } }
+        val left by remember(z) { derivedStateOf { lit() && (page.value > 0 || edgeLeft()) && !sideIcons() } }
         val right by remember(z) { derivedStateOf { (page.value + 1) * per < r.cards.size || r.feed?.done == false } }
         PageArrow(EDGE / 2, LABEL_H + h / 2, left = true, on = left)
         PageArrow(1920f - EDGE / 2, LABEL_H + h / 2, left = false, on = right)

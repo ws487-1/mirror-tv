@@ -63,6 +63,9 @@ class Android7Smoke {
         // the original Home (Settings > Developer), then the usual one
         rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = true }; pause(1500); key(KeyEvent.KEYCODE_DPAD_LEFT); key(KeyEvent.KEYCODE_DPAD_DOWN, 2)
         rule.runOnUiThread { im.wills.mirror.data.Settings.originalHome.value = false }; pause(1500)
+        // Sides switched: into its buttons, down to Explore, back up to Home, back to the posters
+        rule.runOnUiThread { im.wills.mirror.data.Settings.sidesSwitched.value = true }; pause(1500); key(KeyEvent.KEYCODE_BACK); key(KeyEvent.KEYCODE_DPAD_DOWN); pause(800); key(KeyEvent.KEYCODE_DPAD_UP); pause(800); key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        rule.runOnUiThread { im.wills.mirror.data.Settings.sidesSwitched.value = false }; pause(1500)
         // Home: first row, the rows opened, back
         key(KeyEvent.KEYCODE_DPAD_RIGHT, 2); key(KeyEvent.KEYCODE_DPAD_DOWN, 2); pause(1500)
         key(KeyEvent.KEYCODE_DPAD_UP, 3)

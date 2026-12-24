@@ -22,6 +22,7 @@ class EditionTest {
         assertEquals(if (public) "Good evening." else "Good evening, Will.", Greeting.text(Library.name.value, 20))
         assertEquals("https://raw.githubusercontent.com/ws487-1/mirror-tv/main/updates/${if (public) "public/" else ""}version.json", Updater.VERSION_URL)
         assertEquals(!public, BuildConfig.SAMPLE_WATCH)
+        assertEquals(!public, BuildConfig.SIDES_SWITCHED)
         assertTrue(Library.saved.isEmpty() && Library.recent.isEmpty() && Library.history().isEmpty())
         // clearing the name, or a full reset, goes back to the edition's own name
         Library.set(app, "name", "Sam"); assertEquals("Good evening, Sam.", Greeting.text(Library.name.value, 20))

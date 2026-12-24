@@ -57,6 +57,8 @@ internal const val POSTER_H = POSTER_W * 1.5f
 
 /** The art fills the width (round 23: the clock and menu that sat beside it are in the side menu now); its bottom sits one poster gap above the row. */
 private val CARD_RECT = Rect(EDGE, EDGE, 1920f - 2 * EDGE, ROW_Y - 26.4f - EDGE)
+/** Sides switched: the art to the right of the clock and buttons. */
+private val SWITCHED_RECT = Rect(PAGE_X_BIG, EDGE, 1920f - EDGE - PAGE_X_BIG, CARD_RECT.h)
 
 /** filter: blur(48px) brightness(.34) saturate(1.15) */
 val blurBgFilter = ColorFilter.colorMatrix(
@@ -150,7 +152,7 @@ internal fun rememberHomeRows(c: Cinema, items: List<Item>?): List<ExtRow> {
     LaunchedEffect(stamp) { ext = runCatching { HomeExtData.build() }.getOrNull() ?: ext }
     // Will (round 20): Continue watching first, then Recommended and the other rows. With nothing to resume,
     // Trending opens the list (it's what the artwork shows). The catalog rows after these are Will's pick (to come).
-    return remember(cw, ext, trend) {
+    return remember(cw, ext, trend, c) {
         val e = ext.orEmpty().associateBy { it.id }
         buildList {
             if (cw.isNotEmpty()) add(ExtRow("cw", "Continue watching", cw, personal = true))
@@ -177,7 +179,9 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     var error by remember { mutableStateOf(false) }
     /** A key has been pressed on Home: trailers wait for it, so none starts by itself when Mirror opens. */
     var touched by remember { mutableStateOf(false) }
-    val c = remember { Cinema(CARD_RECT) }
+    // Sides switched (Settings > Developer): the side menu, enlarged, stands to the left of the art while Home is at rest
+    val switched = nav.side.switched
+    val c = remember(switched) { if (switched) Cinema(SWITCHED_RECT).apply { edge = { nav.side.pageEdge() } } else Cinema(CARD_RECT) }
     val scope = rememberCoroutineScope()
     val greet = Greeting.phase.value
 
@@ -193,6 +197,8 @@ fun HomeScreen(nav: Nav, entry: Entry) {
 
     entry.cardSnap = { c.heroSnap() }
     entry.quick = { c.quick() }
+    nav.side.homeRows = { c.open }
+    if (switched) entry.putAway = { c.rest() }
     nav.handler(entry.uid) { k ->
         touched = true
         if (k == Key.Back) { nav.side.show(back = true); return@handler true }
@@ -225,12 +231,12 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     CinemaMotion(c)
     Box(Modifier.fillMaxSize()) {
         CinemaBackdrop(c)
-        Box(Modifier.fillMaxSize().sidePage(nav)) {
+        Box(Modifier.fillMaxSize().then(if (switched) Modifier.sideHome(nav) { c.t.value } else Modifier.sidePage(nav))) {
             CinemaInfo(c)
             // Trailers only play at rest
             CinemaArt(c, trailer = { here.value && touched && Greeting.phase.value == GreetPhase.Done && nav.top === entry })
             CinemaCaption(c, held = { nav.logoHeld(entry) })
-            CinemaRows(c, here = { here.value }, edgeLeft = nav.side.enabled)
+            CinemaRows(c, here = { here.value }, edgeLeft = { nav.side.enabled && !nav.side.big })
             // the way down: more rows below
             NavChevron(ChevronDir.Down, Modifier.align(Alignment.BottomCenter).padding(bottom = 2.px).graphicsLayer {
                 alpha = if (c.row >= c.rows.size - 1) 0f else if (c.open) .8f else 1f

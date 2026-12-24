@@ -20,7 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import im.wills.mirror.data.img
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** The five places, in menu order. */
@@ -135,9 +138,45 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
     /** Will's original Home (Settings > Developer) brings its own menu, so this one stays away. */
     val enabled get() = !Settings.originalHome.value
 
+    // ---- Sides switched (Settings > Developer; Will, round 25): Home's large clock and buttons are this menu, enlarged.
+    // They stand on Home's main screen all the time, with focus or without, and grow or shrink as you move to or from it.
+    val switched get() = im.wills.mirror.BuildConfig.SIDES_SWITCHED && enabled && Settings.sidesSwitched.value
+    /** Whether Home's rows are open (set by Home). */
+    var homeRows by mutableStateOf<() -> Boolean>({ false })
+    /** The page on show, or being moved to, is Home's main screen: the buttons are, or are becoming, large. */
+    val big: Boolean get() = switched && !homeRows() && (if (open && moved) sel == 0 else under().screen == Screen.Home)
+    /** The page on top, or the one a leaving page is uncovering. */
+    private fun under(): Entry { val s = nav.stack; val e = s.last(); return if (s.size > 1 && (e.leaving || e.phase == Phase.Closing)) s[s.size - 2] else e }
+    /** 0 = the menu's size, 1 = Home's. */
+    val grow = Animatable(1f)
+    /** How far the menu is in view: [t], but on Sides switched it's also there while Home is at rest. */
+    private val seen = Animatable(0f)
+    val shown get() = if (switched) seen.value else t.value
+    /** Title pages grow out of Home's art and shrink back into it: the buttons only fade then. */
+    var soft by mutableStateOf(false)
+        private set
+    /** Where the page beside the menu starts. */
+    fun pageEdge() = if (switched) PAGE_X + (PAGE_X_BIG - PAGE_X) * grow.value else PAGE_X
+
+    /** Runs the two while Sides switched is on. */
+    internal suspend fun drive() = kotlinx.coroutines.coroutineScope {
+        // nothing to grow while the menu is away: it comes in at the right size. Leaving, it keeps the size it had.
+        launch { snapshotFlow { if (open || big) big else null }.collectLatest { b ->
+            val to = when (b) { null -> return@collectLatest; true -> 1f; false -> 0f }
+            if (seen.value < .02f) grow.snapTo(to) else grow.animateTo(to, tween(OPEN_MS, easing = FlyEase))
+        } }
+        launch { snapshotFlow { open || big }.collectLatest { on ->
+            soft = (if (on) big else grow.value > .5f) && sectionOf(nav.top) < 0
+            if (on) seen.animateTo(1f, if (soft) tween(300, if (nav.top.phase == Phase.Closing) Nav.CLOSE_DELAY else 0, CssEase) else tween(OPEN_MS, easing = FlyEase))
+            else seen.animateTo(0f, if (soft) tween(200, easing = CssEase) else tween(CLOSE_MS, easing = FlyEase))
+        } }
+    }
+    /** Home is out of sight behind another section's page: the next visit starts at its main screen. */
+    private fun restHome() { if (switched) nav.stack.first().putAway() }
+
     private var byBack = false
     /** Focus has been moved to another button: from then on every button shows its own page. */
-    private var moved = false
+    private var moved by mutableStateOf(false)
     private var rest: Job? = null
     private var switching: Job? = null
     private var settling = false
@@ -198,6 +237,7 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
         withFrameNanos { }; withFrameNanos { }
         animate(fade, 1f, animationSpec = tween(FADE_MS, easing = CssEase)) { v, _ -> fade = v }
         prev = null
+        if (e != null && e.screen != Screen.Home) restHome()
     }
 
     /** Close, on [to] (null: the page the menu was opened from). It takes keys straight away, while it finishes fading in. */
@@ -220,6 +260,7 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
                 animate(fade, 1f, animationSpec = tween(FADE_MS, easing = CssEase)) { v, _ -> fade = v }
             } finally {
                 peek = null; prev = null; settling = false
+                if (sectionOf(nav.top) > 0) restHome()
                 gone.forEach { if (!(it in extra && keep(it))) { extra -= it; nav.forget(it) } }
             }
         }
@@ -273,6 +314,8 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
 
 /** Where pages start while the menu is open (their usual 72 px margin moves here), and the edge that stays put. */
 private const val PAGE_X = 300f
+/** The same beside Home's large buttons (Sides switched). */
+internal const val PAGE_X_BIG = 480f
 private const val PAGE_RIGHT = 1920f - 72f
 internal const val SIDE_K = (PAGE_RIGHT - PAGE_X) / (PAGE_RIGHT - 72f) // ≈ .87
 
@@ -281,11 +324,18 @@ internal const val SIDE_K = (PAGE_RIGHT - PAGE_X) / (PAGE_RIGHT - 72f) // ≈ .8
  * so whole rows stay whole and the right edge doesn't move. Only a layer changes, nothing is laid out again.
  */
 fun Modifier.sidePage(nav: Nav): Modifier = graphicsLayer {
-    val k = 1f - (1f - SIDE_K) * nav.side.t.value
+    val k = 1f - (nav.side.pageEdge() - 72f) / (PAGE_RIGHT - 72f) * nav.side.t.value
     Canvas.sideK = k
+    stepBack(k)
+}
+
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.stepBack(k: Float) {
     scaleX = k; scaleY = k
     transformOrigin = TransformOrigin(PAGE_RIGHT / Canvas.W, .5f)
 }
+
+/** [sidePage] for Home on Sides switched: its main screen has room for the buttons already, only its open rows ([rows], 0 to 1) step back. */
+internal fun Modifier.sideHome(nav: Nav, rows: () -> Float): Modifier = graphicsLayer { stepBack(1f - (1f - SIDE_K) * nav.side.t.value * rows()) }
 
 /** Focus shows on [e]: it's on the stack and the menu isn't open. Pages waiting off the stack don't notice the menu at all. */
 @Composable
@@ -323,7 +373,7 @@ internal fun sideIcons() = Settings.menuIcons.value && !Settings.originalHome.va
 private const val ICON = 28f
 
 /** The one place that decides whether the icons show on the page that's open. */
-private fun iconsOn(nav: Nav) = sideIcons() && nav.stack.last().screen.let { it !is Screen.Player && it !is Screen.TrailerFull }
+private fun iconsOn(nav: Nav) = sideIcons() && !nav.side.big && nav.stack.last().screen.let { it !is Screen.Player && it !is Screen.TrailerFull }
 
 /** The menu while it's away (Will, v43): its icons down the middle of the left margin, level with its words, the open page's one white. */
 @Composable
@@ -333,7 +383,7 @@ private fun SideIcons(nav: Nav) {
     val vis = animateFloatAsState(if (show) 1f else 0f, tween(250, easing = CssEase), label = "si")
     val at by remember { derivedStateOf { nav.stack.map { e -> SECTIONS.indexOfFirst { it.screen == e.screen } }.lastOrNull { it >= 0 } ?: 0 } }
     // they leave towards the menu's words as it opens
-    Box(Modifier.fillMaxSize().graphicsLayer { val t = side.t.value; alpha = vis.value * (1f - 2.5f * t).coerceIn(0f, 1f); translationX = 70f.spx * t; compositingStrategy = CompositingStrategy.ModulateAlpha }) {
+    Box(Modifier.fillMaxSize().graphicsLayer { val t = side.shown; alpha = vis.value * (1f - 2.5f * t).coerceIn(0f, 1f); translationX = 70f.spx * t; compositingStrategy = CompositingStrategy.ModulateAlpha }) {
         SECTIONS.forEachIndexed { i, s ->
             val a = animateFloatAsState(if (i == at) 1f else .45f, tween(200, easing = CssEase), label = "sia")
             val y = Canvas.H / 2 + (i - (SECTIONS.size - 1) / 2f) * STEP
@@ -347,6 +397,7 @@ fun SideMenuLayer(nav: Nav) {
     val side = nav.side
     if (!side.enabled) return
     SideIcons(nav)
+    if (side.switched) { GrowingMenu(side); return }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = side.t.value }) {
         // over a title's full-screen art the words need a darker edge; on the blurred pages it barely shows
         Box(Modifier.fillMaxHeight().width(560.px).background(Brush.horizontalGradient(0f to Color.Black.copy(.55f), .5f to Color.Black.copy(.35f), 1f to Color.Transparent)))
@@ -361,6 +412,56 @@ fun SideMenuLayer(nav: Nav) {
                     scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f)
                 }, contentAlignment = Alignment.CenterStart) { T(s.label, TEXT, colorProducer = { color }) }
             }
+        }
+    }
+}
+
+// ---------- Sides switched: the menu and Home's large buttons are one ----------
+
+private const val BIG_STEP = 100f
+private const val BIG_TEXT = 58f
+/** The middle of the first large button; the last one ends level with the art's bottom. */
+private const val BIG_FIRST = 347.6f
+private const val BIG_CLOCK = 149f
+/** The large digits' own margin, taken off so they line up with the words. */
+private const val BIG_CLOCK_X = MENU_X - 6f
+/** From the top of a clock of [size] to its date (see [Clock]: DM Sans lines are 1.302 em tall, pulled up .062 em). */
+private fun dateBelow(size: Float) = size * (1.302f - .062f) + 2f
+
+private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/** The menu at any size between its own and Home's. Everything is laid out large, once; growing only moves and scales layers. */
+@Composable
+private fun GrowingMenu(side: SideMenu) {
+    LaunchedEffect(side) { side.drive() }
+    val small = remember { TransformOrigin(0f, 0f) }
+    // over a page the words need a darker edge; beside Home's art they have the background to themselves
+    Box(Modifier.fillMaxHeight().width(560.px).graphicsLayer { alpha = side.shown * (1f - side.grow.value) }
+        .background(remember { Brush.horizontalGradient(0f to Color.Black.copy(.55f), .5f to Color.Black.copy(.35f), 1f to Color.Transparent) }))
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = side.shown; compositingStrategy = CompositingStrategy.ModulateAlpha; translationX = if (side.soft) 0f else -110f.spx * (1f - side.shown) }) {
+        Clock(Modifier.graphicsLayer {
+            val g = side.grow.value
+            translationX = mix(MENU_X, BIG_CLOCK_X, g).spx; translationY = mix(CLOCK_Y, 72f, g).spx
+            val k = mix(CLOCK / BIG_CLOCK, 1f, g); scaleX = k; scaleY = k; transformOrigin = small
+        }, size = BIG_CLOCK, date = false)
+        // the long date and the short one trade places half way
+        for (long in listOf(true, false)) ClockDate(Modifier.graphicsLayer {
+            val g = side.grow.value
+            translationX = MENU_X.spx; translationY = mix(CLOCK_Y + dateBelow(CLOCK), 72f + dateBelow(BIG_CLOCK), g).spx
+            val k = mix(20f / 24f, 1f, g); scaleX = k; scaleY = k; transformOrigin = small
+            alpha = (((if (long) g else 1f - g) - .5f) * 4f).coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha
+        }, 24f, short = !long)
+        val home by remember { derivedStateOf { side.big } }
+        SECTIONS.forEachIndexed { i, s ->
+            val on by remember { derivedStateOf { side.open && side.sel == i } }
+            // on Home with focus on the posters, Home's own word stays bright and the others rest
+            val color = animateColorAsState(if (on) Color.White else if (side.open) Ink60 else if (i == 0 && home) Ink else Ink45, tween(180, easing = CssEase), label = "gm")
+            val focus = animateFloatAsState(if (on) 1.07f else 1f, tween(220, easing = Ease), label = "gms")
+            Box(Modifier.offset(MENU_X.px, 0.px).height(BIG_STEP.px).graphicsLayer {
+                val g = side.grow.value
+                translationY = (mix(Canvas.H / 2 + (i - (SECTIONS.size - 1) / 2f) * STEP, BIG_FIRST + i * BIG_STEP, g) - BIG_STEP / 2).spx
+                val k = mix(TEXT / BIG_TEXT, 1f, g) * focus.value; scaleX = k; scaleY = k; transformOrigin = TransformOrigin(0f, .5f)
+            }, contentAlignment = Alignment.CenterStart) { T(s.label, BIG_TEXT, colorProducer = { color.value }) }
         }
     }
 }

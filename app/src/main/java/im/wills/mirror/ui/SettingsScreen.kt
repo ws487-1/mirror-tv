@@ -252,8 +252,9 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                 if (++devTaps >= 7) { devTaps = 0; Settings.devMode.value = true }
             }),
         ),
-        if (!Settings.devMode.value) null else "Developer" to listOf(
-            choice("originalHome", "Original Home", "The Home Mirror had before the side menu, with the clock and menu beside the art. The side menu is off on every page while this is on.", Settings.originalHome, ON_OFF),
+        if (!Settings.devMode.value) null else "Developer" to listOfNotNull(
+            if (!im.wills.mirror.BuildConfig.SIDES_SWITCHED) null else choice("sidesSwitched", "Sides switched Home", "The clock and buttons stay large on the left of Home. They shrink into the side menu as you move to another page, and grow back on Home.", Settings.sidesSwitched, ON_OFF) { if (it) Settings.originalHome.value = false },
+            choice("originalHome", "Original Home", "The Home Mirror had before the side menu, with the clock and menu beside the art. The side menu is off on every page while this is on.", Settings.originalHome, ON_OFF) { if (it) Settings.sidesSwitched.value = false },
             choice("devMode", "Developer settings", "Hides this section. Press OK seven times on About > Credits to bring it back.", Settings.devMode, listOf(true to "Shown", false to "Hidden")) { if (!it) { sec = 0; inRows = false } },
         ),
     )

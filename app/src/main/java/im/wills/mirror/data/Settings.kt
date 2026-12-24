@@ -46,6 +46,8 @@ object Settings {
     val devMode = p("devMode2", false)
     /** The Home and menu Mirror had up to v39 (ui/HomeOriginal.kt), instead of the side menu. */
     val originalHome = p("originalHome", false)
+    /** Home with the clock and buttons large on its left: the side menu, enlarged (Will, round 25). */
+    val sidesSwitched = p("sidesSwitched", false)
 
     // Playback
     /** "exo" (ExoPlayer; hands over to libVLC when the box can't decode a stream), "vlc", or "external". */

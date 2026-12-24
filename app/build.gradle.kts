@@ -58,6 +58,8 @@ android {
         buildConfigField("String", "UPDATES_DIR", if (publicEdition) "\"updates/public\"" else "\"updates\"")
         buildConfigField("String", "REMOTE_LIST", "\"$remoteList\"")
         buildConfigField("boolean", "SAMPLE_WATCH", "${!publicEdition}")
+        // Will (2026-12-24): the Sides switched Home is for his own build only
+        buildConfigField("boolean", "SIDES_SWITCHED", "${!publicEdition}")
         // TV boxes are ARM; leaving out x86 keeps libVLC's native code (and the update download) about half the size
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

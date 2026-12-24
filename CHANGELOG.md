@@ -1,6 +1,7 @@
 # Changelog
 
-## Next
+## v44
+- Sides switched Home (Settings > Developer, off by default, Mirror only: Mirror Public doesn't have it). The clock and five buttons stand large on the left of Home, and they are the side menu: moving down to another page shrinks them into it, moving back up to Home enlarges them, with the page's left edge moving alongside. Left from the first poster or Back goes into them, Right or OK returns to the posters. With the rows open they leave, and the menu icons and the normal side menu take over. Coming to Home from another page always lands on its main screen.
 - Screensaver: its timer also starts again from zero after a panel that only covered Mirror, and when a film or trailer ends by itself.
 
 ## v43
