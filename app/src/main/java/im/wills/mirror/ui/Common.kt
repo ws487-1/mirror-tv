@@ -121,7 +121,7 @@ fun Clock(modifier: Modifier = Modifier, size: Float = 124f, shadow: androidx.co
 
 // ---------- loading / offline ----------
 
-/** "Loading", or quiet offline handling: retries every 8s and when the connection returns. */
+/** The spinner, or quiet offline handling: retries every 8s and when the connection returns. */
 @Composable
 fun Loading(error: Boolean, onRetry: () -> Unit) {
     val retry by rememberUpdatedState(onRetry)
@@ -152,9 +152,7 @@ fun Loading(error: Boolean, onRetry: () -> Unit) {
                 ) { T("Try again", 26f, weight = 400) }
             }
         } else {
-            val tr = rememberInfiniteTransition(label = "pulse")
-            val a by tr.animateFloat(1f, .35f, infiniteRepeatable(tween(800, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "a")
-            T("Loading", 32f, color = Ink60, modifier = Modifier.graphicsLayer { alpha = a })
+            Spinner(true)
         }
     }
 }
@@ -275,8 +273,6 @@ fun ArtCard(
     /** See [Crossfade]: Home's hero waits for focus to rest before decoding the full image. */
     fullDelay: Long = -1,
     fadeMs: Int = 420,
-    /** Where the card is right now, while it moves: read as it's laid out, so nothing is composed again per frame. */
-    moving: (() -> Rect)? = null,
 ) {
     val logoFade = androidx.compose.animation.core.animateFloatAsState(if (fadeLogo) 0f else 1f, androidx.compose.animation.core.tween(500, easing = CssEase), label = "lf")
     val url = img(item.backdrop)?.replace("/original/", "/$res/")
@@ -290,11 +286,7 @@ fun ArtCard(
         logoDone = true
     }
     Box(
-        (if (moving == null) Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px) else Modifier.layout { m, _ ->
-            val r = moving()
-            val p = m.measure(Constraints.fixed(r.w.spx.toInt().coerceAtLeast(1), r.h.spx.toInt().coerceAtLeast(1)))
-            layout(p.width, p.height) { p.place(r.x.spx.toInt(), r.y.spx.toInt()) }
-        }).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
+        Modifier.offset(rect.x.px, rect.y.px).size(rect.w.px, rect.h.px).clip(RoundedCornerShape(radius.px)).background(Color(0xFF0D0D0D))
     ) {
         // no backdrop on TMDB: the title card's charcoal (the title itself is drawn below, where the logo goes)
         if (url == null) Box(Modifier.fillMaxSize().background(PlaceholderBrush))

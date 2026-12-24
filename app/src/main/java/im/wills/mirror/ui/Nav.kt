@@ -127,6 +127,8 @@ class Entry(val uid: Int, val screen: Screen, phase: Phase = Phase.Open, val her
     var cardSnap: (() -> CardSnap?)? = null
     /** The shortest time between steps of a held arrow. */
     var repeatMs: () -> Long = { 90 }
+    /** An arrow kept down (true, with every repeat) or let go (false): a page that scrolls by itself while it's held returns true. */
+    var hold: ((Key, Boolean) -> Boolean)? = null
     /** Back to how it opens (its lists, not deep in a grid): the page is put away, kept for its next visit. */
     var putAway: () -> Unit = {}
     /** The poster under focus, for the pop-up a held OK opens; null when focus isn't on one. */
@@ -202,6 +204,15 @@ class Nav(private val scope: CoroutineScope) {
         val i = stack.indexOf(e)
         if (i < 0 || i != stack.size - 2) return false
         return f.dir == Dir.Close || (f.dir == Dir.Open && top.phase == Phase.Opening)
+    }
+
+    /** A held arrow, for pages that move at their own even pace rather than by the remote's repeats (see [Entry.hold]). */
+    fun hold(k: Key, down: Boolean): Boolean {
+        val h = top.hold ?: return false
+        if (!down) return h(k, false)
+        if (side.open || !still) return false
+        lastKey = android.os.SystemClock.uptimeMillis()
+        return h(k, true)
     }
 
     /** Returns false when the key was not used (Back on Home's menu: leave the app). */

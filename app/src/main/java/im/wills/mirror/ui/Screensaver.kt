@@ -42,6 +42,14 @@ object Screensaver {
     val active = mutableStateOf(false)
     @Volatile var lastKey = android.os.SystemClock.uptimeMillis()
     fun poke() { lastKey = android.os.SystemClock.uptimeMillis() }
+    /**
+     * Mirror is on screen. Idle time only counts while it is: it used to go on counting behind other apps, so the screensaver
+     * started there, unseen, and was the first thing up when you came back (Will, v43).
+     */
+    @Volatile private var front = false
+    fun shown() { poke(); active.value = false; front = true }
+    fun hidden() { front = false; active.value = false }
+    val idleMs get() = if (front) android.os.SystemClock.uptimeMillis() - lastKey else 0L
 }
 
 /** Drawn over everything; checks idleness itself. [playing]: the player is on screen. */
@@ -53,7 +61,7 @@ fun ScreensaverLayer(playing: Boolean) {
         if (after <= 0 || playing) return@LaunchedEffect
         while (true) {
             delay(5000)
-            if (android.os.SystemClock.uptimeMillis() - Screensaver.lastKey > after * 60_000L) Screensaver.active.value = true
+            if (Screensaver.idleMs > after * 60_000L) Screensaver.active.value = true
         }
     }
     // shown while active, then a soft fade away when any key wakes it (the waking key does nothing else)

@@ -111,6 +111,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     var testing by remember { mutableStateOf(false) }
     var devTaps by remember { mutableIntStateOf(0) }
     var crashLines by remember { mutableStateOf<List<String>?>(null) }
+    var times by remember { mutableStateOf<List<String>?>(null) }
     val scope = rememberCoroutineScope()
     var mi by remember { mutableIntStateOf(0) }
     // Android's own app picker for External (lists the apps that can really play a video link); its choice is kept
@@ -140,6 +141,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
     val sections: List<Pair<String, List<SRow>>> = listOfNotNull(
         "Appearance" to listOfNotNull(
             choice("greeting", "Greeting", "The welcome message when Mirror opens.", Settings.greeting, ON_OFF),
+            if (Settings.originalHome.value) null else choice("menuIcons", "Menu icons", "Small icons on the left edge while the menu is closed. The one for the page you're on is brighter.", Settings.menuIcons, ON_OFF),
             choice("saverAfter", "Screensaver", "Artwork drifting full screen after this long without a key (not while playing).", Settings.saverAfter, listOf(0 to "Off", 2 to "After 2 min", 5 to "After 5 min", 10 to "After 10 min", 15 to "After 15 min", 30 to "After 30 min")),
             choice("saverEvery", "Screensaver pictures change every", "", Settings.saverEvery, listOf(8 to "8 s", 12 to "12 s", 20 to "20 s", 30 to "30 s", 60 to "1 min")),
             choice("saverArt", "Screensaver artwork", "", Settings.saverArt, listOf("trending" to "Trending", "library" to "My Library")),
@@ -241,8 +243,11 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             SRow("trailertest", "Trailer test", "Plays three known trailers in the background and shows each step, to see why trailers fail.", "", ok = {
                 testing = true; scope.launch { runCatching { trailerTest(ctx) }.onFailure { im.wills.mirror.data.Trailers.note("test crashed: ${it.message}") } }
             }),
+            SRow("times", "Loading times", "Times what Mirror asks TMDB for, on this box and connection: lists, details, posters and artwork.", "", ok = {
+                times = listOf("Measuring, about ten seconds."); scope.launch { runCatching { Tmdb.loadTimes { l -> times = times?.plus(l) } }.onFailure { times = times?.plus("Stopped: ${it.message}") } }
+            }),
             SRow("credits", "Credits", "Data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB. " +
-                "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL).", ok = {
+                "IMDb ratings via Stremio's Cinemeta. Sounds: Kenney (CC0). Font: DM Sans (OFL). Icons: Lucide (ISC). Player: AndroidX Media3 (Apache 2.0), FFmpeg audio decoders (LGPL 2.1, built by scripts/build-ffmpeg.sh in the public repo) and libVLC (LGPL).", ok = {
                 // seven OKs show the Developer section
                 if (++devTaps >= 7) { devTaps = 0; Settings.devMode.value = true }
             }),
@@ -264,7 +269,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         }
     }
 
-    entry.putAway = { sec = 0; i = 0; inRows = false; editing = false; confirm = null; menu = null; testing = false; crashLines = null; apps = null; devTaps = 0 }
+    entry.putAway = { sec = 0; i = 0; inRows = false; editing = false; confirm = null; menu = null; testing = false; crashLines = null; times = null; apps = null; devTaps = 0 }
     val here by nav.focusOn(entry)
     LaunchedEffect(sec, here) { cacheMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Images.cacheMb() } }
     nav.handler(entry.uid) { k ->
@@ -280,6 +285,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
             }
             return@handler true
         }
+        if (times != null) { if (k == Key.Back || k == Key.Ok) times = null; return@handler true }
         if (testing) { if (k == Key.Back || k == Key.Ok) testing = false; return@handler true }
         if (crashLines != null) { if (k == Key.Back || k == Key.Ok) crashLines = null; return@handler true }
         confirm?.let { c ->
@@ -404,6 +410,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         confirm?.let { ConfirmDialog(it, ci) }
         if (testing) TrailerLog()
         crashLines?.let { CrashLog(it) }
+        times?.let { CrashLog(it, "Loading times") }
         apps?.let { AppPicker(it, ai) }
     }
 }
@@ -472,10 +479,10 @@ private fun TrailerLog() {
 }
 
 @Composable
-private fun CrashLog(lines: List<String>) {
+private fun CrashLog(lines: List<String>, title: String = "Crash report") {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(.94f))) {
         Column(Modifier.padding(start = 96.px, top = 72.px, end = 96.px)) {
-            T("Crash report", 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
+            T(title, 22f, weight = 400, color = Ink60, letterSpacingEm = .02f)
             T("Take a photo of this screen and send it over. Back closes it.", 26f, color = Ink80, modifier = Modifier.padding(top = 10.px, bottom = 24.px))
             lines.take(26).forEach { T(it, 20f, color = Ink80, maxLines = 2, lineHeight = 1.3f, modifier = Modifier.padding(top = 4.px)) }
         }

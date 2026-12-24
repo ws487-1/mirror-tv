@@ -176,7 +176,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
             }
         }
         val midY = L_TOP + L_H + L_GAP / 2
-        PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
+        PageArrow(L_EDGE / 2, midY, left = true, on = page > 0 && !sideIcons())
         PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * L_PER < items.size)
         }
     }

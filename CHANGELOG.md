@@ -1,6 +1,15 @@
 # Changelog
 
-## Next
+## v43
+- Home and the original Home rebuilt for smooth movement: a press only moves finished layers, and the rows next to you are built while the remote rests.
+- Explore: holding Up or Down scrolls the genre and sub-genre lists evenly and stops on a word. While you race, the page holds still, a spinner shows, and the art, background, info and posters come back together.
+- Menu icons: five small icons down the left while the menu is closed (Settings > Appearance > Menu icons).
+- Greeting: Home and every menu page are built behind the words, so the first visits are quick.
+- Loading spinner on pages that wait for TMDB; it only appears if the wait is noticeable, then the page fades in whole.
+- Quick actions (hold OK) in the title's own colours, View Details first.
+- Screensaver: time spent outside Mirror no longer counts, so Mirror never opens on it.
+- Trailers are off by default. Choices already made stay.
+- Settings > About > Loading times measures TMDB from the box.
 - Remote addon list: an edited Gist is picked up at once instead of after up to five minutes.
 
 ## v42

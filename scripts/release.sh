@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Build, sign and publish a numbered Mirror release on main: always both editions, from the same code and with the
-# same number, in one commit, so Mirror Public can never fall behind Mirror.
+# Build, sign and publish a numbered Mirror release on main. Will says for each build whether Mirror Public gets it too
+# (since 2026-12-24): PUBLIC=1 publishes both, in one commit, from the same code and with the same number. Without it Mirror
+# Public is still built, as a check, but keeps its last published build.
 #   Mirror         updates/mirror-vN.apk                + updates/version.json
 #   Mirror Public  updates/public/mirror-public-vN.apk  + updates/public/version.json
 # Each app's self update reads only its own version.json from raw.githubusercontent.com (main branch).
 # Usage: scripts/release.sh N "notes"             builds, commits and pushes
 #        DRY_RUN=1 scripts/release.sh N "notes"   builds and checks both; leaves updates/ and git alone
+#        PUBLIC=1 scripts/release.sh N "notes"    the same, for Mirror Public too
 # SESSION_URL (optional) adds a Claude-Session line to the commit.
 set -euo pipefail
 N="$1"; NOTES="${2:-Mirror v$N}"
@@ -39,7 +41,7 @@ publish() { # folder, APK name without -vN
   ls "$dir/$base"-v*.apk | sort -V | head -n -3 | xargs -r rm -f
 }
 publish updates mirror
-publish updates/public mirror-public
+if [ -n "${PUBLIC:-}" ]; then publish updates/public mirror-public; fi
 git add updates scripts
 git commit -q -m "Release v$N: $NOTES" -m "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>${SESSION_URL:+
 Claude-Session: $SESSION_URL}"

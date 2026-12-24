@@ -32,6 +32,8 @@ object Settings {
 
     // Appearance
     val greeting = p("greeting", true)
+    /** The side menu's icons stay on the left edge while the menu is away. */
+    val menuIcons = p("menuIcons", true)
     /** Seconds each Home artwork stays before the next; 0 = no shuffle (stays on the first). */
     val shuffle = p("shuffle", 15)
     /** Ratings shown beside titles (Settings > Ratings): IMDb on by default, the rest off; all off hides ratings. */
@@ -89,11 +91,12 @@ object Settings {
     /** Up next: the next episode starts by itself after the countdown in the credits. */
     val autoNextEp = p("autoNextEp", true)
 
-    // Trailers: per place, seconds of rest before the trailer starts (-1 = off, 0 = as soon as it's ready)
-    val trailerHome = p("trailerHome", 3)
-    val trailerExplore = p("trailerExplore", 3)
-    val trailerDetails = p("trailerDetails", 3)
-    val trailerMore = p("trailerMore", 3)
+    // Trailers: per place, seconds of rest before the trailer starts (-1 = off, 0 = as soon as it's ready).
+    // Off everywhere until you turn them on (Will, v43); a choice made before stays
+    val trailerHome = p("trailerHome", -1)
+    val trailerExplore = p("trailerExplore", -1)
+    val trailerDetails = p("trailerDetails", -1)
+    val trailerMore = p("trailerMore", -1)
     /** "on", "quiet" (50%) or "mute". */
     val trailerSound = p("trailerSound", "on")
     /** 2160 (4K where the box can decode it) or 1080. */

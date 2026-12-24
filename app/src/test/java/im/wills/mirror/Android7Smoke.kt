@@ -48,7 +48,10 @@ class Android7Smoke {
         rule.runOnUiThread {
             im.wills.mirror.data.Settings.run { listOf(trailerHome, trailerExplore, trailerDetails, trailerMore).forEach { it.value = -1 } }
         }
-        pause(6000)
+        // the greeting builds every page behind its words, which takes longer on a busy machine
+        val t0 = System.currentTimeMillis()
+        while (im.wills.mirror.ui.Greeting.phase.value != im.wills.mirror.ui.GreetPhase.Done && System.currentTimeMillis() - t0 < 60_000) pause(200)
+        pause(1500); check(nav.side.extra.size == 4) { "pages built during the greeting: ${nav.side.extra.map { it.screen }}" }
         // the software blur and the static fonts, directly
         val b = android.graphics.Bitmap.createBitmap(300, 169, android.graphics.Bitmap.Config.ARGB_8888)
         im.wills.mirror.ui.SoftBlur.blurredBitmap(b, 7.5f)

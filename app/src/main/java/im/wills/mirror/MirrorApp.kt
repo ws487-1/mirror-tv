@@ -42,6 +42,8 @@ class MirrorApp : Application(), SingletonImageLoader.Factory {
     // Disk: 80 MB at most, so storage never grows past that.
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
+            // reading and decoding pictures gives way to drawing: a box has four small cores for all of it
+            .fetcherCoroutineContext(im.wills.mirror.data.Quiet.io).decoderCoroutineContext(im.wills.mirror.data.Quiet.cpu)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { Tmdb.http })) }
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.2).build() }
             .diskCache { DiskCache.Builder().directory(cacheDir.resolve("img")).maxSizeBytes(80L * 1024 * 1024).build() }

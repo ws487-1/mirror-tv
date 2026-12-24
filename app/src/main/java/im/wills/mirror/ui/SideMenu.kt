@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,13 +41,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The five places, in menu order. */
-internal class Section(val label: String, val screen: Screen)
+/** [icon]: Lucide's (ISC licence), 24 x 24, as SVG path data. */
+internal class Section(val label: String, val screen: Screen, vararg icons: String) { val icon = icons.toList() }
 internal val SECTIONS = listOf(
-    Section("Home", Screen.Home),
-    Section("Explore", Screen.Browse("explore")),
-    Section("Search", Screen.Search),
-    Section("Library", Screen.Browse("saved")),
-    Section("Settings", Screen.Settings),
+    Section("Home", Screen.Home,
+        "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
+        "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"),
+    Section("Explore", Screen.Browse("explore"),
+        "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0",
+        "m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"),
+    Section("Search", Screen.Search,
+        "m21 21-4.34-4.34",
+        "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0"),
+    Section("Library", Screen.Browse("saved"),
+        "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"),
+    Section("Settings", Screen.Settings,
+        "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915",
+        "M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0"),
 )
 
 /**
@@ -88,10 +100,20 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
             val wait = nav.lastKey + quiet - android.os.SystemClock.uptimeMillis()
             if (wait > 0) { delay(wait); continue }
             val next = if (!nav.still || settling || switching?.isActive == true || Images.lowMemory || android.os.SystemClock.uptimeMillis() < notBefore || nav.top.screen.let { it is Screen.Player || it is Screen.Sources || it is Screen.TrailerFull }) null
-                else SECTIONS.indices.sortedBy { kotlin.math.abs(it - (if (open) sel else 0)) }.map { SECTIONS[it].screen }.firstOrNull { s -> nav.stack.none { it.screen == s } && extra.none { it.screen == s } }
+                else missing().minByOrNull { s -> kotlin.math.abs(SECTIONS.indexOfFirst { it.screen == s } - (if (open) sel else 0)) }
             if (next != null) { warm(next); extra += nav.newEntry(next); withFrameNanos { } }
             delay(if (next != null) 200 else 600)
         }
+    }
+
+    private fun missing() = SECTIONS.map { it.screen }.filter { s -> nav.stack.none { it.screen == s } && extra.none { it.screen == s } }
+
+    /** What the pages open on starts loading (titles, posters, artwork), all in the background. */
+    fun preload() { if (enabled) SECTIONS.forEach { warm(it.screen) } }
+    /** Every page built behind the greeting's still words (Will, v43), one at a time, so the menu is quick from the first press. */
+    suspend fun buildAll() {
+        if (!enabled || Images.lowMemory) return
+        for (s in missing()) { extra += nav.newEntry(s); repeat(3) { withFrameNanos { } } }
     }
 
     /** A section's page has left the stack: kept, back to how it opens. False: not one to keep. */
@@ -225,7 +247,7 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
 
     /** The pages either side of focus get their first screen ready, so they fade in complete. */
     private fun warmAround() { for (i in intArrayOf(sel, sel + 1, sel - 1)) SECTIONS.getOrNull(i)?.let { warm(it.screen) } }
-    private fun warm(s: Screen) {
+    internal fun warm(s: Screen) {
         when (s) {
             Screen.Browse("explore") -> explorePreload(scope)
             Screen.Search -> scope.launch { runCatching { Tmdb.trendingAll() }.getOrNull()?.let { Images.warmPosters(it.take(L_PER), L_W, L_H) } }
@@ -295,10 +317,36 @@ private const val CLOCK = 75f
 /** The clock's digits line up with the top of the page beside it. */
 private const val CLOCK_Y = Canvas.H / 2 - (Canvas.H / 2 - 72f) * SIDE_K
 
+/** The icons are on (Settings > Menu icons): they stand for the way to the menu, so the pages' own left arrows stay away. */
+internal fun sideIcons() = Settings.menuIcons.value && !Settings.originalHome.value
+
+private const val ICON = 28f
+
+/** The one place that decides whether the icons show on the page that's open. */
+private fun iconsOn(nav: Nav) = sideIcons() && nav.stack.last().screen.let { it !is Screen.Player && it !is Screen.TrailerFull }
+
+/** The menu while it's away (Will, v43): its icons down the middle of the left margin, level with its words, the open page's one white. */
+@Composable
+private fun SideIcons(nav: Nav) {
+    val side = nav.side
+    val show by remember { derivedStateOf { iconsOn(nav) } }
+    val vis = animateFloatAsState(if (show) 1f else 0f, tween(250, easing = CssEase), label = "si")
+    val at by remember { derivedStateOf { nav.stack.map { e -> SECTIONS.indexOfFirst { it.screen == e.screen } }.lastOrNull { it >= 0 } ?: 0 } }
+    // they leave towards the menu's words as it opens
+    Box(Modifier.fillMaxSize().graphicsLayer { val t = side.t.value; alpha = vis.value * (1f - 2.5f * t).coerceIn(0f, 1f); translationX = 70f.spx * t; compositingStrategy = CompositingStrategy.ModulateAlpha }) {
+        SECTIONS.forEachIndexed { i, s ->
+            val a = animateFloatAsState(if (i == at) 1f else .45f, tween(200, easing = CssEase), label = "sia")
+            val y = Canvas.H / 2 + (i - (SECTIONS.size - 1) / 2f) * STEP
+            Lucide(s.icon, ICON, Color.White, Modifier.offset((72f / 2 - ICON / 2).px, (y - ICON / 2).px).graphicsLayer { alpha = a.value; compositingStrategy = CompositingStrategy.ModulateAlpha })
+        }
+    }
+}
+
 @Composable
 fun SideMenuLayer(nav: Nav) {
     val side = nav.side
     if (!side.enabled) return
+    SideIcons(nav)
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = side.t.value }) {
         // over a title's full-screen art the words need a darker edge; on the blurred pages it barely shows
         Box(Modifier.fillMaxHeight().width(560.px).background(Brush.horizontalGradient(0f to Color.Black.copy(.55f), .5f to Color.Black.copy(.35f), 1f to Color.Transparent)))

@@ -136,7 +136,7 @@ fun LibGrid(items: List<Item>, fi: Int, lit: Boolean, more: Boolean = false, onR
         }
     }
     val midY = L_TOP + L_H + L_GAP / 2
-    PageArrow(L_EDGE / 2, midY, left = true, on = page > 0)
+    PageArrow(L_EDGE / 2, midY, left = true, on = page > 0 && !sideIcons())
     PageArrow(1920f - L_EDGE / 2, midY, left = false, on = (page + 1) * L_PER < items.size || more)
 }
 

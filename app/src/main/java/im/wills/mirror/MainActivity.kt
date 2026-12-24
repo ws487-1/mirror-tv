@@ -66,7 +66,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        im.wills.mirror.ui.Screensaver.shown()
         im.wills.mirror.data.RemoteAddons.opened()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        im.wills.mirror.ui.Screensaver.hidden()
     }
 
     /** The 1920x1080 canvas scaled to fit the screen (letterboxed if the shape differs). */
@@ -120,10 +126,11 @@ class MainActivity : ComponentActivity() {
             }
             return true
         }
-        if (event.action != KeyEvent.ACTION_DOWN) return true
+        if (event.action != KeyEvent.ACTION_DOWN) { n.hold(k, false); return true }
         if (event.repeatCount > 0 && k == Key.Back) return true
+        if (event.repeatCount > 0 && Greeting.phase.value == GreetPhase.Done && (Updater.offer.value == null || im.wills.mirror.ui.updatePromptHidden(n)) && n.hold(k, true)) return true
         // Held arrows: at most one step every 90 ms, so a held direction scrolls evenly instead of flooding the UI.
-        // Explore's word lists take every repeat the remote sends (they only redraw a few words).
+        // Explore's word lists scroll by themselves while an arrow is held (just above).
         val now = event.eventTime
         if (event.repeatCount > 0 && now - lastArrow < n.top.repeatMs()) return true
         if (k != Key.Back) lastArrow = now

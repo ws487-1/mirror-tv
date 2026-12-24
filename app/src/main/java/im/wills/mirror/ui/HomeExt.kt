@@ -150,6 +150,6 @@ internal fun WideCard(c: ExtCard, w: Float, h: Float, lit: Boolean) {
             }
             if (c.progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(c.progress.coerceIn(0f, 1f)).height(5.px).background(Color.White))
         }
-        T(c.label, 20f, weight = 400, color = if (lit) Color.White else Ink60, maxLines = 1, modifier = Modifier.padding(top = if (lit) 18.px else 12.px).widthIn(max = (w + 40f).px))
+        T(c.label, 20f, weight = 400, colorProducer = { androidx.compose.ui.graphics.lerp(Ink60, Color.White, ((scale - 1f) / .05f).coerceIn(0f, 1f)) }, maxLines = 1, modifier = Modifier.padding(top = 12.px).graphicsLayer { translationY = 6.spx * (scale - 1f) / .05f }.widthIn(max = (w + 40f).px))
     }
 }

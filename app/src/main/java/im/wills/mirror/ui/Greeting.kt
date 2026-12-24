@@ -32,7 +32,8 @@ enum class GreetPhase { Hold, Reveal, Done }
 
 /**
  * Greeting on every launch: "Good evening, Will." ("Good evening." when no name is set) over the blurred backdrop of the first Home title.
- * Text fades in over 1s; after 1.9s it fades out, the backdrop holds for a beat, then Home's elements fade in.
+ * Text fades in over 1s. While it then stands still, Home and the menu's other pages are built behind it (building one takes
+ * a long frame or two, which would show in anything moving); after 1.9s or once they're there it fades out, the backdrop holds for a beat, then Home's elements fade in.
  * Any key skips it.
  */
 object Greeting {
@@ -59,7 +60,7 @@ object Greeting {
 }
 
 @Composable
-fun GreetingOverlay() {
+fun GreetingOverlay(nav: Nav) {
     if (Greeting.phase.value == GreetPhase.Done) return
     var bg by remember { mutableStateOf<String?>(null) }
     var ready by remember { mutableStateOf(false) }
@@ -92,9 +93,18 @@ fun GreetingOverlay() {
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
         Greeting.showing = true
+        val t0 = android.os.SystemClock.uptimeMillis()
         launch { delay(150); Sound.play() }
         launch { text.animateTo(1f, tween(1000, easing = Ease)) }
-        delay(1900)
+        delay(500)
+        nav.side.preload()
+        delay(550) // the words have arrived: nothing on screen moves from here
+        withTimeoutOrNull(2600) {
+            snapshotFlow { Greeting.prepared.value }.first { it }
+            repeat(3) { withFrameNanos { } } // Home builds
+            nav.side.buildAll()
+        }
+        (1900 - (android.os.SystemClock.uptimeMillis() - t0)).let { if (it > 0) delay(it) }
         Greeting.out.value = true
     }
     LaunchedEffect(out) {

@@ -107,7 +107,7 @@ object Tmdb {
     }
     fun clearApiCache() { runCatching { api.cache?.evictAll() } }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Quiet.io)
     private val isV4 = TMDB_KEY.startsWith("eyJ")
     /** TMDB JSON, kept in memory for the session but bounded (oldest dropped first). */
     private val cache = lru<String, Deferred<JSONObject>>(160)
@@ -152,6 +152,41 @@ object Tmdb {
             synchronized(cache) { if (cache[key] === d) cache.remove(key) }
             throw e
         }
+    }
+
+    /** Settings > About > Loading times: how long this box and its connection take for each thing Mirror asks for, nothing from a cache. */
+    suspend fun loadTimes(line: (String) -> Unit) {
+        val plain = http.newBuilder().cache(null).build()
+        suspend fun time(url: String): Pair<Long, Int> = withContext(Dispatchers.IO) {
+            val b = url.toHttpUrl().newBuilder().apply { if (!isV4 && url.startsWith(API)) addQueryParameter("api_key", TMDB_KEY) }.build()
+            val req = Request.Builder().url(b).apply { if (isV4 && url.startsWith(API)) header("Authorization", "Bearer $TMDB_KEY") }.build()
+            val t = System.nanoTime()
+            val n = plain.newCall(req).execute().use { r -> if (!r.isSuccessful) throw RuntimeException("TMDB ${r.code}"); r.body.bytes().size }
+            (System.nanoTime() - t) / 1_000_000 to n
+        }
+        suspend fun report(name: String, urls: List<String>) {
+            val r = urls.mapNotNull { runCatching { time(it) }.getOrNull() }
+            if (r.isEmpty()) { line("$name: no answer"); return }
+            val ms = r.map { it.first }.sorted()
+            line("$name: usually ${ms[ms.size / 2]} ms, slowest ${ms.last()} ms, ${r.sumOf { it.second } / r.size / 1024} KB")
+        }
+        suspend fun together(name: String, urls: List<String>) {
+            val t = System.nanoTime()
+            val ok = coroutineScope { urls.map { u -> async { runCatching { time(u) }.isSuccess } }.awaitAll() }.count { it }
+            line("$name: ${(System.nanoTime() - t) / 1_000_000} ms for all $ok")
+        }
+        val page = (3..12).random()
+        report("First connection to TMDB", listOf("$API/configuration"))
+        report("A page of a list (Home, Explore)", (0..5).map { "$API/discover/movie?with_genres=${listOf(28, 35, 18, 53, 27, 12)[it]}&page=$page" })
+        val l = home().ifEmpty { return }.shuffled()
+        report("A title's details", l.take(6).map { "$API/${it.type}/${it.id}?append_to_response=credits,images,recommendations,similar,external_ids" })
+        report("A title's logo name", l.take(6).map { "$API/${it.type}/${it.id}/images?include_image_language=en,null" })
+        val e = explorePage(Genres.defs(Genres.all[(Genres.all.indices).random()], 0, "all"), page).items
+        report("One small poster", e.take(5).mapNotNull { img(it.poster)?.replace("/original/", "/w185/") })
+        together("A page of 12 posters at once", e.drop(5).take(12).mapNotNull { img(it.poster)?.replace("/original/", "/w185/") })
+        report("Small artwork (the quick one)", e.drop(17).take(4).mapNotNull { img(it.backdrop)?.replace("/original/", "/w300/") })
+        report("Full screen artwork", l.drop(6).take(3).mapNotNull { img(it.backdrop) })
+        line("Finished.")
     }
 
     private var genreMap: Map<Int, String>? = null
@@ -499,7 +534,7 @@ object Tmdb {
     //  - TMDB tags it "softcore" or "unsimulated sex".
     // Series only use the adult flag and the two tags (TV ratings don't separate sex from violence).
     private val explicitCache = lru<String, Boolean>(9000)
-    private val explicitGate = kotlinx.coroutines.sync.Semaphore(8)
+    private val explicitGate = kotlinx.coroutines.sync.Semaphore(12)
     private val EXPLICIT_TAGS = setOf(155477, 282903)
 
     /** Answers from earlier days (see [CheckStore]). */

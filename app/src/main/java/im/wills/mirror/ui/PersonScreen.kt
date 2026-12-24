@@ -90,7 +90,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         val person = p
         if (person == null) {
             Box(Modifier.offset(96.px, 84.px).size(440.px, 620.px).clip(RoundedCornerShape(4.px)).background(Color(0xFF111111)).graphicsLayer { alpha = if (morphing) 0f else 1f })
-            if (error) Loading(true, load)
+            if (error) Loading(true, load) else Spinner(true, Modifier.offset((96f + 220f - SPINNER / 2 + 660f).px, (Canvas.H / 2 - SPINNER / 2).px))
             return@Box
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA.value }) { BlurBackdrop(img(person.backdrop)) }

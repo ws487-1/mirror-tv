@@ -48,6 +48,8 @@ import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import kotlin.math.abs
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
@@ -110,7 +112,8 @@ fun SearchScreen(nav: Nav, entry: Entry) {
     }
     LaunchedEffect(feed) { fi = 0; if (feed.items.isEmpty()) feed.more() }
     val fid = FILTERS[filter].first
-    val shown = feed.items.filter { fid == "all" || (if (fid == "person") it.isPerson else !it.isPerson && it.type == fid) }
+    val fits = remember(fid) { { it: Item -> fid == "all" || (if (fid == "person") it.isPerson else !it.isPerson && it.type == fid) } }
+    val shown = feed.items.filter(fits)
     val page = fi / L_PER
     // more pages load while focus is within a page and a half of the end (also while a filter has thinned the list)
     LaunchedEffect(feed, fid, page, shown.size, feed.items.size) { if (page * L_PER + 24 >= shown.size) feed.more() }
@@ -282,7 +285,15 @@ fun SearchScreen(nav: Nav, entry: Entry) {
             if (msg != null) T(msg, 34f, weight = 300, modifier = Modifier.offset(SEARCH_INFO_X.px, (L_EDGE + 40f).px))
         }
 
-        LibGrid(shown, fi, lit = here && zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })
+        // the results come in whole, once the first page's posters are there (Will, v43)
+        val a = rememberArrival(feed to fid, ready = { Images.postersReady(feed.items.filter(fits).take(L_PER), L_W) && feed.items.isNotEmpty() }) {
+            snapshotFlow { feed.items.any(fits) || feed.failed || feed.done }.first { it }
+            Images.warmPostersNow(feed.items.filter(fits).take(L_PER), L_W, L_H)
+        }
+        Spinner(a.waiting, Modifier.offset((Canvas.W / 2 - SPINNER / 2).px, (L_TOP + L_H + L_GAP / 2 - SPINNER / 2).px))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = a.alpha.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha }) {
+            LibGrid(shown, fi, lit = here && zone == "grid", more = !feed.done, onRect = { i, r -> rects[i] = r })
+        }
         }
     }
 }
