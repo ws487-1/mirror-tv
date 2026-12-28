@@ -784,7 +784,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         var segLabel by remember { mutableStateOf("Skip intro") }
         if (segNow != null) segLabel = if (segNow.first == "recap") "Skip recap" else "Skip intro"
         if (segA > 0f) Box(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 96.px)
-            .graphicsLayer { alpha = segA; translationY = (1f - segA) * 24.spx - segLift * 290.spx }
+            .graphicsLayer { alpha = segA; translationY = (1f - segA) * 24.spx - segLift * SKIP_LIFT.spx }
             .clip(RoundedCornerShape(40.px)).background(Ink.copy(.94f)).padding(horizontal = 34.px, vertical = 16.px)) {
             T(segLabel, 26f, weight = 400, color = Color.Black)
         }
@@ -842,6 +842,9 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (infoIn > 0f) InfoPage(args, stream, info?.takeIf { it.engine == engine?.name } ?: engine?.let { PlayInfo(it.name) }, infoIn, audioDelay, subDelay, engine?.subs()?.firstOrNull { it.selected }?.label, SPEEDS[speed])
     }
 }
+
+/** How far Skip intro rises when the controls show: it rests just above the time at the end of the bar. */
+private const val SKIP_LIFT = 184f
 
 /** Up next plays by itself after this long. */
 private const val UP_NEXT_S = 10f
