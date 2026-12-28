@@ -1,5 +1,9 @@
 # Changelog
 
+## v46
+- Skip intro and Skip recap are words now, like Mirror's other text buttons, over a thin line that fills for 10 seconds; then they fade out and leave the intro alone. While they show, OK skips; after that OK pauses as usual.
+- With the controls showing they are there for the whole intro or recap, also while paused, just above the time left (they used to float well above the bar). They can be selected there now: Up from the progress bar.
+
 ## v45
 - No internet: Mirror no longer closes when it opens without a connection (the Library page, built behind the greeting, asked for its first title's logo and nothing caught the failure). A message says so, tries again every 30 seconds for 5 minutes and as soon as the box gets a connection, then waits for Retry, which is there throughout. Once connected Mirror greets again and opens whole.
 - Greeting: a thin line under the words, as wide as they are, fills as Mirror loads and fades out with them. It has its own drawing thread, so it stays smooth while pages are built. The words no longer wait for the artwork.

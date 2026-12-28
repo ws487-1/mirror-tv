@@ -132,7 +132,8 @@ private class PanelSpec(val title: String, val width: Float, val cols: List<PCol
  * playback cog on the right. Each icon opens its panel in place.
  *
  * Keys with the controls hidden: Left/Right skip 10 s, OK pauses (or skips the intro / plays Up next when those
- * show), anything else shows the controls. With them: Up = the bar (Left/Right seek, faster while held), Down = the row.
+ * show), anything else shows the controls. With them: Up = the bar (Left/Right seek, faster while held), Up again =
+ * Skip intro while there is one, Down = the row.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -607,6 +608,31 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         goEpisode(ep)
     }
 
+    // Skip intro / Skip recap (IntroDB): the words stay for 10 s from when the intro starts (or is seeked into), their line
+    // filling as they do, then leave the picture alone. With the controls up they're there for as long as the intro lasts.
+    val seg = if (Settings.skipSegments.value == "button" && firstFrame && error == null) activeSegment(segs, pos) else null
+    val segT = remember { mutableFloatStateOf(0f) }
+    val segFresh by remember { androidx.compose.runtime.derivedStateOf { segT.floatValue < 1f } }
+    LaunchedEffect(seg?.first) {
+        segT.floatValue = 0f
+        if (seg == null) return@LaunchedEffect
+        var last = 0L
+        while (segT.floatValue < 1f) withFrameNanos { n ->
+            val dt = if (last == 0L) 0f else ((n - last) / 1e9f).coerceIn(0f, .1f)
+            last = n
+            if (playing && !buffering && panel == null && !epOpen && !infoOpen) segT.floatValue = (segT.floatValue + dt / SKIP_S).coerceAtMost(1f)
+        }
+    }
+    /** On its own (controls hidden) the button is there, and takes OK, only for those 10 s. */
+    fun skipAlone() = seg != null && segT.floatValue < 1f && playing
+    fun skipSegment() {
+        val end = seg?.second?.end ?: return
+        engine?.seekTo((end * 1000).toLong()); pos = end.toInt()
+        // you skipped to watch: it plays on, also from a pause
+        playing = true; engine?.playing = true
+        focus = "play"; shown = false
+    }
+
     nav.handler(entry.uid) { k ->
         bump++
         if (switching != null) { if (k == Key.Back) stay(); return@handler true }
@@ -672,11 +698,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             return@handler true
         }
         if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null)), entry); return@handler true }
-        val seg = if (Settings.skipSegments.value == "button" && firstFrame) activeSegment(segs, pos) else null
-        if (!shown && k == Key.Ok && seg != null) {
-            engine?.seekTo((seg.second.end * 1000).toLong()); pos = seg.second.end.toInt()
-            return@handler true
-        }
+        if (!shown && k == Key.Ok && skipAlone()) { skipSegment(); return@handler true }
         if (!shown && k == Key.Ok && upNow) { nextEp?.let(::goEpisode); return@handler true }
         if (!shown) {
             shown = true
@@ -689,17 +711,18 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
         val i = btns.indexOfFirst { it.id == focus }
         when (k) {
-            Key.Up -> focus = "bar"
-            Key.Down -> if (focus == "bar") focus = "play"
+            // from the bottom up: the buttons, the bar, Skip intro while there is one
+            Key.Up -> focus = if (focus == "bar" && seg != null || focus == "skip") "skip" else "bar"
+            Key.Down -> if (focus == "skip") focus = "bar" else if (focus == "bar") focus = "play"
             Key.Left -> if (focus == "bar") seekHeld(-1) else if (i > 0) focus = btns[i - 1].id
             Key.Right -> if (focus == "bar") seekHeld(1) else if (i >= 0 && i < btns.size - 1) focus = btns[i + 1].id
-            Key.Ok, Key.LongOk -> if (focus == "bar") toggle() else press(focus)
+            Key.Ok, Key.LongOk -> when (focus) { "bar" -> toggle(); "skip" -> skipSegment(); else -> press(focus) }
             else -> {}
         }
         true
     }
-    // the row changes when the next / previous episode turns up: keep focus on something that exists
-    if (focus != "bar" && btns.none { it.id == focus }) focus = "play"
+    // the row changes when the next / previous episode turns up, and Skip intro goes when the intro ends: keep focus on something that exists
+    if (focus != "bar" && !(focus == "skip" && seg != null) && btns.none { it.id == focus }) focus = "play"
 
     val osd by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "osd")
     if (shown || osd > 0f) LaunchedEffect(engine) {
@@ -775,19 +798,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             techLine(info)?.let { T(it, 20f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 6.px)) }
         }
 
-        // Skip intro / Skip recap (IntroDB): only once the video is really playing; fades and slides in, bottom right,
-        // for the first 8 s of the segment and whenever the controls are up; OK skips while the controls are hidden
-        val segNow = if (Settings.skipSegments.value == "button" && firstFrame && playing) activeSegment(segs, pos) else null
-        val segShow = segNow != null && panel == null && (pos - segNow.second.start < 8 || shown)
-        val segA by animateFloatAsState(if (segShow) 1f else 0f, tween(350, easing = CssEase), label = "seg")
-        val segLift by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "segl")
+        val segShow = seg != null && panel == null && !epOpen && !infoOpen && switching == null && (shown || segFresh && playing)
+        val segA by animateFloatAsState(if (segShow) 1f else 0f, tween(450, easing = CssEase), label = "seg")
         var segLabel by remember { mutableStateOf("Skip intro") }
-        if (segNow != null) segLabel = if (segNow.first == "recap") "Skip recap" else "Skip intro"
-        if (segA > 0f) Box(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 96.px)
-            .graphicsLayer { alpha = segA; translationY = (1f - segA) * 24.spx - segLift * SKIP_LIFT.spx }
-            .clip(RoundedCornerShape(40.px)).background(Ink.copy(.94f)).padding(horizontal = 34.px, vertical = 16.px)) {
-            T(segLabel, 26f, weight = 400, color = Color.Black)
-        }
+        if (seg != null) segLabel = if (seg.first == "recap") "Skip recap" else "Skip intro"
+        if (segA > 0f) SkipWords(segLabel, { segT.floatValue }, segA, line = segFresh, controls = shown, on = shown && focus == "skip")
 
         // Up next: in the credits of an episode, the next one's still with a countdown (Back keeps the credits)
         if (upA > 0f) nextEp?.let { ep -> UpNext(ep, { upT.floatValue }, Settings.autoNextEp.value, upA) }
@@ -843,8 +858,8 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
 }
 
-/** How far Skip intro rises when the controls show: it rests just above the time at the end of the bar. */
-private const val SKIP_LIFT = 184f
+/** Skip intro stays on the picture by itself for this long. */
+private const val SKIP_S = 10f
 
 /** Up next plays by itself after this long. */
 private const val UP_NEXT_S = 10f
@@ -1031,6 +1046,32 @@ private fun EpStill(e: Episode, w: Float, h: Float, part: Float, done: Boolean) 
         if (done) Box(Modifier.align(Alignment.TopEnd).padding(8.px).size(30.px).clip(CircleShape).background(Color.Black.copy(.55f)),
             contentAlignment = Alignment.Center) { Lucide("check", 18f, Ink, stroke = 2.4f) }
         if (part > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(part.coerceIn(0f, 1f)).height(5.px).background(Color.White))
+    }
+}
+
+/** "Skip intro" as words, like Mirror's other text buttons, over a thin line that fills while they stay. Bottom right; just above the bar when the controls show. */
+@Composable
+private fun SkipWords(label: String, t: () -> Float, a: Float, line: Boolean, controls: Boolean, on: Boolean) {
+    val lift by animateFloatAsState(if (controls) 1f else 0f, tween(450, easing = Ease), label = "sl")
+    val color by animateColorAsState(if (on || !controls) Color.White else Ink60, tween(250, easing = CssEase), label = "sc")
+    val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "ss")
+    val lineA by animateFloatAsState(if (line) 1f else 0f, tween(450, easing = CssEase), label = "la")
+    Box(Modifier.fillMaxSize()) {
+        // a soft shade in the corner, so the words read on a bright picture; the controls bring their own
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = a * (1f - lift) }.drawBehind {
+            drawRect(Brush.radialGradient(0f to Color.Black.copy(.62f), .5f to Color.Black.copy(.28f), 1f to Color.Transparent,
+                center = Offset(size.width, size.height), radius = size.width * .42f))
+        })
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 76.px).graphicsLayer {
+            alpha = a; translationY = -lift * 200.spx
+            scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
+        }.width(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
+            T(label, 42f, weight = if (on || !controls) 400 else 300, colorProducer = { color }, maxLines = 1, shadow = Shadow(Color.Black.copy(.5f), Offset(0f, 1f.spx), 10f.spx))
+            Box(Modifier.padding(top = 10.px).fillMaxWidth().height(3.px).drawBehind {
+                drawRect(Color.White.copy(.25f * lineA))
+                drawRect(color.copy(alpha = color.alpha * lineA), size = Size(size.width * t(), size.height))
+            })
+        }
     }
 }
 
