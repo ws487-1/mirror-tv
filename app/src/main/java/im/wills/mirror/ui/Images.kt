@@ -166,7 +166,7 @@ object Images {
     suspend fun prefetch(it: Item) {
         val d = runCatching { Tmdb.details(it.type, it.id) }.getOrNull()
         img(it.backdrop)?.let { u -> runCatching { backdrop(u) } }
-        img(d?.logo ?: Tmdb.logo(it.type, it.id))?.let { u -> runCatching { logo(u) } }
+        img(d?.logo ?: runCatching { Tmdb.logo(it.type, it.id) }.getOrNull())?.let { u -> runCatching { logo(u) } }
         val face = (140 * Canvas.pxPerUnit).toInt()
         d?.cast?.take(6)?.forEach { c -> img(c.photo)?.let { u -> runCatching { loader.execute(posterRequest(u, face, face)) } } }
     }

@@ -116,6 +116,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
     val tv = type == "tv"
     var d by remember { mutableStateOf(Tmdb.peekDetails(type, seed.id)) }
     var error by remember { mutableStateOf(false) }
+    /** A load has failed: the message shows until one works. */
+    var failed by remember { mutableStateOf(false) }
     var row by remember { mutableIntStateOf(0) }
     var btn by remember { mutableIntStateOf(0) }
     var castCol by remember { mutableIntStateOf(0) }
@@ -151,7 +153,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                     d = fine
                     moreCol = fine.similar.indexOfFirst { it.key == focused }.takeIf { it >= 0 } ?: moreCol.coerceAtMost(maxOf(0, fine.similar.size - 1))
                 }
-            } catch (e: Exception) { if (d == null) error = true }
+            } catch (e: Exception) { if (d == null) { error = true; failed = true } }
         }
     }
     LaunchedEffect(Unit) { if (d == null) load() }
@@ -245,7 +247,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         if (dd == null) {
             if (k == Key.Back) nav.pop()
             if (k == Key.Left) nav.side.show()
-            if ((k == Key.Ok || k == Key.LongOk) && error) load()
+            if ((k == Key.Ok || k == Key.LongOk) && failed) Offline.retry(load)
             return@handler true
         }
         if (k == Key.Back) { nav.pop(); return@handler true }
@@ -343,6 +345,8 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
             TrailerLayer(x, phase == Phase.Open && nav.top === entry, im.wills.mirror.data.Settings.trailerDetails.value, paused = cur != "actions" || !here,
                 onPlaying = { bgTrailer = it })
         }
+        // couldn't be loaded: say so over the art, and keep trying
+        if (dd == null && failed) Box(Modifier.fillMaxSize().background(Color.Black.copy(.72f))) { Loading(error, load) }
         // Will (round 12): 10 s with no key while the background trailer plays, everything else fades away and the
         // trailer plays in full view; any key brings the page back (that key does nothing else)
         LaunchedEffect(bgTrailer, idleKey, cur, here) {

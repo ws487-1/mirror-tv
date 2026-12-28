@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +78,7 @@ import im.wills.mirror.data.Settings
 import im.wills.mirror.data.Stream
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.WatchRules
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -172,7 +174,8 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var subDelay by remember { mutableIntStateOf(0) }
     var audioDelay by remember { mutableIntStateOf(Settings.audioDelay.value) }
     var info by remember { mutableStateOf<PlayInfo?>(null) }
-    var shown by remember { mutableStateOf(true) }
+    // Will (v45): the controls never show by themselves, only when asked for
+    var shown by remember { mutableStateOf(false) }
     var focus by remember { mutableStateOf("play") } // "bar" = the progress bar
     var bump by remember { mutableIntStateOf(0) }
     var panel by remember { mutableStateOf<String?>(null) }
@@ -195,7 +198,15 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var epSeason by remember { mutableIntStateOf(args.season) }
     var epRow by remember { mutableIntStateOf(0) }
     var epTop by remember { mutableIntStateOf(0) }
-    var upLeft by remember { mutableIntStateOf(10) }
+    /** Up next's countdown, 0..1, moved on every frame. */
+    val upT = remember { mutableFloatStateOf(0f) }
+    // the next (or previous) episode is being found while this one stays on screen; then its picture covers this one
+    var switching by remember { mutableStateOf<Episode?>(null) }
+    val switchJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    var coverArt by remember { mutableStateOf<String?>(null) }
+    val cover = remember { androidx.compose.animation.core.Animatable(0f) }
+    val ahead = remember { HashMap<Pair<Int, Int>, kotlinx.coroutines.Deferred<List<Stream>>>() }
+    val head = remember { Playhead() }
     // the Streams panel's list, loaded when it first opens
     val streams = remember { mutableStateListOf<Stream>() }
     var streamsPending by remember { mutableIntStateOf(-1) }
@@ -241,11 +252,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         // the stream remembered from last time no longer plays: forget it and find sources the usual way
         if (args.lastLink) {
             Library.forgetLastStream(resumeKey)
-            nav.replace(Screen.Sources(args.with(null)))
+            nav.replace(Screen.Sources(args.with(null)), entry)
             return true
         }
         val n = args.alts.firstOrNull() ?: return false
-        nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))))
+        nav.replace(Screen.Player(args.with(n, alts = args.alts.drop(1))), entry)
         return true
     }
     /** Playback > Player, Audio > Output: a fresh engine at the same point. */
@@ -405,14 +416,46 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         playing = !playing
         engine?.playing = playing
     }
-    /** Next / previous episode: its sources, playing the first one straight away (from the same addon if it can). */
-    fun goEpisode(ep: Episode) {
-        // let go of this player first: two at once (this page fades out over the next) is too much for a 2 GB box
-        handOver()
+    fun episodeArgs(ep: Episode): SourcesArgs {
         val still = ep.still?.let { "https://image.tmdb.org/t/p/w1280$it" }
-        nav.replace(Screen.Sources(SourcesArgs(still ?: args.backdrop, args.title, "S${ep.season} E${ep.n} · ${ep.name}",
+        return SourcesArgs(still ?: args.backdrop, args.title, "S${ep.season} E${ep.n} · ${ep.name}",
             ep.runtime.takeIf { it > 0 } ?: args.runtime, logo = args.logo, still = im.wills.mirror.data.img(ep.still), type = "tv", imdb = args.imdb,
-            season = ep.season, episode = ep.n, item = args.item, binge = stream?.addon ?: "")))
+            season = ep.season, episode = ep.n, item = args.item, binge = stream?.addon ?: "")
+    }
+    /** That episode's streams, asked for once. */
+    fun streamsOf(ep: Episode, imdb: String) = ahead.getOrPut(ep.season to ep.n) {
+        Images.preloadBackdrop(episodeArgs(ep).backdrop)
+        scope.async { runCatching { Addons.find("tv", imdb, ep.season, ep.n, stream?.addon) }.getOrDefault(emptyList()) }
+    }
+    /**
+     * Next / previous episode, playing its first source straight away (from the same addon if it can). Will (v45): the
+     * controls leave and that's all you see. This episode stays on screen while the next one's sources are found, then
+     * the next one's picture fades in over it and the new player starts behind that very picture.
+     */
+    fun goEpisode(ep: Episode) {
+        if (switching != null) return
+        shown = false; panel = null; epOpen = false; infoOpen = false
+        val next = episodeArgs(ep)
+        val imdb = args.imdb
+        if (stream == null || imdb == null || Addons.list.isEmpty() || Settings.player.value == "external") {
+            handOver()
+            nav.replace(Screen.Sources(next), entry)
+            return
+        }
+        switching = ep
+        switchJob[0] = scope.launch {
+            val found = streamsOf(ep, imdb).await()
+            coverArt = next.backdrop
+            cover.animateTo(1f, tween(350, easing = CssEase))
+            // let go of this player first: two at once is too much for a 2 GB box
+            handOver()
+            // nothing to play: the source list says so
+            nav.replace(if (found.isEmpty()) Screen.Sources(next.manual()) else Screen.Player(next.with(found[0], alts = found.drop(1))), entry)
+        }
+    }
+    fun stay() {
+        switchJob[0]?.cancel(); switching = null; upDismissed = true
+        scope.launch { cover.animateTo(0f, tween(200, easing = CssEase)) }
     }
     fun loadStreams() {
         if (streamsPending >= 0) return
@@ -432,7 +475,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     fun switchTo(s: Stream) {
         if (s.url == stream?.url) { panel = null; return }
         val at = (handOver() / 1000).toInt().takeIf { it > 0 } ?: resumeAt
-        nav.replace(Screen.Player(args.with(s, alts = streams.filter { it !== s }, startAt = at)))
+        nav.replace(Screen.Player(args.with(s, alts = streams.filter { it !== s }, startAt = at)), entry)
     }
 
     val btns = buildList {
@@ -548,15 +591,25 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     val upNow = isEpisode && nextEp != null && !upDismissed && firstFrame && total > 60 &&
         pos >= ((segs?.outro?.start?.toInt()?.takeIf { it > total / 2 } ?: (total - 30)))
-    LaunchedEffect(upNow, shown, playing) {
-        if (!upNow) { upLeft = 10; return@LaunchedEffect }
-        if (!Settings.autoNextEp.value) return@LaunchedEffect
-        while (upLeft > 0) { delay(1000); if (!shown && playing) upLeft-- }
-        nextEp?.let(::goEpisode)
+    LaunchedEffect(upNow, Settings.autoNextEp.value) {
+        upT.floatValue = 0f
+        if (!upNow || !Settings.autoNextEp.value) return@LaunchedEffect
+        val ep = nextEp ?: return@LaunchedEffect
+        // its sources are found during the countdown, so it can start as soon as that ends
+        if (stream != null && Settings.player.value != "external" && Addons.list.isNotEmpty()) args.imdb?.let { streamsOf(ep, it) }
+        var last = 0L
+        while (upT.floatValue < 1f) withFrameNanos { n ->
+            val dt = if (last == 0L) 0f else ((n - last) / 1e9f).coerceIn(0f, .1f)
+            last = n
+            // it waits while you're doing something else
+            if (!shown && playing && panel == null && !epOpen && !infoOpen) upT.floatValue = (upT.floatValue + dt / UP_NEXT_S).coerceAtMost(1f)
+        }
+        goEpisode(ep)
     }
 
     nav.handler(entry.uid) { k ->
         bump++
+        if (switching != null) { if (k == Key.Back) stay(); return@handler true }
         if (infoOpen) { if (k == Key.Back || k == Key.Ok) infoOpen = false; return@handler true }
         if (epOpen) {
             val list = epLists[epSeason].orEmpty()
@@ -618,7 +671,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             }
             return@handler true
         }
-        if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null))); return@handler true }
+        if (error != null && k == Key.Ok) { nav.replace(Screen.Sources(args.with(null)), entry); return@handler true }
         val seg = if (Settings.skipSegments.value == "button" && firstFrame) activeSegment(segs, pos) else null
         if (!shown && k == Key.Ok && seg != null) {
             engine?.seekTo((seg.second.end * 1000).toLong()); pos = seg.second.end.toInt()
@@ -649,6 +702,11 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     if (focus != "bar" && btns.none { it.id == focus }) focus = "play"
 
     val osd by animateFloatAsState(if (shown) 1f else 0f, tween(450, easing = Ease), label = "osd")
+    if (shown || osd > 0f) LaunchedEffect(engine) {
+        val e = engine
+        head.follow(target = { e?.positionMs() ?: (pos * 1000L) }, dur = { e?.durationMs()?.takeIf { it > 0 } ?: (total * 1000L) },
+            rate = { if (playing && !buffering) SPEEDS[speed] else 0f }, buffered = { bufferedTo * 1000L })
+    }
     val paused by animateFloatAsState(if (!playing) 1f else 0f, tween(500, easing = CssEase), label = "pm")
     val panelIn by animateFloatAsState(if (panel != null) 1f else 0f, tween(280, easing = Ease), label = "pn")
     val infoIn by animateFloatAsState(if (infoOpen) 1f else 0f, tween(280, easing = Ease), label = "inf")
@@ -671,11 +729,13 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             }
         }
         if (!firstFrame) Crossfade(args.backdrop, Modifier.fillMaxSize(), colorFilter = frameDim)
-        if (!firstFrame) Box(Modifier.fillMaxSize().drawBehind {
-            drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
-                center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
-        })
-        if (stream != null && (buffering || !firstFrame) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
+        if (!firstFrame) Box(Modifier.fillMaxSize().vignette())
+        // the next episode's picture, over this one until its player takes over with the same one
+        if (coverArt != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = cover.value }.background(Color.Black)) {
+            Crossfade(coverArt, Modifier.fillMaxSize(), colorFilter = frameDim)
+            Box(Modifier.fillMaxSize().vignette())
+        }
+        if (stream != null && (buffering || !firstFrame || switching != null) && error == null) Box(Modifier.align(Alignment.Center)) { Spinner(44f) }
         error?.let {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 T(it, 30f, weight = 400, color = Ink)
@@ -684,7 +744,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
 
         // subtitles (ExoPlayer; VLC draws its own), lifted above the controls while they show
-        val upA by animateFloatAsState(if (upNow && !shown && panel == null) 1f else 0f, tween(400, easing = CssEase), label = "up")
+        val upA by animateFloatAsState(if (upNow && !shown && panel == null && switching == null) 1f else 0f, tween(400, easing = CssEase), label = "up")
         if (!infoOpen) Subtitles(cues, osd, upA)
 
         // dim behind the controls: top and bottom gradients
@@ -730,7 +790,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
 
         // Up next: in the credits of an episode, the next one's still with a countdown (Back keeps the credits)
-        if (upA > 0f) nextEp?.let { ep -> UpNext(ep, upLeft, Settings.autoNextEp.value, upA) }
+        if (upA > 0f) nextEp?.let { ep -> UpNext(ep, { upT.floatValue }, Settings.autoNextEp.value, upA) }
 
         // Episodes: a list down the right side while the picture keeps playing on the left
         val epA by animateFloatAsState(if (epOpen) 1f else 0f, tween(320, easing = Ease), label = "ep")
@@ -758,7 +818,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 .padding(start = 96.px, end = 96.px, bottom = 64.px)
         ) {
             // Will (round 20): the times sit above the bar, and the bar rests just above the buttons
-            Bar(pos.toFloat() / total.coerceAtLeast(1), bufferedTo.toFloat() / total.coerceAtLeast(1), focus == "bar", clock(pos), clock(pos), "-" + clock(total - pos))
+            Bar(head, focus == "bar", clock(pos), clock(pos), "-" + clock(total - pos))
             Box(Modifier.fillMaxWidth().padding(top = 2.px).height(120.px)) {
                 Row(Modifier.align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {
                     btns.filter { it.id != "cog" }.forEach { b ->
@@ -781,6 +841,15 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         }
         if (infoIn > 0f) InfoPage(args, stream, info?.takeIf { it.engine == engine?.name } ?: engine?.let { PlayInfo(it.name) }, infoIn, audioDelay, subDelay, engine?.subs()?.firstOrNull { it.selected }?.label, SPEEDS[speed])
     }
+}
+
+/** Up next plays by itself after this long. */
+private const val UP_NEXT_S = 10f
+
+/** Darker towards the corners: the artwork behind a loading player. */
+private fun Modifier.vignette() = drawBehind {
+    drawRect(Brush.radialGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.55f),
+        center = Offset(size.width / 2, size.height * .4f), radius = size.width * .6f))
 }
 
 /** "2160p · HDR10 · TrueHD 7.1 · 61 Mbps" for the top right. */
@@ -842,7 +911,7 @@ private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
 }
 
 @Composable
-private fun Bar(p: Float, buffered: Float, on: Boolean, time: String, left: String, right: String) {
+private fun Bar(head: Playhead, on: Boolean, time: String, left: String, right: String) {
     val h by animateFloatAsState(if (on) 8f else 4f, tween(200, easing = CssEase), label = "bh")
     val knob by animateFloatAsState(if (on) 1f else 0f, tween(250, easing = Ease), label = "bk")
     Box(Modifier.fillMaxWidth().height(96.px)) {
@@ -852,7 +921,7 @@ private fun Bar(p: Float, buffered: Float, on: Boolean, time: String, left: Stri
             T(right, 22f, weight = 400, color = Ink60)
         }
         // while seeking, the time rides above the knob instead (above the times row, so it never covers them)
-        if (knob > 0f) Box(Modifier.offset(x = (1728f * p.coerceIn(0f, 1f) - 50f).coerceIn(0f, 1628f).px).width(100.px).graphicsLayer { alpha = knob },
+        if (knob > 0f) Box(Modifier.width(100.px).graphicsLayer { alpha = knob; translationX = (1728f * head.at - 50f).coerceIn(0f, 1628f).spx },
             contentAlignment = Alignment.Center) {
             Box(Modifier.clip(RoundedCornerShape(8.px)).background(Color.Black.copy(.7f)).padding(horizontal = 14.px, vertical = 4.px)) { T(time, 22f, weight = 400) }
         }
@@ -861,6 +930,7 @@ private fun Bar(p: Float, buffered: Float, on: Boolean, time: String, left: Stri
             val y = size.height / 2 - bh / 2
             val r = androidx.compose.ui.geometry.CornerRadius(bh / 2)
             drawRoundRect(Ink20, Offset(0f, y), Size(size.width, bh), r)
+            val p = head.at; val buffered = head.loaded
             if (buffered > p) drawRoundRect(Color.White.copy(.35f), Offset(0f, y), Size(size.width * buffered.coerceAtMost(1f), bh), r)
             drawRoundRect(Color.White, Offset(0f, y), Size(size.width * p, bh), r)
             if (knob > 0f) drawCircle(Color.White.copy(knob), radius = 11.spx * (.4f + .6f * knob), center = Offset(size.width * p, size.height / 2))
@@ -962,7 +1032,8 @@ private fun EpStill(e: Episode, w: Float, h: Float, part: Float, done: Boolean) 
 }
 
 @Composable
-private fun UpNext(ep: Episode, left: Int, auto: Boolean, a: Float) {
+private fun UpNext(ep: Episode, t: () -> Float, auto: Boolean, a: Float) {
+    val left by remember { androidx.compose.runtime.derivedStateOf { kotlin.math.ceil((1f - t()) * UP_NEXT_S - .001f).toInt().coerceAtLeast(0) } }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = a }.drawBehind {
         drawRect(Brush.radialGradient(0f to Color.Black.copy(.88f), .55f to Color.Black.copy(.5f), 1f to Color.Transparent,
             center = Offset(size.width, size.height), radius = size.width * .7f))
@@ -972,9 +1043,10 @@ private fun UpNext(ep: Episode, left: Int, auto: Boolean, a: Float) {
             T("S${ep.season} E${ep.n} · ${ep.name}", 30f, weight = 400, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 6.px, bottom = 20.px))
             Box(Modifier.size(560.px, 315.px).border(3.px, Ink.copy(.9f), RoundedCornerShape(10.px)).clip(RoundedCornerShape(10.px)).background(Color(0xFF111111))) {
                 if (ep.still != null) AsyncImage("https://image.tmdb.org/t/p/w780${ep.still}", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                if (auto) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.px).background(Color.White.copy(.25f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(((10 - left) / 10f).coerceIn(0f, 1f)).background(Color.White))
-                }
+                if (auto) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.px).graphicsLayer { }.drawBehind {
+                    drawRect(Color.White.copy(.25f))
+                    drawRect(Color.White, size = Size(size.width * t(), size.height))
+                })
             }
             T("OK plays it · Back keeps the credits", 20f, weight = 400, color = Ink60, modifier = Modifier.padding(top = 14.px))
         }

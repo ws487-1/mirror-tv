@@ -1,8 +1,6 @@
 package im.wills.mirror.ui
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -130,44 +128,6 @@ private fun rememberNow(): androidx.compose.runtime.State<LocalDateTime> {
     val now = remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) { while (true) { delay(10_000); now.value = LocalDateTime.now() } }
     return now
-}
-
-// ---------- loading / offline ----------
-
-/** The spinner, or quiet offline handling: retries every 8s and when the connection returns. */
-@Composable
-fun Loading(error: Boolean, onRetry: () -> Unit) {
-    val retry by rememberUpdatedState(onRetry)
-    val ctx = LocalContext.current
-    if (error) {
-        LaunchedEffect(Unit) { while (true) { delay(8000); retry() } }
-        DisposableEffect(Unit) {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { android.os.Handler(android.os.Looper.getMainLooper()).post { retry() } }
-            }
-            runCatching { cm.registerDefaultNetworkCallback(cb) }
-            onDispose { runCatching { cm.unregisterNetworkCallback(cb) } }
-        }
-    }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (error) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.px)) {
-                T("Can't load this right now.", 32f)
-                Box(
-                    Modifier.size(height = 72.px, width = androidx.compose.ui.unit.Dp.Unspecified)
-                        .clip(RoundedCornerShape(36.px))
-                        .drawBehind {
-                            drawRoundRect(Ink45, cornerRadius = androidx.compose.ui.geometry.CornerRadius(36.spx), style = androidx.compose.ui.graphics.drawscope.Stroke(2.spx))
-                        }
-                        .padding(horizontal = 44.px),
-                    contentAlignment = Alignment.Center,
-                ) { T("Try again", 26f, weight = 400) }
-            }
-        } else {
-            Spinner(true)
-        }
-    }
 }
 
 // ---------- logos ----------

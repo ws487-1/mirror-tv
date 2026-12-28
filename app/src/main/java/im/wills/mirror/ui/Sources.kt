@@ -118,14 +118,14 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     val shown = if (filter == null) streams.toList() else streams.filter { it.addon == filter }
 
-    LaunchedEffect(Unit) { if (last != null) nav.replace(Screen.Player(args.with(last, lastLink = true))) }
+    LaunchedEffect(Unit) { if (last != null) nav.replace(Screen.Player(args.with(last, lastLink = true)), entry) }
 
     /** Play a source; the playable ones after it are kept to try next. Settings > Player > External hands it to the
      * chosen app instead (Mirror plays it itself if that app isn't there any more). */
     fun play(s: Stream, rest: List<Stream>) {
         val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
         if (Settings.player.value == "external" && openExternal(srcCtx, s, title)) return
-        nav.replace(Screen.Player(args.with(s, alts = rest)))
+        nav.replace(Screen.Player(args.with(s, alts = rest)), entry)
     }
     // Settings > Play the first source: once every addon has answered (or after 8 s with something playable), play
     // the first playable source without showing the choice. Holding OK on Play or an episode opens the list instead.
@@ -174,7 +174,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             Key.Down -> i = (i + 1).coerceAtMost(maxOf(0, count - 1))
             Key.Left -> if (listed) nav.side.show()
             Key.Ok -> if (!real) {
-                nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })))
+                nav.replace(Screen.Player(args.with(null, args.sub.ifEmpty { "Source ${i + 1} · ${PLACEHOLDER[i].q}" })), entry)
             } else shown.getOrNull(i)?.takeIf { it.playable }?.let { s -> play(s, shown.drop(i + 1).filter { it.playable }) }
             else -> {}
         }

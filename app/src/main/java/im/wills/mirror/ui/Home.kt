@@ -185,13 +185,21 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     val scope = rememberCoroutineScope()
     val greet = Greeting.phase.value
 
+    /** Opened without internet: the message, whatever is still on the box. */
+    val cut = Offline.atLaunch.value
+    var failed by remember { mutableStateOf(false) }
+    val app = androidx.compose.ui.platform.LocalContext.current
     val load: () -> Unit = {
         error = false
         scope.launch {
-            try { items = Tmdb.home() } catch (e: Exception) { error = true }
+            try {
+                val l = Offline.home()
+                if (failed || Offline.atLaunch.value) { failed = false; Offline.back(nav, app) }
+                items = l
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = true; failed = true }
         }
     }
-    LaunchedEffect(Unit) { if (items == null) load() }
+    LaunchedEffect(cut) { if (items == null && !failed || cut && !error) load() }
     val rows = rememberHomeRows(c, items)
     val here = nav.focusOn(entry) // the menu has focus otherwise
 
@@ -202,7 +210,7 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     nav.handler(entry.uid) { k ->
         touched = true
         if (k == Key.Back) { nav.side.show(back = true); return@handler true }
-        if (items == null) { if (k == Key.Ok) load() else if (k == Key.Left) nav.side.show(); return@handler true }
+        if (items == null || cut) { if (k == Key.Ok) Offline.retry(load) else if (k == Key.Left) nav.side.show(); return@handler true }
         val r = c.cur ?: return@handler true
         val row = c.row; val col = c.col(r)
         c.step(scope)
@@ -219,11 +227,11 @@ fun HomeScreen(nav: Nav, entry: Entry) {
     }
 
     // under the greeting, Home builds only once its first screen is in memory, so it can't appear piece by piece
-    if (greet == GreetPhase.Hold && !Greeting.prepared.value) {
+    if (greet == GreetPhase.Hold && (!Greeting.prepared.value || cut)) {
         Box(Modifier.fillMaxSize().background(Color.Black))
         return
     }
-    if (items == null || rows.isEmpty()) {
+    if (items == null || rows.isEmpty() || cut) {
         Box(Modifier.fillMaxSize().background(Color.Black)) { if (greet == GreetPhase.Done) Loading(error, load) }
         return
     }

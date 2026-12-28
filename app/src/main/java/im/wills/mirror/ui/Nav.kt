@@ -222,7 +222,7 @@ class Nav(private val scope: CoroutineScope) {
         val t = top
         if (fly != null || busy || t.phase != Phase.Open) return true
         // A leaving screen hands input to the screen below once it starts leaving.
-        val live = if (t.leaving && stack.size > 1) stack[stack.size - 2] else t
+        val live = stack.lastOrNull { !it.leaving } ?: t
         menuJob?.cancel(); menuJob = null // any key while it's still being prepared
         menu?.let { it.key(this, k); return true }
         if (k == Key.LongOk) live.quick?.invoke()?.let { q -> menuJob = QuickMenu.open(this, q, scope); return true }
@@ -298,11 +298,15 @@ class Nav(private val scope: CoroutineScope) {
         stack += side.take(screen)?.also { it.vis.floatValue = 0f; it.fadeIn = true } ?: Entry(++uid, screen)
     }
 
-    /** Sources <-> Player: the new screen goes underneath and the old one fades out over it. */
-    fun replace(screen: Screen) {
-        val old = top
-        if (old.leaving) return
-        stack.add(stack.size - 1, Entry(++uid, screen))
+    /**
+     * Sources <-> Player: the new screen goes underneath [old] and the old one fades out over it. The new one is solid from
+     * its first frame: fading in as well, it let the page further down (Home) show through for a moment. [old] may itself
+     * still be covered by one that's leaving (a source found at once).
+     */
+    fun replace(screen: Screen, old: Entry = top) {
+        val at = stack.indexOf(old)
+        if (old.leaving || at < 0) return
+        stack.add(at, Entry(++uid, screen).apply { fadeIn = false; vis.floatValue = 1f })
         old.leaving = true
         scope.launch { delay(300); stack.remove(old); handlers.remove(old.uid) }
     }

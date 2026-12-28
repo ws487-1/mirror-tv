@@ -102,7 +102,7 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
             val quiet = if (open) 260L else 1200L
             val wait = nav.lastKey + quiet - android.os.SystemClock.uptimeMillis()
             if (wait > 0) { delay(wait); continue }
-            val next = if (!nav.still || settling || switching?.isActive == true || Images.lowMemory || android.os.SystemClock.uptimeMillis() < notBefore || nav.top.screen.let { it is Screen.Player || it is Screen.Sources || it is Screen.TrailerFull }) null
+            val next = if (!nav.still || Greeting.phase.value != GreetPhase.Done || settling || switching?.isActive == true || Images.lowMemory || android.os.SystemClock.uptimeMillis() < notBefore || nav.top.screen.let { it is Screen.Player || it is Screen.Sources || it is Screen.TrailerFull }) null
                 else missing().minByOrNull { s -> kotlin.math.abs(SECTIONS.indexOfFirst { it.screen == s } - (if (open) sel else 0)) }
             if (next != null) { warm(next); extra += nav.newEntry(next); withFrameNanos { } }
             delay(if (next != null) 200 else 600)
@@ -114,9 +114,10 @@ class SideMenu(private val nav: Nav, private val scope: CoroutineScope) {
     /** What the pages open on starts loading (titles, posters, artwork), all in the background. */
     fun preload() { if (enabled) SECTIONS.forEach { warm(it.screen) } }
     /** Every page built behind the greeting's still words (Will, v43), one at a time, so the menu is quick from the first press. */
-    suspend fun buildAll() {
+    suspend fun buildAll(step: (Float) -> Unit = {}) {
         if (!enabled || Images.lowMemory) return
-        for (s in missing()) { extra += nav.newEntry(s); repeat(3) { withFrameNanos { } } }
+        val all = missing()
+        all.forEachIndexed { i, s -> step((i + 1f) / all.size); extra += nav.newEntry(s); repeat(3) { withFrameNanos { } } }
     }
 
     /** A section's page has left the stack: kept, back to how it opens. False: not one to keep. */

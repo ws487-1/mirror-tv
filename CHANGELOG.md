@@ -1,5 +1,12 @@
 # Changelog
 
+## v45
+- No internet: Mirror no longer closes when it opens without a connection (the Library page, built behind the greeting, asked for its first title's logo and nothing caught the failure). A message says so, tries again every 30 seconds for 5 minutes and as soon as the box gets a connection, then waits for Retry, which is there throughout. Once connected Mirror greets again and opens whole.
+- Greeting: a thin line under the words, as wide as they are, fills as Mirror loads and fades out with them. It has its own drawing thread, so it stays smooth while pages are built. The words no longer wait for the artwork.
+- Progress bars (player, trailer, Up next) move on every frame; a seek glides to its new place. The 10 second steps are unchanged.
+- Next and previous episode: the controls leave, this episode stays on screen while the next one's sources are found (during the countdown when it plays by itself), then the next one's picture fades in and it starts behind that. Home no longer shows through.
+- Player and trailer controls never show by themselves, only after a key press. Up next's countdown also waits while the episode list is open.
+
 ## v44
 - Sides switched Home (Settings > Developer, off by default, Mirror only: Mirror Public doesn't have it). The clock and five buttons stand large on the left of Home, and they are the side menu: moving down to another page shrinks them into it, moving back up to Home enlarges them, with the page's left edge moving alongside. Left from the first poster or Back goes into them, Right or OK returns to the posters. With the rows open they leave, and the menu icons and the normal side menu take over. Coming to Home from another page always lands on its main screen.
 - Screensaver: its timer also starts again from zero after a panel that only covered Mirror, and when a film or trailer ends by itself.

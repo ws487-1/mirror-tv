@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Request
@@ -132,6 +133,26 @@ object Addons {
     }
 
     fun streamId(type: String, imdb: String, season: Int, episode: Int) = if (type == "tv") "$imdb:$season:$episode" else imdb
+
+    private val asking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Every playable stream for a title, the one to play first in front: from the addon called [prefer] when it has one.
+     * Waits for all addons, but once 8 s have passed the first to have something is enough. Empty: nothing found.
+     */
+    suspend fun find(type: String, imdb: String, season: Int, episode: Int, prefer: String?): List<Stream> {
+        val addons = list.toList()
+        val id = streamId(type, imdb, season, episode)
+        val asked = addons.map { a -> asking.async { runCatching { streams(a, type, id) }.getOrDefault(emptyList()).filter { it.playable } } }
+        val t0 = android.os.SystemClock.uptimeMillis()
+        while (asked.any { !it.isCompleted }) {
+            if (android.os.SystemClock.uptimeMillis() - t0 > 8000 && asked.any { it.isCompleted && it.await().isNotEmpty() }) break
+            kotlinx.coroutines.delay(50)
+        }
+        val ok = asked.filter { it.isCompleted }.flatMap { it.await() }
+        val first = ok.firstOrNull { it.addon == prefer } ?: ok.firstOrNull() ?: return emptyList()
+        return listOf(first) + ok.filter { it !== first }
+    }
 
     /** Streams from one addon for a title (Stremio calls series "series"). */
     suspend fun streams(a: Addon, type: String, id: String, fresh: Boolean = false): List<Stream> {

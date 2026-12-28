@@ -154,6 +154,16 @@ object Tmdb {
         }
     }
 
+    /** Whether TMDB answers right now, whatever is kept on the box. Not knowing within 5 s counts as yes: a slow connection isn't none. */
+    suspend fun reachable(): Boolean {
+        val d = scope.async {
+            val req = Request.Builder().url("$API/configuration" + if (isV4) "" else "?api_key=$TMDB_KEY").apply { if (isV4) header("Authorization", "Bearer $TMDB_KEY") }.build()
+            // any answer will do; only a connection that can't be made means no
+            try { http.newCall(req).execute().close(); true } catch (_: java.io.IOException) { false }
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(5000) { d.await() } ?: true
+    }
+
     /** Settings > About > Loading times: how long this box and its connection take for each thing Mirror asks for, nothing from a cache. */
     suspend fun loadTimes(line: (String) -> Unit) {
         val plain = http.newBuilder().cache(null).build()

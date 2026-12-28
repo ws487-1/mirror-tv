@@ -47,6 +47,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     val pageA = remember { androidx.compose.animation.core.Animatable(if (p != null) 1f else 0f) }
     LaunchedEffect(p != null) { if (p != null) pageA.animateTo(1f, androidx.compose.animation.core.tween(300, easing = CssEase)) }
     var error by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     var col by remember { mutableIntStateOf(0) }
     val rects = remember { HashMap<Int, Rect>() }
     val scope = rememberCoroutineScope()
@@ -61,7 +62,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
                 p = fine
                 col = fine.credits.indexOfFirst { it.key == focused }.takeIf { it >= 0 } ?: col.coerceAtMost(maxOf(0, fine.credits.size - 1))
             }
-        } catch (e: Exception) { if (p == null) error = true }
+        } catch (e: Exception) { if (p == null) { error = true; failed = true } }
     } }
     LaunchedEffect(Unit) { load() }
 
@@ -74,7 +75,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
     entry.quick = { items.getOrNull(c)?.let { it -> rects[c]?.let { r -> QuickTarget(it, r.scaled(1.06f), snapOf(it), card = false) } } }
     nav.handler(entry.uid) { k ->
         if (k == Key.Back) { nav.pop(); return@handler true }
-        if (p == null) { if (k == Key.Ok && error) load(); return@handler true }
+        if (p == null) { if (k == Key.Ok && failed) Offline.retry(load); return@handler true }
         when (k) {
             Key.Left -> if (c > 0) col = c - 1 else nav.side.show()
             Key.Right -> col = minOf(items.size - 1, c + 1)
@@ -90,7 +91,7 @@ fun PersonScreen(nav: Nav, entry: Entry, id: Int, face: String?) {
         val person = p
         if (person == null) {
             Box(Modifier.offset(96.px, 84.px).size(440.px, 620.px).clip(RoundedCornerShape(4.px)).background(Color(0xFF111111)).graphicsLayer { alpha = if (morphing) 0f else 1f })
-            if (error) Loading(true, load) else Spinner(true, Modifier.offset((96f + 220f - SPINNER / 2 + 660f).px, (Canvas.H / 2 - SPINNER / 2).px))
+            if (failed) Loading(error, load) else Spinner(true, Modifier.offset((96f + 220f - SPINNER / 2 + 660f).px, (Canvas.H / 2 - SPINNER / 2).px))
             return@Box
         }
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = pageA.value }) { BlurBackdrop(img(person.backdrop)) }

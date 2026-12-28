@@ -48,7 +48,7 @@ fun MirrorRoot(nav: Nav) {
             (stack + side.extra.filter { it !in stack }).forEachIndexed { i, e ->
                 key(e.uid) {
                     // A screen stays alive (keeps its focus) but is only drawn when on top or directly underneath.
-                    val visible = i >= top - 1 && !(covered && i < top)
+                    val visible = i >= minOf(top - 1, stack.indexOfLast { !it.leaving }) && !(covered && i < top)
                     LaunchedEffect(e.fadeIn) { if (e.fadeIn) { animate(e.vis.floatValue, 1f, animationSpec = tween(450, easing = Ease)) { v, _ -> e.vis.floatValue = v }; e.fadeIn = false } }
                     LaunchedEffect(e.leaving) { if (e.leaving) { e.fadeIn = false; animate(e.vis.floatValue, 0f, animationSpec = tween(280, easing = CssEase)) { v, _ -> e.vis.floatValue = v } } }
                     Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) e.vis.floatValue else 0f }) {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -298,7 +299,9 @@ fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
     var pos by remember { mutableStateOf(0L) }
     var dur by remember { mutableStateOf(0L) }
     var paused by remember { mutableStateOf(false) }
-    var lastKey by remember { mutableStateOf(android.os.SystemClock.uptimeMillis()) }
+    // 0: nothing pressed yet, so the bar hasn't been asked for (Will, v45)
+    var lastKey by remember { mutableStateOf(0L) }
+    val head = remember { Playhead() }
     LaunchedEffect(Unit) {
         // the background player arrives a moment after this page starts (when Details stops being on top)
         var p: ExoPlayer? = null
@@ -329,7 +332,7 @@ fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
     }
     DisposableEffect(Unit) { onDispose { player?.release(); player = null } }
     nav.handler(entry.uid) { k ->
-        lastKey = android.os.SystemClock.uptimeMillis()
+        if (k != Key.Back) lastKey = android.os.SystemClock.uptimeMillis()
         val p = player
         when (k) {
             Key.Back -> nav.pop()
@@ -342,8 +345,12 @@ fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
     }
     // the bar shows for 3 s after a key, and while paused
     var barOn by remember { mutableStateOf(false) }
-    LaunchedEffect(lastKey, paused) { barOn = true; if (!paused) { delay(3000); barOn = false } }
+    LaunchedEffect(lastKey, paused) { if (lastKey == 0L) return@LaunchedEffect; barOn = true; if (!paused) { delay(3000); barOn = false } }
     val barA by androidx.compose.animation.core.animateFloatAsState(if (barOn) 1f else 0f, tween(300, easing = CssEase), label = "bar")
+    if (barOn || barA > 0f) LaunchedEffect(player) {
+        val p = player ?: return@LaunchedEffect
+        head.follow({ p.currentPosition }, { p.duration.coerceAtLeast(0) }, { if (p.isPlaying) 1f else 0f })
+    }
     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
         player?.let { VideoSurface(it) }
         if (failed) T("This trailer can't be played right now.", 30f, color = Ink60, modifier = Modifier.align(Alignment.Center))
@@ -354,9 +361,10 @@ fun TrailerScreen(nav: Nav, entry: Entry, item: Item) {
                 T(item.title + " · Trailer", 32f, weight = 400)
                 androidx.compose.foundation.layout.Row(Modifier.padding(top = 18.px), verticalAlignment = Alignment.CenterVertically) {
                     T(fmtTime(pos), 22f, color = Ink80)
-                    Box(Modifier.padding(horizontal = 20.px).weight(1f).height(5.px).background(androidx.compose.ui.graphics.Color.White.copy(.22f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f).background(androidx.compose.ui.graphics.Color.White))
-                    }
+                    Box(Modifier.padding(horizontal = 20.px).weight(1f).height(5.px).graphicsLayer { }.drawBehind {
+                        drawRect(androidx.compose.ui.graphics.Color.White.copy(.22f))
+                        drawRect(androidx.compose.ui.graphics.Color.White, size = androidx.compose.ui.geometry.Size(size.width * head.at, size.height))
+                    })
                     T(fmtTime(dur), 22f, color = Ink80)
                 }
             }

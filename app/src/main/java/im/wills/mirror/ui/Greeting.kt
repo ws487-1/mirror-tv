@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,8 +34,10 @@ enum class GreetPhase { Hold, Reveal, Done }
 
 /**
  * Greeting on every launch: "Good evening, Will." ("Good evening." when no name is set) over the blurred backdrop of the first Home title.
- * Text fades in over 1s. While it then stands still, Home and the menu's other pages are built behind it (building one takes
- * a long frame or two, which would show in anything moving); after 1.9s or once they're there it fades out, the backdrop holds for a beat, then Home's elements fade in.
+ * Text fades in over 1s, with a thin line under it that fills as Mirror loads ([LoadLine]). While the words then stand still,
+ * Home and the menu's other pages are built behind them (building one takes a long frame or two, which would show in anything
+ * the app draws itself); once they're there and the line is full (1.9s at least) both fade out, the backdrop holds for a beat, then Home's elements fade in.
+ * Without internet the words fade out and Home shows the message instead ([Offline]).
  * Any key skips it.
  */
 object Greeting {
@@ -68,41 +72,55 @@ fun GreetingOverlay(nav: Nav) {
     val textOut = remember { Animatable(0f) }
     val layer = remember { Animatable(1f) }
     val out = Greeting.out.value
+    val line = remember { LoadLine() }
 
+    // Everything Home needs, in order. Each step moves the line on (its share is roughly the time it takes on a box).
     LaunchedEffect(Unit) {
-        val first = runCatching { withTimeoutOrNull(6000) { Tmdb.home() } }.getOrNull()?.firstOrNull()
+        line.towards(.25f) // the titles
+        val list = try { withTimeoutOrNull(12_000) { Offline.home() } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        if (list == null) { Offline.atLaunch.value = true; return@LaunchedEffect } // the words leave, and Home shows the message
+        val first = list.firstOrNull()
+        line.towards(.35f) // the artwork
         bg = img(first?.backdrop)
         bg?.let { u -> withTimeoutOrNull(1500) { runCatching { Images.backdrop(u) } } }
         ready = true
         // while the words show: Home's titles, hero art, its logo and first page of posters, all decoded into memory.
         // Home builds only once they are, still invisible, so when it fades in nothing loads or appears on its own.
-        launch {
-            withTimeoutOrNull(4000) {
-                val list = runCatching { Tmdb.home() }.getOrNull() ?: return@withTimeoutOrNull
-                val first = list.firstOrNull()
-                first?.let { f -> runCatching { img(Tmdb.logo(f.type, f.id))?.let { u -> Images.logo(u) } } }
-                // the first row is Continue watching when there's something to resume, otherwise Trending
-                val cw = HomeExtData.continueCards().take(6)
-                cw.forEach { Images.warmLogo(it.item) }
-                if (cw.isNotEmpty()) Images.warmStillsNow(cw.map { it.art }, LAND_W, LAND_H)
-                Images.warmPostersNow(list.take(14), POSTER_W, POSTER_H)
-            }
-            Greeting.prepared.value = true
+        line.towards(.55f) // the logo and posters
+        withTimeoutOrNull(4000) {
+            first?.let { f -> runCatching { img(Tmdb.logo(f.type, f.id))?.let { u -> Images.logo(u) } } }
+            // the first row is Continue watching when there's something to resume, otherwise Trending
+            val cw = HomeExtData.continueCards().take(6)
+            cw.forEach { Images.warmLogo(it.item) }
+            if (cw.isNotEmpty()) Images.warmStillsNow(cw.map { it.art }, LAND_W, LAND_H)
+            Images.warmPostersNow(list.take(14), POSTER_W, POSTER_H)
         }
+        Greeting.prepared.value = true
     }
+    // the words and the line don't wait long for the artwork: it fades in behind them
+    LaunchedEffect(Unit) { delay(700); ready = true }
     LaunchedEffect(ready) {
         if (!ready) return@LaunchedEffect
         Greeting.showing = true
+        line.show()
         val t0 = android.os.SystemClock.uptimeMillis()
         launch { delay(150); Sound.play() }
         launch { text.animateTo(1f, tween(1000, easing = Ease)) }
         delay(500)
-        nav.side.preload()
-        delay(550) // the words have arrived: nothing on screen moves from here
-        withTimeoutOrNull(2600) {
-            snapshotFlow { Greeting.prepared.value }.first { it }
-            repeat(3) { withFrameNanos { } } // Home builds
-            nav.side.buildAll()
+        if (!Offline.atLaunch.value) nav.side.preload()
+        delay(550) // the words have arrived: nothing drawn by the app itself moves from here (the line has its own thread)
+        // no limit but the ones each step has: the line shows it's getting there, and any key skips it
+        snapshotFlow { Greeting.prepared.value || Offline.atLaunch.value }.first { it }
+        if (!Offline.atLaunch.value) {
+            withTimeoutOrNull(5000) {
+                line.towards(.65f)
+                repeat(3) { withFrameNanos { } } // Home builds
+                nav.side.buildAll { x -> line.towards(.65f + .3f * x) }
+                line.towards(1f)
+                steadyFrames(1200)
+            }
+            line.finish()
+            withTimeoutOrNull(1000) { while (!line.full) delay(16) }
         }
         (1900 - (android.os.SystemClock.uptimeMillis() - t0)).let { if (it > 0) delay(it) }
         Greeting.out.value = true
@@ -118,18 +136,15 @@ fun GreetingOverlay(nav: Nav) {
         val t0 = android.os.SystemClock.uptimeMillis()
         fun log(m: String) = android.util.Log.d("MirrorGreeting", "${android.os.SystemClock.uptimeMillis() - t0} ms: $m")
         log("words fading")
+        line.hide()
         textOut.animateTo(1f, tween(380, easing = CssEase))
         log("words gone; waiting for Home to be ready")
-        withTimeoutOrNull(3000) { snapshotFlow { Greeting.prepared.value }.first { it } }
+        withTimeoutOrNull(3000) { snapshotFlow { Greeting.prepared.value || Offline.atLaunch.value }.first { it } }
         Greeting.phase.value = GreetPhase.Reveal
         log("Home ready; letting it build and draw under the backdrop")
         // A beat of backdrop alone, and Home's first heavy frames happen here, hidden: wait until frames come
         // evenly (six in a row under 34 ms apart), or 1.5 s at most.
-        withTimeoutOrNull(1500) {
-            var last = withFrameNanos { it }
-            var calm = 0
-            while (calm < 6) { val n = withFrameNanos { it }; calm = if (n - last < 34_000_000L) calm + 1 else 0; last = n }
-        }
+        steadyFrames(1500)
         delay(150)
         log("frames steady; fading in")
         // The fade steps once per drawn frame rather than by the clock, so a slow frame can never make it jump
@@ -149,17 +164,37 @@ fun GreetingOverlay(nav: Nav) {
         if (ready) {
             // the same backdrop and shade as Home, so handing over is invisible
             BlurBackdrop(bg)
+            val words = Greeting.text(Library.name.value)
+            val style = textStyle(76f, letterSpacingEm = -.01f)
+            val size = androidx.compose.ui.text.rememberTextMeasurer().measure(words, style).size
             val p = text.value
             val o = textOut.value
             T(
-                Greeting.text(Library.name.value), 76f, color = Color.White,
+                words, 76f, color = Color.White,
                 letterSpacingEm = .04f + (-.01f - .04f) * p,
                 modifier = Modifier.align(Alignment.Center).graphicsLayer {
                     alpha = p * (1f - o)
                     translationY = (1f - p) * 10.spx - o * 8.spx
                 },
             )
+            // the words' own width once they've settled, less the empty edges of the first and last letters
+            val edge = LINE_EDGE * 76f * Canvas.pxPerUnit
+            val w = (size.width - 2 * edge) / Canvas.pxPerUnit
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { c -> line.view(c) },
+                modifier = Modifier.align(Alignment.Center).offset(y = (size.height / Canvas.pxPerUnit / 2 + LINE_GAP).px).size(w.px, LoadLine.H.px),
+            )
         }
     }
 }
 
+/** From the words' box to the middle of the line's. */
+private const val LINE_GAP = 14f
+private const val LINE_EDGE = .037f
+
+/** Waits until frames come evenly (six in a row under 34 ms apart), or [max] ms. */
+private suspend fun steadyFrames(max: Long) = withTimeoutOrNull(max) {
+    var last = withFrameNanos { it }
+    var calm = 0
+    while (calm < 6) { val n = withFrameNanos { it }; calm = if (n - last < 34_000_000L) calm + 1 else 0; last = n }
+}
