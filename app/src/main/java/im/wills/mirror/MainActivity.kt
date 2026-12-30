@@ -21,6 +21,7 @@ import im.wills.mirror.ui.GreetPhase
 import im.wills.mirror.ui.Greeting
 import im.wills.mirror.ui.MirrorRoot
 import im.wills.mirror.ui.Nav
+import im.wills.mirror.ui.Voice
 import im.wills.mirror.update.Updater
 
 class MainActivity : ComponentActivity() {
@@ -36,7 +37,8 @@ class MainActivity : ComponentActivity() {
         }
         measureCanvas()
         if (savedInstanceState == null) Greeting.reset()
-        if (!im.wills.mirror.data.Settings.greeting.value) Greeting.phase.value = GreetPhase.Done
+        val asked = savedInstanceState == null && voice(intent)
+        if (asked || !im.wills.mirror.data.Settings.greeting.value) Greeting.phase.value = GreetPhase.Done
         // with Mirror's screensaver on, the box's own one doesn't start over Mirror (ours moves, so nothing burns in)
         setContent {
             val saverOn = im.wills.mirror.data.Settings.saverAfter.value > 0
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
             val n = remember { Nav(scope) }
             nav = n
             Images.onTrim = { low -> n.side.trim(low) }
+            androidx.compose.runtime.LaunchedEffect(n) { Voice.listen(n) }
             MirrorRoot(n)
         }
         // Quietly look for a newer build a few seconds after launch.
@@ -62,6 +65,26 @@ class MainActivity : ComponentActivity() {
             val again = object : Runnable { override fun run() { Updater.check(applicationContext, manual = false); if (updateLoopRan) im.wills.mirror.data.RemoteAddons.refresh(); updateLoopRan = true; Handler(Looper.getMainLooper()).postDelayed(this, 6 * 3600_000L) } }
             Handler(Looper.getMainLooper()).postDelayed(again, 4000)
         }
+    }
+
+    /** A mirror:// link (see [Voice]). True: it was one. */
+    private fun voice(i: android.content.Intent?): Boolean {
+        val uri = i?.data
+        if (!Voice.isLink(uri) || i!!.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        Voice.send(uri!!)
+        return true
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (!voice(intent)) return
+        im.wills.mirror.ui.Screensaver.shown()
+        Greeting.phase.value = GreetPhase.Done
+    }
+
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        writer.println(Voice.status(nav, lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)))
+        if (args?.firstOrNull() != "status") super.dump(prefix, fd, writer, args)
     }
 
     override fun onStart() {
@@ -101,6 +124,12 @@ class MainActivity : ComponentActivity() {
         if (TextEntry.active) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (event.action == KeyEvent.ACTION_UP) TextEntry.stop(); return true }
             return super.dispatchKeyEvent(event)
+        }
+        // play and pause keys, in the player only
+        val p = Voice.player
+        if (p != null && event.keyCode in listOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) p.play(when (event.keyCode) { KeyEvent.KEYCODE_MEDIA_PLAY -> true; KeyEvent.KEYCODE_MEDIA_PAUSE -> false; else -> null })
+            return true
         }
         val k = when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> Key.Up

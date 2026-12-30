@@ -665,6 +665,22 @@ object Tmdb {
     // ---------- Search ----------
     suspend fun search(q: String): List<Item> = searchPage(q, 1).items
 
+    /** Movies and series called something like [q], best first ([type] null: both). For [im.wills.mirror.ui.Voice]. */
+    suspend fun titles(q: String, type: String?): List<Item> {
+        val out = ArrayList<Item>()
+        get("/search/${type ?: "multi"}", mapOf("query" to q)).optJSONArray("results")?.forEachObj { x ->
+            val t = x.optStr("media_type") ?: type
+            if (t == "movie" || t == "tv") out += normalize(x, t)
+        }
+        return quickScreen(out, keepUnreleased = true)
+    }
+
+    /** The movie or series with this IMDb id. */
+    suspend fun byImdb(imdb: String): Item? {
+        val d = get("/find/$imdb", mapOf("external_source" to "imdb_id"))
+        return listOf("tv", "movie").firstNotNullOfOrNull { t -> d.optJSONArray("${t}_results")?.optJSONObject(0)?.let { normalize(it, t) } }
+    }
+
     /** One page of search results (people with a photo, titles with a poster). */
     suspend fun searchPage(q: String, page: Int): RowPage {
         val g = genres()

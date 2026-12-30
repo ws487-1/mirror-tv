@@ -124,7 +124,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
      * chosen app instead (Mirror plays it itself if that app isn't there any more). */
     fun play(s: Stream, rest: List<Stream>) {
         val title = args.title + if (args.sub.isNotEmpty()) " · " + args.sub else ""
-        if (Settings.player.value == "external" && openExternal(srcCtx, s, title)) return
+        if (Settings.player.value == "external" && openExternal(srcCtx, s, title)) { Voice.report(true, "Opened in another app"); return }
         nav.replace(Screen.Player(args.with(s, alts = rest)), entry)
     }
     // Settings > Play the first source: once every addon has answered (or after 8 s with something playable), play
@@ -132,7 +132,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     var autoDone by remember { mutableStateOf(false) }
     /** Nothing playable turned up: the list shows after all, so you can see why. */
     var autoFailed by remember { mutableStateOf(false) }
-    val auto = real && (Settings.autoSource.value || args.binge != null) && !args.manual
+    val auto = real && (Settings.autoSource.value || args.binge != null || args.now) && !args.manual
     LaunchedEffect(auto, round) {
         if (!auto || autoDone || last != null) return@LaunchedEffect
         val t0 = System.currentTimeMillis()
@@ -144,7 +144,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 val first = ok.firstOrNull { it.addon == args.binge } ?: ok[0]
                 play(first, ok.filter { it !== first }); break
             }
-            if (pending == 0 && ok.isEmpty()) { autoFailed = true; break }
+            if (pending == 0 && ok.isEmpty()) { autoFailed = true; Voice.report(false, "No source found for ${args.title}"); break }
             kotlinx.coroutines.delay(100)
         }
     }

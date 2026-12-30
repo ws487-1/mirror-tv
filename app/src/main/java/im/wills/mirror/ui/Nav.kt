@@ -88,6 +88,8 @@ class SourcesArgs(
     val binge: String? = null,
     /** Player: this is the stream last used for this title (Resume with the last stream); if it fails, find sources. */
     val lastLink: Boolean = false,
+    /** Sources: asked for by voice ([Voice]): plays the first source whatever Settings > Play the first source says. */
+    val now: Boolean = false,
 ) {
     fun with(stream: im.wills.mirror.data.Stream?, sub: String = this.sub, alts: List<im.wills.mirror.data.Stream> = emptyList(), startAt: Int = -1, lastLink: Boolean = false) =
         SourcesArgs(backdrop, title, sub, runtime, logo, still, type, imdb, season, episode, stream, manual, alts, item, startAt, lastLink = lastLink)
@@ -243,8 +245,7 @@ class Nav(private val scope: CoroutineScope) {
             try {
                 val tm = im.wills.mirror.data.Tmdb
                 val d = tm.details(item.type, item.id)
-                val logo = img(d.logo)
-                val args = if (item.type != "tv") SourcesArgs(img(item.backdrop), d.item.title, "", d.runtime.takeIf { it > 0 } ?: 110, logo = logo, type = "movie", imdb = d.imdbId, item = d.item)
+                val args = if (item.type != "tv") sourcesArgs(item, d, null)
                 else {
                     val last = im.wills.mirror.data.Library.lastEpisode(d.imdbId ?: d.item.title)
                     val ep = when {
@@ -253,8 +254,7 @@ class Nav(private val scope: CoroutineScope) {
                             ?: d.seasons.firstOrNull { it.number > last.season }?.let { tm.season(item.id, it.number).firstOrNull() }
                         else -> null
                     } ?: d.seasons.firstOrNull()?.let { tm.season(item.id, it.number).firstOrNull() }
-                    SourcesArgs(img(ep?.still) ?: img(item.backdrop), d.item.title, if (ep != null) "S${ep.season} E${ep.n} · ${ep.name}" else "",
-                        ep?.runtime?.takeIf { it > 0 } ?: 45, logo = logo, still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0, item = d.item)
+                    sourcesArgs(item, d, ep)
                 }
                 busy = false
                 push(Screen.Sources(if (manual) args.manual() else args))
@@ -264,6 +264,27 @@ class Nav(private val scope: CoroutineScope) {
                 stack += Entry(++uid, Screen.Details(item), Phase.Open)
             }
         }
+    }
+
+    /** What Sources needs for a movie, or for episode [ep] of a series. */
+    internal fun sourcesArgs(item: Item, d: im.wills.mirror.data.Details, ep: im.wills.mirror.data.Episode?, now: Boolean = false) =
+        if (item.type != "tv") SourcesArgs(img(item.backdrop), d.item.title, "", d.runtime.takeIf { it > 0 } ?: 110, logo = img(d.logo), type = "movie", imdb = d.imdbId, item = d.item, now = now)
+        else SourcesArgs(img(ep?.still) ?: img(item.backdrop), d.item.title, if (ep != null) "S${ep.season} E${ep.n} · ${ep.name}" else "",
+            ep?.runtime?.takeIf { it > 0 } ?: 45, logo = img(d.logo), still = img(ep?.still), type = "tv", imdb = d.imdbId, season = ep?.season ?: 0, episode = ep?.n ?: 0, item = d.item, now = now)
+
+    /**
+     * [Voice]: closes whatever is open, down to Home, so something else can play. A player saves its place and lets go of the
+     * video before this returns. False: Mirror never came to rest.
+     */
+    internal suspend fun clear(): Boolean {
+        if (TextEntry.active) TextEntry.stop()
+        val ok = Voice.waitUntil(8000) {
+            menuJob?.cancel(); menuJob = null; menu = null
+            if (stack.size > 1) { if (!busy) home() } else if (side.open) side.reset()
+            stack.size == 1 && fly == null && !busy && morph == null && !side.open && !top.leaving
+        }
+        repeat(2) { withFrameNanos { } } // the closed pages are gone from the screen too
+        return ok
     }
 
     /** Back pressed twice quickly: straight home from however deep the chain of titles and people goes. */

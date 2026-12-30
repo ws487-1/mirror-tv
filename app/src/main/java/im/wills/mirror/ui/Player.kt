@@ -215,6 +215,8 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     fun say(s: String) { note = s; noteAt = System.currentTimeMillis() }
     val exit = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    /** Another source is being picked by voice. */
+    val sourceJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     /** Back: the picture eases back and fades to black, then the screen underneath fades in. */
     fun leave() {
         if (exit.isRunning || exit.value > 0f) return
@@ -249,6 +251,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
     }
     /** Settings > Try the next source: this one failed or showed nothing in time. */
     fun next(): Boolean {
+        if (sourceJob[0]?.isActive == true && (args.lastLink || args.alts.isNotEmpty())) Voice.request?.handed = true
         if (args.lastLink || args.alts.isNotEmpty()) handOver()
         // the stream remembered from last time no longer plays: forget it and find sources the usual way
         if (args.lastLink) {
@@ -285,6 +288,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         if (e != null) {
             e.onFirstFrame = { main.post {
                 firstFrame = true
+                if (engine === e) Voice.report(true)
                 // Settings > Resume with the last stream: this one plays, so it's the one to come back to
                 if (stream != null && engine === e) Library.saveLastStream(resumeKey, stream)
             } }
@@ -308,7 +312,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                     engine = VlcEngine(ctx, stream, at)
                     say("$msg, so it's playing in VLC")
                 } else if (args.lastLink) next()
-                else if (Settings.nextAfter.value <= 0 || !next()) error = msg
+                else if (Settings.nextAfter.value <= 0 || !next()) { error = msg; Voice.report(false, msg) }
             } }
             e.setAudioDelay(audioDelay)
             e.setSubDelay(subDelay)
@@ -473,10 +477,10 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             }
         }
     }
-    fun switchTo(s: Stream) {
+    fun switchTo(s: Stream, alts: List<Stream> = streams.filter { it !== s }) {
         if (s.url == stream?.url) { panel = null; return }
         val at = (handOver() / 1000).toInt().takeIf { it > 0 } ?: resumeAt
-        nav.replace(Screen.Player(args.with(s, alts = streams.filter { it !== s }, startAt = at)), entry)
+        nav.replace(Screen.Player(args.with(s, alts = alts, startAt = at)), entry)
     }
 
     val btns = buildList {
@@ -589,6 +593,52 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 if (!openExternal(ctx, s, title)) say("No other video app on this box takes this link")
             }
         }
+    }
+    /** "This source isn't working": the Streams panel opens, moves to one not tried yet and plays it from the same place. */
+    fun otherSource(r: Voice.Request) {
+        val bad = stream ?: return r.end(false, "Nothing is playing in Mirror")
+        if (switching != null) return r.end(false, "The next episode is on its way")
+        sourceJob[0]?.cancel()
+        sourceJob[0] = scope.launch {
+            infoOpen = false; epOpen = false
+            openPanel("streams")
+            // every addon has answered, or 8 s have passed and there's something to choose from
+            val t0 = android.os.SystemClock.uptimeMillis()
+            Voice.waitUntil(25_000) { panel != "streams" || streamsPending == 0 || android.os.SystemClock.uptimeMillis() - t0 > 8000 && Voice.untried(streams).any { it.url != bad.url } }
+            if (panel != "streams") return@launch r.end(false, "The Streams panel was closed")
+            Voice.tried(resumeKey, bad)
+            pc = 0; px = 0
+            pr = streams.indexOfFirst { it.url == bad.url }.coerceAtLeast(0)
+            delay(500)
+            val left = Voice.untried(streams)
+            val to = left.firstOrNull()
+            if (to == null) {
+                panel = null; Voice.forgetTried(); say("There's no other source to try")
+                return@launch r.end(false, "There's no other source to try")
+            }
+            pr = streams.indexOf(to)
+            delay(700) // long enough to see which one
+            if (panel != "streams") return@launch r.end(false, "The Streams panel was closed")
+            r.handed = true
+            switchTo(to, left.drop(1))
+        }.also { it.invokeOnCompletion { if (!r.handed) r.end(false, "The player was closed") } }
+    }
+    /** The play and pause keys, and [Voice]: the same as OK on Play. null: whichever it isn't. */
+    fun setPlaying(on: Boolean?) {
+        if (switching != null || on == playing) return
+        toggle(); bump++
+        if (!playing && panel == null && !epOpen && !infoOpen) { shown = true; focus = "play" }
+    }
+    DisposableEffect(Unit) {
+        val link = Voice.PlayerLink(args, state = {
+            org.json.JSONObject().put("state", when {
+                error != null -> "error"; !firstFrame -> "loading"; !playing -> "paused"; buffering -> "buffering"; else -> "playing"
+            }).put("position", pos).put("length", total).put("error", error ?: "")
+                .put("source", stream?.let { s -> (s.addon + " · " + s.name + " · " + s.title).replace(Regex("\\s+"), " ").take(200) } ?: "")
+        }, play = ::setPlaying, otherSource = ::otherSource)
+        Voice.player = link
+        // the next player is there before this one goes
+        onDispose { if (Voice.player === link) { Voice.player = null; Voice.report(false, "The player was closed") } }
     }
     val upNow = isEpisode && nextEp != null && !upDismissed && firstFrame && total > 60 &&
         pos >= ((segs?.outro?.start?.toInt()?.takeIf { it > total / 2 } ?: (total - 30)))
