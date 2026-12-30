@@ -411,7 +411,7 @@ fun SideMenuLayer(nav: Nav) {
                 val mid = Canvas.H / 2 + (i - (SECTIONS.size - 1) / 2f) * STEP
                 Box(Modifier.offset(MENU_X.px, (mid - STEP / 2).px).height(STEP.px).graphicsLayer {
                     scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f)
-                }, contentAlignment = Alignment.CenterStart) { T(s.label, TEXT, colorProducer = { color }) }
+                }.item(s.label) { side.open && i == side.sel }, contentAlignment = Alignment.CenterStart) { T(s.label, TEXT, colorProducer = { color }) }
             }
         }
     }
@@ -462,7 +462,7 @@ private fun GrowingMenu(side: SideMenu) {
                 val g = side.grow.value
                 translationY = (mix(Canvas.H / 2 + (i - (SECTIONS.size - 1) / 2f) * STEP, BIG_FIRST + i * BIG_STEP, g) - BIG_STEP / 2).spx
                 val k = mix(TEXT / BIG_TEXT, 1f, g) * focus.value; scaleX = k; scaleY = k; transformOrigin = TransformOrigin(0f, .5f)
-            }, contentAlignment = Alignment.CenterStart) { T(s.label, BIG_TEXT, colorProducer = { color.value }) }
+            }.item(s.label) { on }, contentAlignment = Alignment.CenterStart) { T(s.label, BIG_TEXT, colorProducer = { color.value }) }
         }
     }
 }

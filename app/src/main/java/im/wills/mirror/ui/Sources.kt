@@ -195,7 +195,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             val logo = rememberLogo(args.logo)
             if (logo != null) {
                 val (w, h) = logoSize(logo, 300f, 100f)
-                LogoImage(logo, Modifier.offset(0.px, (230 - h).px).size(w.px, h.px))
+                LogoImage(logo, Modifier.offset(0.px, (230 - h).px).size(w.px, h.px).says(args.title))
             } else if (args.logo == null) {
                 T(args.title, 56f, weight = 700, lineHeight = 1.1f, maxLines = 3, modifier = Modifier.offset(0.px, 140.px).width(560.px))
             }
@@ -231,7 +231,7 @@ fun SourcesScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 val foc = here && onBar && n == barI
                 val c by animateColorAsState(if (foc) Color.White else if (sel) Ink80 else Ink45, tween(200, easing = CssEase), label = "fb")
                 val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "fs")
-                Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
+                Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }.item(b ?: "All", tab = if (b == REFRESH) null else sel) { foc }) {
                     T(b ?: "All", 24f, weight = 400, colorProducer = { c }, maxLines = 1)
                     Box(Modifier.padding(top = 8.px).size(24.px, 3.px).clip(RoundedCornerShape(2.px)).background(if (sel) Color.White else Color.Transparent))
                 }
@@ -294,7 +294,7 @@ private fun SourceRow(name: String, spec: String, aud: String, on: Boolean, play
     val col by animateColorAsState(if (on && playable) Color.White else if (playable) Ink80 else Ink45, tween(200, easing = CssEase), label = "sc")
     val audC by animateColorAsState(if (on) Ink80 else Ink45, tween(200, easing = CssEase), label = "sa")
     Row(
-        Modifier.fillMaxWidth().height(ROW_H.px).graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }.padding(horizontal = 36.px),
+        Modifier.fillMaxWidth().height(ROW_H.px).item(listOf(name, spec, aud.replace("\n", ", ")).filter { it.isNotEmpty() }.joinToString(" · ")) { on }.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }.padding(horizontal = 36.px),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(name, 26f, weight = if (on) 500 else 400, colorProducer = { col }, maxLines = 2, lineHeight = 1.2f, modifier = Modifier.width(240.px))
@@ -326,6 +326,7 @@ fun AddonsScreen(nav: Nav, entry: Entry) {
         }
         true
     }
+    val here by nav.focusOn(entry)
     val qr = remember(address) { address?.let { qrBitmap(it, 360) } }
     Box(Modifier.fillMaxSize().background(Color.Black).sidePage(nav)) {
         Column(Modifier.offset(96.px, 140.px).width(900.px)) {
@@ -339,7 +340,7 @@ fun AddonsScreen(nav: Nav, entry: Entry) {
             if (RemoteAddons.following.value) T("Following a remote list" + RemoteAddons.status.value.let { if (it.isEmpty()) "" else " · $it" }, 21f, color = Ink45, modifier = Modifier.padding(bottom = 12.px))
             if (Addons.list.isEmpty()) T("None yet", 26f, color = Ink45)
             Addons.list.forEachIndexed { n, a ->
-                T(a.name, 30f, weight = if (n == i) 400 else 300, color = if (n == i) Color.White else Ink60, modifier = Modifier.padding(vertical = 6.px))
+                T(a.name, 30f, weight = if (n == i) 400 else 300, color = if (n == i) Color.White else Ink60, modifier = Modifier.item(a.name) { n == i && here }.padding(vertical = 6.px))
             }
         }
         if (qr != null) {

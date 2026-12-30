@@ -351,7 +351,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
         // the same blurred artwork as Explore and Search (Home's first title), instead of plain black
         BlurBackdrop(img(Tmdb.peekHome()?.firstOrNull()?.backdrop))
         // everything but the backdrop makes room for the side menu
-        Box(Modifier.fillMaxSize().sidePage(nav)) {
+        Box(Modifier.fillMaxSize().sidePage(nav).outOfSight { editing || confirm != null || testing || crashLines != null || times != null || apps != null }) {
         // left: title and sections
         Column(Modifier.offset(96.px, 72.px).width(420.px)) {
             T("Settings", 64f, weight = 200, lineHeight = 1.2f, letterSpacingEm = -.01f)
@@ -361,7 +361,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                     val foc = here && on && !inRows
                     val c by animateColorAsState(if (foc) Color.White else if (on) Ink80 else Ink60, tween(220, easing = CssEase), label = "sc")
                     val sc by animateFloatAsState(if (foc) 1.06f else 1f, tween(250, easing = Ease), label = "ss")
-                    Row(Modifier.height(72.px), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(72.px).item(name, tab = on) { foc }, verticalAlignment = Alignment.CenterVertically) {
                         T(name, 36f, weight = if (on) 400 else 300, colorProducer = { c },
                             modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
                     }
@@ -400,7 +400,7 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
                         androidx.compose.animation.AnimatedVisibility(m != null,
                             enter = androidx.compose.animation.fadeIn(tween(160)) + androidx.compose.animation.expandVertically(tween(180, easing = CssEase)),
                             exit = androidx.compose.animation.fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(tween(160, easing = CssEase))) {
-                            last?.let { DropDown(it, mi) }
+                            last?.let { DropDown(it, mi, open = m != null && here) }
                         }
                     }
                 }
@@ -420,7 +420,8 @@ fun SettingsScreen(nav: Nav, entry: Entry) {
 private fun SettingRow(r: SRow, on: Boolean, dim: Boolean, open: Boolean = false) {
     val color by animateColorAsState(if (on) Color.White else if (dim) Ink60 else Ink80, tween(200, easing = CssEase), label = "c")
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = CssEase), label = "bg")
-    Box(Modifier.fillMaxWidth().padding(bottom = 6.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.10f * bg))
+    val switch = if (r.choice && (r.value == "On" || r.value == "Off")) r.value == "On" else null
+    Box(Modifier.fillMaxWidth().padding(bottom = 6.px).item(if (switch != null || r.value.isEmpty()) r.label else "${r.label}: ${r.value}", checked = switch) { on }.clip(RoundedCornerShape(8.px)).background(Color.White.copy(.10f * bg))
         .padding(horizontal = 32.px, vertical = 20.px)) {
         if (r.id == "credits") {
             Column {
@@ -451,12 +452,12 @@ private fun SettingRow(r: SRow, on: Boolean, dim: Boolean, open: Boolean = false
 
 /** The open drop-down, right under its row: a tick (single) or On/Off (switches) beside each choice. */
 @Composable
-private fun DropDown(m: Menu, mi: Int) {
+private fun DropDown(m: Menu, mi: Int, open: Boolean) {
     Column(Modifier.fillMaxWidth().padding(start = 32.px, bottom = 10.px).clip(RoundedCornerShape(8.px)).background(Color.White.copy(.05f)).padding(vertical = 8.px)) {
         m.items.forEachIndexed { n, it ->
             val on = n == mi
             val c by animateColorAsState(if (on) Color.White else Ink60, tween(180, easing = CssEase), label = "dd")
-            Row(Modifier.fillMaxWidth().height(64.px).background(Color.White.copy(if (on) .07f else 0f)).padding(horizontal = 28.px), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(64.px).item(it.label, checked = it.checked()) { on && open }.background(Color.White.copy(if (on) .07f else 0f)).padding(horizontal = 28.px), verticalAlignment = Alignment.CenterVertically) {
                 T(it.label, 28f, weight = if (on) 400 else 300, colorProducer = { c }, modifier = Modifier.weight(1f))
                 if (m.multi) T(if (it.checked()) "On" else "Off", 24f, weight = 400, colorProducer = { c })
                 else if (it.checked()) Box(Modifier.size(10.px).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
@@ -502,7 +503,7 @@ private fun ConfirmDialog(c: Confirm, ci: Int) {
                     val on = n == ci
                     val sc by animateFloatAsState(if (on) 1.07f else 1f, tween(250, easing = Ease), label = "cb")
                     T(l, 38f, weight = if (on) 400 else 300, color = if (on) Color.White else Ink45,
-                        modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                        modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }.item(l) { on })
                 }
             }
         }
@@ -519,7 +520,7 @@ private fun AppPicker(l: List<Pair<String, String>>, ai: Int) {
             val top = (ai - 5).coerceAtLeast(0)
             l.drop(top).take(7).forEachIndexed { n0, (_, name) ->
                 val on = n0 + top == ai
-                T(name, 32f, weight = if (on) 400 else 300, color = if (on) Color.White else Ink60, modifier = Modifier.height(64.px).padding(top = 12.px))
+                T(name, 32f, weight = if (on) 400 else 300, color = if (on) Color.White else Ink60, modifier = Modifier.height(64.px).item(name) { on }.padding(top = 12.px))
             }
         }
     }
@@ -542,7 +543,7 @@ private fun NameEditor(draft: String, nk: Int) {
                         keys.forEachIndexed { c, k ->
                             val on = r * COLS + c == nk
                             val scale by animateFloatAsState(if (on) 1.18f else 1f, tween(250, easing = Ease), label = "k")
-                            Box(Modifier.size(80.px, 70.px).graphicsLayer { scaleX = scale; scaleY = scale }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(80.px, 70.px).item(KEY_LABEL[k] ?: k) { on }.graphicsLayer { scaleX = scale; scaleY = scale }, contentAlignment = Alignment.Center) {
                                 T(KEY_LABEL[k] ?: k, if (k.length > 1) 24f else 30f, weight = if (on) 500 else 300, color = if (on) Color.White else Ink60)
                             }
                         }

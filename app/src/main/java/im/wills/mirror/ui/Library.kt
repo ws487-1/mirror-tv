@@ -133,7 +133,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
                     val foc = here && zone == "tabs" && on
                     val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "lt")
                     val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "lts")
-                    Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }) {
+                    Column(Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }.item(label, tab = on) { foc }) {
                         T(label, 28f, weight = 400, colorProducer = { c })
                         val bar by animateFloatAsState(if (on) 1f else 0f, tween(300, easing = Ease), label = "ltb")
                         Box(Modifier.padding(top = 9.px).size(26.px, 3.px).graphicsLayer { alpha = bar; scaleX = bar; transformOrigin = TransformOrigin(0f, .5f) }.clip(RoundedCornerShape(2.px)).background(Color.White))
@@ -162,7 +162,7 @@ fun LibraryScreen(nav: Nav, entry: Entry) {
         // posters
         val pageX by animateFloatAsState(-page * L_PAGE_W, tween(RAIL_MS + 120, easing = RailEase), label = "lp")
         Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * L_H + L_GAP + 48).px).graphicsLayer { clip = true }) {
-            Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
+            Box(Modifier.offset(L_EDGE.px, 24.px).stands().graphicsLayer { translationX = pageX.spx }) {
                 for (pg in (page - 1)..(page + 1)) {
                     if (pg < 0) continue
                     for (j in 0 until L_PER) {

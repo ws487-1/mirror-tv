@@ -216,7 +216,7 @@ private fun OriginalMenu(c: Cinema, sel: IntState) {
             translationY = ((open - rest) * t).spx
             val sc = 1f + (MENU_TEXT_OPEN / MENU_TEXT - 1f) * t
             scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f)
-        }, contentAlignment = Alignment.CenterStart) {
+        }.item(m.label) { on }, contentAlignment = Alignment.CenterStart) {
             T(m.label, MENU_TEXT, weight = 300, colorProducer = { color.value })
         }
     }

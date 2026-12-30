@@ -829,7 +829,7 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
         // top left: logo (or title) and episode; PAUSED under them
         Column(Modifier.offset(96.px, 64.px).graphicsLayer { alpha = osd; translationY = -(1f - osd) * 16.spx }) {
             Box(Modifier.height(96.px), contentAlignment = Alignment.BottomStart) {
-                if (args.logo != null && Settings.logosDetails.value) LateLogo(args.logo, show = true, instant = true, maxW = 560f, maxH = 96f)
+                if (args.logo != null && Settings.logosDetails.value) LateLogo(args.logo, show = true, instant = true, maxW = 560f, maxH = 96f, modifier = Modifier.says(args.title))
                 else T(args.title, 56f, weight = 400, lineHeight = 1.1f, maxLines = 1, ellipsis = true, modifier = Modifier.width(1100.px))
             }
             if (args.sub.isNotEmpty()) T(args.sub, 26f, weight = 400, color = Ink80, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 14.px).width(1100.px))
@@ -877,9 +877,10 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 250.px).width(1100.px).graphicsLayer { alpha = noteA }, align = TextAlign.Center)
 
         // bottom: the bar, times, the icon row
+        val over = panel != null || epOpen || infoOpen
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                .graphicsLayer { alpha = osd; translationY = (1f - osd) * 24.spx }
+                .graphicsLayer { alpha = osd; translationY = (1f - osd) * 24.spx }.outOfSight { !shown || over }
                 .padding(start = 96.px, end = 96.px, bottom = 64.px)
         ) {
             // Will (round 20): the times sit above the bar, and the bar rests just above the buttons
@@ -963,7 +964,7 @@ private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
     val size = if (big) 84f else 72f
     // the name: a very quick fade, nothing else (Will, round 20). Out faster than in, so two names never overlap.
     val label by animateFloatAsState(if (on) 1f else 0f, if (on) tween(120, delayMillis = 40, easing = LinearEasing) else tween(60, easing = LinearEasing), label = "il")
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.item(b.label) { on }, horizontalAlignment = Alignment.CenterHorizontally) {
         // the focused icon's name, above it
         Box(Modifier.size(size.px, 44.px).graphicsLayer { alpha = if (big) 0f else label }, contentAlignment = Alignment.TopCenter) {
             T(b.label, 20f, weight = 400, color = Ink, maxLines = 1, modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true))
@@ -982,7 +983,7 @@ private fun IconButton(b: Btn, on: Boolean, big: Boolean) {
 private fun Bar(head: Playhead, on: Boolean, time: String, left: String, right: String) {
     val h by animateFloatAsState(if (on) 8f else 4f, tween(200, easing = CssEase), label = "bh")
     val knob by animateFloatAsState(if (on) 1f else 0f, tween(250, easing = Ease), label = "bk")
-    Box(Modifier.fillMaxWidth().height(96.px)) {
+    Box(Modifier.fillMaxWidth().height(96.px).item("Position $time, ${right.removePrefix("-")} left") { on }) {
         // the times, resting on the bar at either end
         Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(top = 34.px), horizontalArrangement = Arrangement.SpaceBetween) {
             T(left, 22f, weight = 400, color = Ink60, modifier = Modifier.graphicsLayer { alpha = 1f - knob })
@@ -1027,7 +1028,7 @@ private fun EpisodesSide(
                 if (from > 0) NavChevron(ChevronDir.Left, Modifier.padding(end = 8.px))
                 seasons.drop(from).take(4).forEach { n ->
                     val on = n == season
-                    Column(Modifier.padding(end = 44.px)) {
+                    Column(Modifier.padding(end = 44.px).item("Season $n", tab = on) { on && row < 0 }) {
                         T("Season $n", 28f, weight = if (on) 500 else 400, color = if (on) Ink else Ink45)
                         Box(Modifier.padding(top = 6.px).height(3.px).width(if (on && row < 0) 120.px else 0.px).background(Ink))
                     }
@@ -1054,7 +1055,8 @@ private fun EpisodesSide(
                         val when_ = if (aired) null else if (e.airDate.isEmpty()) "Not aired yet" else "Airs ${e.airDate}"
                         val sub = listOfNotNull(if (playing) "Playing now" else null, when_, e.runtime.takeIf { it > 0 }?.let { "${it}m" }).joinToString(" · ")
                         key(e.season, e.n) {
-                            if (i == row) Column(Modifier.padding(bottom = 20.px).width(700.px).height(330.px).clip(RoundedCornerShape(12.px))
+                            val said = Modifier.item("Episode ${e.n}: ${e.name}" + (if (playing) ", playing now" else if (done) ", watched" else "") + if (when_ != null) ", $when_" else "") { i == row }
+                            if (i == row) Column(said.padding(bottom = 20.px).width(700.px).height(330.px).clip(RoundedCornerShape(12.px))
                                     .background(Ink.copy(.08f)).padding(20.px)) {
                                 Row {
                                     EpStill(e, 300f, 169f, part, done)
@@ -1066,7 +1068,7 @@ private fun EpisodesSide(
                                 }
                                 if (e.overview.isNotBlank()) T(e.overview, 20f, weight = 400, color = Ink80, lineHeight = 1.45f, maxLines = 3, ellipsis = true,
                                     modifier = Modifier.padding(top = 22.px).width(660.px))
-                            } else Row(Modifier.height(112.px).padding(start = 20.px).graphicsLayer { alpha = if (aired) 1f else .55f }) {
+                            } else Row(said.height(112.px).padding(start = 20.px).graphicsLayer { alpha = if (aired) 1f else .55f }) {
                                 EpStill(e, 160f, 90f, part, done)
                                 T("${e.n}", 22f, weight = 400, color = Ink45, modifier = Modifier.padding(start = 24.px, top = 14.px).width(40.px))
                                 Column(Modifier.padding(top = 14.px)) {
@@ -1116,7 +1118,7 @@ private fun SkipWords(label: String, t: () -> Float, a: Float, line: Boolean, co
             alpha = a; translationY = -lift * 200.spx
             scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f)
         }.width(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
-            T(label, 42f, weight = if (on || !controls) 400 else 300, colorProducer = { color }, maxLines = 1, shadow = Shadow(Color.Black.copy(.5f), Offset(0f, 1f.spx), 10f.spx))
+            T(label, 42f, modifier = Modifier.item(label) { on || !controls }, weight = if (on || !controls) 400 else 300, colorProducer = { color }, maxLines = 1, shadow = Shadow(Color.Black.copy(.5f), Offset(0f, 1f.spx), 10f.spx))
             Box(Modifier.padding(top = 10.px).fillMaxWidth().height(3.px).drawBehind {
                 drawRect(Color.White.copy(.25f * lineA))
                 drawRect(color.copy(alpha = color.alpha * lineA), size = Size(size.width * t(), size.height))
@@ -1132,7 +1134,7 @@ private fun UpNext(ep: Episode, t: () -> Float, auto: Boolean, a: Float) {
         drawRect(Brush.radialGradient(0f to Color.Black.copy(.88f), .55f to Color.Black.copy(.5f), 1f to Color.Transparent,
             center = Offset(size.width, size.height), radius = size.width * .7f))
     }) {
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 64.px).width(560.px).graphicsLayer { translationY = (1f - a) * 30.spx }) {
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 96.px, bottom = 64.px).width(560.px).graphicsLayer { translationY = (1f - a) * 30.spx }.item("Up next: S${ep.season} E${ep.n} · ${ep.name}") { true }) {
             T(if (auto) "Up next in $left s" else "Up next", 20f, weight = 400, color = Ink60, letterSpacingEm = .06f)
             T("S${ep.season} E${ep.n} · ${ep.name}", 30f, weight = 400, maxLines = 1, ellipsis = true, modifier = Modifier.padding(top = 6.px, bottom = 20.px))
             Box(Modifier.size(560.px, 315.px).border(3.px, Ink.copy(.9f), RoundedCornerShape(10.px)).clip(RoundedCornerShape(10.px)).background(Color(0xFF111111))) {
@@ -1184,7 +1186,7 @@ private fun PanelCard(spec: PanelSpec, fc: Int, fr: Int, fx: Int, a: Float) {
 private fun OptionRow(o: PItem.Option, on: Boolean) {
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "or")
     val ink = androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg)
-    Row(Modifier.padding(bottom = 8.px).fillMaxWidth().height(84.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg)).padding(horizontal = 22.px),
+    Row(Modifier.padding(bottom = 8.px).fillMaxWidth().height(84.px).item(if (o.detail.isEmpty()) o.label else "${o.label}, ${o.detail}", checked = o.selected) { on }.clip(RoundedCornerShape(12.px)).background(Ink.copy(bg)).padding(horizontal = 22.px),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             T(o.label, 26f, weight = 400, color = ink, maxLines = 1, ellipsis = true)
@@ -1199,17 +1201,17 @@ private fun StepRow(s: PItem.Step, f: Int) {
     Column(Modifier.padding(bottom = 26.px)) {
         T(s.title, 22f, weight = 400, color = Ink60)
         Row(Modifier.padding(top = 10.px), verticalAlignment = Alignment.CenterVertically) {
-            StepBox("minus", f == 0)
+            StepBox("minus", "Less ${s.title.lowercase()}", f == 0)
             T(s.value, 30f, weight = 400, align = TextAlign.Center, modifier = Modifier.width(220.px))
-            StepBox("plus", f == 1)
+            StepBox("plus", "More ${s.title.lowercase()}", f == 1)
         }
     }
 }
 
 @Composable
-private fun StepBox(icon: String, on: Boolean) {
+private fun StepBox(icon: String, name: String, on: Boolean) {
     val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "sb")
-    Box(Modifier.size(80.px, 60.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
+    Box(Modifier.size(80.px, 60.px).item(name) { on }.clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
         .border(1.5f.px, Ink20.copy(alpha = .2f * (1f - bg)), RoundedCornerShape(12.px)), contentAlignment = Alignment.Center) {
         Lucide(icon, 28f, androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg), stroke = 2f)
     }
@@ -1224,7 +1226,7 @@ private fun ChoiceRow(c: PItem.Choice, f: Int) {
                 val on = n == f
                 val bg by animateFloatAsState(if (on) 1f else 0f, tween(180, easing = CssEase), label = "cr")
                 val ink = androidx.compose.ui.graphics.lerp(Ink, Color.Black, bg)
-                Row(Modifier.height(64.px).clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
+                Row(Modifier.height(64.px).item("${c.title}: $l", checked = n == c.selected) { on }.clip(RoundedCornerShape(12.px)).background(Ink.copy(bg))
                     .border(1.5f.px, if (n == c.selected) Ink.copy(.7f * (1f - bg)) else Ink20.copy(alpha = .2f * (1f - bg)), RoundedCornerShape(12.px))
                     .padding(horizontal = 24.px), verticalAlignment = Alignment.CenterVertically) {
                     if (n == c.selected) { Lucide("check", 22f, ink, stroke = 2.2f); Spacer(Modifier.width(10.px)) }

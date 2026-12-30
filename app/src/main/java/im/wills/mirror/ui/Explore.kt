@@ -29,6 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.focused
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import im.wills.mirror.data.Library
 import im.wills.mirror.data.Tmdb
 import im.wills.mirror.data.img
@@ -453,7 +459,7 @@ private fun ExploreLists(nav: Nav, entry: Entry, st: ExploreState) {
     val genres = remember { Genres.all.map { it.name } }
     val subs = remember { Genres.all.map { g -> Genres.sorts + g.subs.map { it.name } } }
     T("Genres", 40f, weight = 300, modifier = Modifier.offset(72.px, 60.px))
-    WordColumn(72f, 240f, { genres }, st.genres, { here && st.zone == "genres" })
+    WordColumn(72f, 240f, { genres }, st.genres, { st.gi }, { here && st.zone == "genres" })
     // All / Movies / Series: the same look as the lists (outline when focused, a gentle background when chosen)
     Row(Modifier.offset(374.px, 58.px), horizontalArrangement = Arrangement.spacedBy(6.px)) {
         TYPES.forEachIndexed { n, (_, label) ->
@@ -463,7 +469,7 @@ private fun ExploreLists(nav: Nav, entry: Entry, st: ExploreState) {
         }
     }
     // sorts and sub-genres, level with the genres
-    WordColumn(374f, 296f, { subs[st.subsOf] }, st.subs, { here && st.zone == "subs" }, alpha = { st.subsAlpha.value })
+    WordColumn(374f, 296f, { subs[st.subsOf] }, st.subs, { if (st.subsOf == st.gi) st.pick else -1 }, { here && st.zone == "subs" }, alpha = { st.subsAlpha.value })
     val more by remember { derivedStateOf { st.subTop + SUBS_SHOWN < ExploreState.picks(st.subsOf) } }
     val moreSubs = animateFloatAsState(if (more) 1f else 0f, tween(200, easing = CssEase), label = "subsdn")
     NavChevron(ChevronDir.Down, Modifier.offset((374f + 148f - CHEVRON_BOX / 2).px, (LIST_TOP + SUBS_SHOWN * STEP - 2f).px).graphicsLayer { alpha = moreSubs.value * st.subsAlpha.value })
@@ -540,7 +546,7 @@ private fun ExplorePage(nav: Nav, entry: Entry, st: ExploreState, art: ArtState)
         } else {
             val py = key(feed) { animateFloatAsState(page * PAGE_STRIDE, tween(RAIL_MS + 160, easing = RailEase), label = "expg") }
             Box(Modifier.offset((X0 - 16f).px, (GRID_TOP - 16f).px).size((XW + 32f).px, (PAGE_H + 32f).px).graphicsLayer { clip = true }) {
-                Box(Modifier.offset(16.px, 16.px).graphicsLayer { translationY = -py.value.spx }) {
+                Box(Modifier.offset(16.px, 16.px).stands().graphicsLayer { translationY = -py.value.spx }) {
                     for (pg in (page - 1)..(if (ahead || grid) page + 1 else page)) {
                         if (pg < 0) continue
                         for (j in 0 until PER) {
@@ -569,7 +575,7 @@ private fun ExplorePage(nav: Nav, entry: Entry, st: ExploreState, art: ArtState)
  * up with any remote. Words longer than the column end in "…".
  */
 @Composable
-private fun WordColumn(x: Float, w: Float, words: () -> List<String>, at: Glide, focused: () -> Boolean, alpha: () -> Float = { 1f }) {
+private fun WordColumn(x: Float, w: Float, words: () -> List<String>, at: Glide, chosen: () -> Int, focused: () -> Boolean, alpha: () -> Float = { 1f }) {
     val face by androidx.compose.ui.platform.LocalFontFamilyResolver.current.resolve(remember { dmSans(400, WORD) }, androidx.compose.ui.text.font.FontWeight(400))
     val paint = remember(face) { android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.SUBPIXEL_TEXT_FLAG).apply {
         typeface = face as? android.graphics.Typeface; textSize = WORD.spx
@@ -601,7 +607,23 @@ private fun WordColumn(x: Float, w: Float, words: () -> List<String>, at: Glide,
             paint.alpha = (paint.alpha * a).toInt()
             drawContext.canvas.nativeCanvas.drawText(text, 16.spx, ((i * STEP).spx - scroll + base).roundToInt().toFloat(), paint)
         }
-    })
+    }) {
+        // the picture has no words for Android to read: a still, empty box over each place says which one is there
+        val first by remember { derivedStateOf { at.top.roundToInt() } }
+        for (j in 0 until SUBS_SHOWN) Box(Modifier.offset(0.px, (j * STEP).px).size(w.px, (STEP - 3f).px).place {
+            val i = first + j
+            words().getOrNull(i)?.let { Triple(it, chosen() == i, on) }
+        })
+    }
+}
+
+/** [item] for a place whose word changes: null while it's empty. */
+private fun Modifier.place(word: () -> Triple<String, Boolean, Boolean>?) = semantics {
+    val (name, chosen, here) = word() ?: return@semantics
+    contentDescription = name
+    focused = chosen && here
+    role = Role.Tab
+    selected = chosen
 }
 private const val WORD = 26f
 
@@ -609,7 +631,7 @@ private const val WORD = 26f
 @Composable
 private fun ListWord(text: String, on: Boolean, focused: Boolean, size: Float) {
     val shape = RoundedCornerShape(6.px)
-    Box(Modifier.height((STEP - 3f).px).clip(shape).background(Color.White.copy(if (on && !focused) .09f else if (focused) .06f else 0f))
+    Box(Modifier.height((STEP - 3f).px).item(text, tab = on) { focused }.clip(shape).background(Color.White.copy(if (on && !focused) .09f else if (focused) .06f else 0f))
         .let { if (focused) it.border(2.px, OutlineColor, shape) else it }.padding(horizontal = 16.px), contentAlignment = Alignment.CenterStart) {
         T(text, size, weight = 400, color = if (on || focused) Color.White else Ink45, maxLines = 1)
     }

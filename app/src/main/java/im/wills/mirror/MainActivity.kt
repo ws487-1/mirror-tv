@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
     override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         writer.println(Voice.status(nav, lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)))
+        if (args?.firstOrNull() == "screen") return writer.println("SCREEN " + im.wills.mirror.ui.onScreen(window.decorView))
         if (args?.firstOrNull() != "status") super.dump(prefix, fd, writer, args)
     }
 

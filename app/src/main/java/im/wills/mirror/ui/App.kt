@@ -32,7 +32,8 @@ import kotlin.math.roundToInt
 
 @Composable
 fun MirrorRoot(nav: Nav) {
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    KeepReadable()
+    Box(Modifier.fillMaxSize().readable().background(Color.Black), contentAlignment = Alignment.Center) {
         Box(Modifier.size(Canvas.W.px, Canvas.H.px).clipToBounds().onGloballyPositioned { c ->
             val p = c.positionInRoot()
             Canvas.originX = p.x
@@ -51,7 +52,7 @@ fun MirrorRoot(nav: Nav) {
                     val visible = i >= minOf(top - 1, stack.indexOfLast { !it.leaving }) && !(covered && i < top)
                     LaunchedEffect(e.fadeIn) { if (e.fadeIn) { animate(e.vis.floatValue, 1f, animationSpec = tween(450, easing = Ease)) { v, _ -> e.vis.floatValue = v }; e.fadeIn = false } }
                     LaunchedEffect(e.leaving) { if (e.leaving) { e.fadeIn = false; animate(e.vis.floatValue, 0f, animationSpec = tween(280, easing = CssEase)) { v, _ -> e.vis.floatValue = v } } }
-                    Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) e.vis.floatValue else 0f }) {
+                    Box(Modifier.fillMaxSize().zIndex(side.zOf(e) ?: (10f + i * 10)).graphicsLayer { alpha = side.alphaOf(e) ?: if (visible) e.vis.floatValue else 0f }.outOfSight { !nav.facing(e) }) {
                         when (val s = e.screen) {
                             Screen.Home -> if (im.wills.mirror.data.Settings.originalHome.value) OriginalHome(nav, e) else HomeScreen(nav, e)
                             is Screen.Details -> DetailsScreen(nav, e, s.item)
@@ -75,7 +76,7 @@ fun MirrorRoot(nav: Nav) {
             }
             nav.fly?.let { f -> if (f.shown) key(f.uid, f.dir) { Fly(f) } }
             nav.morph?.let { m -> key(m) { Morph(m) } }
-            Box(Modifier.fillMaxSize().zIndex(2500f)) { SideMenuLayer(nav) }
+            Box(Modifier.fillMaxSize().zIndex(2500f).outOfSight { nav.behind() }) { SideMenuLayer(nav) }
             Box(Modifier.fillMaxSize().zIndex(3000f)) { QuickMenuLayer(nav) }
             if (nav.curtain.value > 0f) Box(Modifier.fillMaxSize().zIndex(4000f).graphicsLayer { alpha = nav.curtain.value }.background(androidx.compose.ui.graphics.Color.Black))
             Box(Modifier.fillMaxSize().zIndex(5000f)) { GreetingOverlay(nav) }

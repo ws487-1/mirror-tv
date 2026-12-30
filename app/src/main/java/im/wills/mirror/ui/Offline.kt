@@ -143,7 +143,7 @@ fun Loading(error: Boolean, onRetry: () -> Unit) {
                 else -> "Trying again in $left second" + if (left == 1) "" else "s"
             }, 24f, color = Ink60, align = TextAlign.Center, modifier = Modifier.padding(top = 12.px))
             // the only thing to press here, so it always has focus
-            Box(Modifier.padding(top = 44.px).height(72.px).clip(RoundedCornerShape(36.px)).background(Ink).padding(horizontal = 52.px), contentAlignment = Alignment.Center) {
+            Box(Modifier.padding(top = 44.px).height(72.px).item("Retry") { true }.clip(RoundedCornerShape(36.px)).background(Ink).padding(horizontal = 52.px), contentAlignment = Alignment.Center) {
                 T("Retry", 26f, weight = 500, color = Color.Black)
             }
         }

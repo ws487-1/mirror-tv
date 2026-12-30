@@ -118,7 +118,7 @@ fun LibGrid(items: List<Item>, fi: Int, lit: Boolean, more: Boolean = false, onR
     val page = fi / L_PER
     val pageX by animateFloatAsState(-page * L_PAGE_W, tween(RAIL_MS + 120, easing = RailEase), label = "lp")
     Box(Modifier.offset(0.px, (L_TOP - 24).px).size(1920.px, (2 * L_H + L_GAP + 48).px).graphicsLayer { clip = true }) {
-        Box(Modifier.offset(L_EDGE.px, 24.px).graphicsLayer { translationX = pageX.spx }) {
+        Box(Modifier.offset(L_EDGE.px, 24.px).stands().graphicsLayer { translationX = pageX.spx }) {
             for (pg in (page - 1)..(page + 1)) {
                 if (pg < 0) continue
                 for (j in 0 until L_PER) {

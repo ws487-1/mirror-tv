@@ -222,7 +222,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
         // search-1: the keys need 13 across, so the result's info starts further right than Library's (x 760)
         Column(Modifier.offset(L_EDGE.px, (L_EDGE - 14).px).width((SEARCH_INFO_X - L_EDGE - 30f).px)) {
             val fieldOn = here && zone == "field"
-            Row(Modifier.height(90.px), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(90.px).item(if (q.isEmpty()) "Search" else "Search: $q") { fieldOn }, verticalAlignment = Alignment.CenterVertically) {
                 if (q.isEmpty()) {
                     T(if (fieldOn) "Press OK to type or speak" else "Search", if (fieldOn) 40f else 64f, weight = 200, color = if (fieldOn) Ink80 else Ink45, maxLines = 1)
                     if (fieldOn || editing) Caret()
@@ -251,7 +251,7 @@ fun SearchScreen(nav: Nav, entry: Entry) {
                             val foc = here && zone == "filters" && on
                             val c by animateColorAsState(if (on) Color.White else Ink45, tween(250, easing = CssEase), label = "sf")
                             val sc by animateFloatAsState(if (foc) 1.08f else 1f, tween(250, easing = Ease), label = "sfs")
-                            T(label, 28f, weight = 400, colorProducer = { c }, modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                            T(label, 28f, weight = 400, colorProducer = { c }, modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }.item(label, tab = on) { foc })
                         }
                     }
                     val n = shown.size
@@ -311,7 +311,7 @@ fun KeyCap(label: String, on: Boolean, w: Float) {
     val color by animateColorAsState(if (on) Color.White else Ink60, tween(160, easing = CssEase), label = "kc")
     val pill by animateFloatAsState(if (on) 1f else 0f, tween(160, easing = CssEase), label = "kp")
     val m = if (w > 0f) Modifier.size(w.px, 56.px) else Modifier.height(56.px).padding(horizontal = 8.px)
-    Box(m.graphicsLayer { alpha = 1f }.clip(RoundedCornerShape(8.px)).background(Color.White.copy(.12f * pill))
+    Box(m.item(label) { on }.graphicsLayer { alpha = 1f }.clip(RoundedCornerShape(8.px)).background(Color.White.copy(.12f * pill))
         .border(2.px, OutlineColor.copy(OutlineColor.alpha * pill), RoundedCornerShape(8.px)), contentAlignment = Alignment.Center) {
         T(label, if (label.length > 1) 24f else 32f, weight = 300, colorProducer = { color })
     }

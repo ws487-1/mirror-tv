@@ -134,7 +134,7 @@ object HomeExtData {
 internal fun WideCard(c: ExtCard, w: Float, h: Float, lit: Boolean) {
     val scale by animateFloatAsState(if (lit) 1.05f else 1f, tween(300, easing = Ease), label = "wc")
     val logo by produceState(Tmdb.cachedLogo(c.item), c.item.key) { value = runCatching { Tmdb.logo(c.item.type, c.item.id) }.getOrNull() }
-    Column(Modifier.zIndex(if (lit) 2f else 0f)) {
+    Column(Modifier.zIndex(if (lit) 2f else 0f).item(listOf(c.item.title, c.label).filter { it.isNotEmpty() }.joinToString(", ")) { lit }) {
         Box(Modifier.size(w.px, h.px).graphicsLayer { scaleX = scale; scaleY = scale }.outline(lit, 4f, 6f).clip(RoundedCornerShape(6.px)).background(Color(0xFF111111))) {
             val url = img(c.art)
             // the same request Home warms ahead (Images.warmStillsNow), so the picture is there with the row
