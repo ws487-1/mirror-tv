@@ -197,14 +197,14 @@ fun QuickMenuLayer(nav: Nav) {
             Box(Modifier.height(HEAD_H.px).padding(start = 44.px, end = 44.px, top = 36.px, bottom = 24.px), contentAlignment = Alignment.CenterStart) {
                 val path by androidx.compose.runtime.produceState(Tmdb.cachedLogo(m.target.item), m) { value = runCatching { Tmdb.logo(m.target.item.type, m.target.item.id) }.getOrNull() }
                 val logo = img(path)
-                if (logo != null) LateLogo(logo, show = true, instant = true, maxW = 330f, maxH = 86f)
+                if (logo != null) LateLogo(logo, show = true, instant = true, maxW = 330f, maxH = 86f, modifier = Modifier.says(m.target.item.title))
                 else T(m.target.item.title, 34f, weight = 500, color = Color.White, lineHeight = 1.1f, maxLines = 2, ellipsis = true)
             }
             m.labels.forEachIndexed { i, label ->
                 val on = i == m.sel
                 val said = m.done.takeIf { on }
                 val ink = if (on) Color(0xFF0C0D0E) else Ink
-                Row(Modifier.padding(horizontal = 22.px).fillMaxWidth().height(ROW_H.px).clip(RoundedCornerShape(10.px)).background(if (on) Ink else Color.Transparent).padding(start = 25.px), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = 22.px).fillMaxWidth().height(ROW_H.px).item(said ?: label) { on && nav.menu === m }.clip(RoundedCornerShape(10.px)).background(if (on) Ink else Color.Transparent).padding(start = 25.px), verticalAlignment = Alignment.CenterVertically) {
                     Lucide(if (said != null) I_CHECK else m.icons[i], 26f, ink)
                     T(said ?: label, 26f, weight = 400, color = ink, maxLines = 1, modifier = Modifier.padding(start = 19.px))
                 }

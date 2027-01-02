@@ -406,7 +406,7 @@ private fun HomeStrip(c: Cinema, r0: ExtRow, z: RowSize, i: Int, lit: () -> Bool
         if (label) T(r0.title, 26f, weight = 400, colorProducer = { if (lit()) Color.White else Ink80 }, modifier = Modifier.offset(EDGE.px, 0.px).graphicsLayer { alpha = labelAlpha() })
         // 24 px of room around the cards for the grown, outlined one
         Box(Modifier.offset((EDGE - 24f).px, (LABEL_H - 24f).px).size((1920f - 2 * EDGE + 48f).px, (h + (if (wide) 50f else 0f) + 48f).px).graphicsLayer { clip = true }) {
-            Box(Modifier.offset(24.px, 24.px).graphicsLayer { translationX = tx.value.spx }) {
+            Box(Modifier.offset(24.px, 24.px).stands().graphicsLayer { translationX = tx.value.spx }) {
                 val cards = r0.cards
                 for (n in must) if (n in cards.indices) key(n) {
                     Box(Modifier.offset(x = (n * z.step).px)) {

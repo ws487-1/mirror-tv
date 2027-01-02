@@ -240,6 +240,7 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
         true
     }
 
+    val here = nav.focusOn(entry)
     val a = remember { EpAnim() }
     if (sn != null && (a.season != sn || a.n != episodes.size)) {
         a.season = sn; a.n = episodes.size
@@ -296,12 +297,12 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                 for (i in (cur - 5)..(cur + 7)) {
                     if (i == cur || i < 0 || i >= episodes.size) continue
                     val e = episodes[i]
-                    key(i) { EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, rest = rest, prog = Library.progressOf(Library.progressKey(pk, e.season, e.n))) }
+                    key(i) { EpRow(i, e, img(e.still ?: x.backdrop), a, go = null, here = { false }, rest = rest, prog = Library.progressOf(Library.progressKey(pk, e.season, e.n))) }
                 }
             }
             // the focused row is drawn last so it can travel over everything
             ep?.let { e -> Box(Modifier.fillMaxSize().zIndex(8f).graphicsLayer { alpha = swapA.value; translationX = swapX.value.spx * (1f - go.value) }) {
-                EpRow(cur, e, img(e.still ?: x.backdrop), a, go = { go.value }, rest = rest, prog = Library.progressOf(Library.progressKey(dd?.imdbId ?: x.title, e.season, e.n)))
+                EpRow(cur, e, img(e.still ?: x.backdrop), a, go = { go.value }, here = { here.value }, rest = rest, prog = Library.progressOf(Library.progressKey(dd?.imdbId ?: x.title, e.season, e.n)))
             } }
         }
         if (dd != null && episodes.isEmpty()) T("Loading episodes", 24f, weight = 400, color = Ink45, modifier = Modifier.offset((SX + 20).px, (ANCHOR + 20).px).zIndex(2f))
@@ -335,8 +336,9 @@ fun EpisodesScreen(nav: Nav, entry: Entry, seed: Item) {
                         val sel = i == si
                         val col by animateColorAsState(if (sel) Color.White else Color.White.copy(.45f), tween(300, easing = CssEase), label = "sc")
                         if (i > 0) Spacer(Modifier.width(40.px))
-                        T(if (s.name.startsWith("season", ignoreCase = true)) s.name else "Season ${s.number}", 26f, weight = if (sel) 700 else 500, colorProducer = { col }, maxLines = 1,
-                            modifier = Modifier.onSizeChanged { val w = it.width / Canvas.pxPerUnit; if (widths[i] != w) { widths[i] = w; meas++ } })
+                        val name = if (s.name.startsWith("season", ignoreCase = true)) s.name else "Season ${s.number}"
+                        T(name, 26f, weight = if (sel) 700 else 500, colorProducer = { col }, maxLines = 1,
+                            modifier = Modifier.onSizeChanged { val w = it.width / Canvas.pxPerUnit; if (widths[i] != w) { widths[i] = w; meas++ } }.item(name, tab = sel, on = null))
                     }
                 }
             } }
@@ -353,14 +355,14 @@ fun EpLogo(dd: Details?, title: String) {
     val logo = rememberLogo(img(dd?.logo))
     if (logo != null) {
         val (w, h) = logoSize(logo, 300f, 100f)
-        LogoImage(logo, Modifier.offset(0.px, (230 - h).px).size(w.px, h.px))
+        LogoImage(logo, Modifier.offset(0.px, (230 - h).px).size(w.px, h.px).says(title))
     } else if (dd != null && dd.logo == null) {
         T(title, 60f, weight = 500, letterSpacingEm = -.01f, maxLines = 2, modifier = Modifier.offset(0.px, 150.px).widthIn(max = 520.px))
     }
 }
 
 @Composable
-private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Float)?, rest: () -> Float, prog: Library.Progress? = null) {
+private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Float)?, here: () -> Boolean, rest: () -> Float, prog: Library.Progress? = null) {
     fun f() = a.f.getOrElse(i) { 0f }
     fun w() = SW + (LW - SW) * f()
     fun h() = a.h.getOrElse(i) { SH }
@@ -388,6 +390,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
                 }
             }
             .graphicsLayer { if (go == null) alpha = rest() }
+            .item("Episode ${e.n}: ${e.name}" + if (prog?.done == true) ", watched" else "", on = here)
             .clip(RoundedCornerShape(6.px))
             .background(Color(0xFF111111))
     ) {
@@ -411,7 +414,8 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
                 val tx = SX + w() + TEXT_GAP
                 layout(p.width, p.height) { p.place(tx.spx.roundToInt(), ((y() + h() / 2).spx - p.height / 2f).roundToInt()) }
             }
-            .graphicsLayer { a.frame; alpha = (1f - clamp01(clamp01(f()) / .45f)) * rest() },
+            .graphicsLayer { a.frame; alpha = (1f - clamp01(clamp01(f()) / .45f)) * rest() }
+            .unsaid(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(e.n.toString(), 26f, weight = 400, color = Color.White.copy(.45f), modifier = Modifier.width(50.px))
@@ -430,6 +434,7 @@ private fun EpRow(i: Int, e: Episode, still: String?, a: EpAnim, go: (() -> Floa
                 layout(p.width, p.height) { p.place(tx.spx.roundToInt(), (y() + 70 * h() / LH).spx.roundToInt()) }
             }
             .graphicsLayer { a.frame; val lo = clamp01((clamp01(f()) - .35f) / .65f); alpha = lo * lo * (3 - 2 * lo) * rest() }
+            .unsaid()
             .width(460.px),
     ) {
         T("Episode ${e.n}" + (if (prog?.done == true) "  ·  Watched" else ""), 22f, weight = 400, color = Color.White.copy(.6f), modifier = Modifier.padding(bottom = 6.px))

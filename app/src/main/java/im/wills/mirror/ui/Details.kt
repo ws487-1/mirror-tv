@@ -358,7 +358,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
         Box(Modifier.fillMaxSize().detailsShade { shade.value })
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(.74f * deep * shade.value)) })
 
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pageY.spx }) {
+        Box(Modifier.fillMaxSize().stands().graphicsLayer { translationY = pageY.spx }) {
             // ---------- page 0: overview ----------
             // Fixed places (round 6): the logo sits in a fixed box 72px from the left and top; the details always start
             // at the same height under that box; the buttons sit 72px from the left and bottom. Nothing moves with the
@@ -375,7 +375,7 @@ fun DetailsScreen(nav: Nav, entry: Entry, seed: Item) {
                         val logoUrl = if (im.wills.mirror.data.Settings.logosDetails.value) img(dd.logo) else null
                         val lb = rememberLogo(logoUrl)
                         if (logoUrl != null && lb != null) {
-                            LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = LOGO_SLOT_H, shadowAlpha = .5f)
+                            LateLogo(logoUrl, show = phase != Phase.Opening, instant = false, maxW = 440f, maxH = LOGO_SLOT_H, modifier = Modifier.says(x.title), shadowAlpha = .5f)
                         } else if (logoUrl == null) {
                             T(x.title, if (tv) 64f else 72f, weight = 700, lineHeight = 1.05f, maxLines = 2, modifier = Modifier.align(Alignment.BottomStart).widthIn(max = 820.px))
                         }
@@ -563,7 +563,7 @@ private fun CastCell(nav: Nav, key: String, url: String?, name: String, role: St
         kotlinx.coroutines.delay(150)
         Images.prefetchStill(url, 440.spx.toInt(), 620.spx.toInt(), decode = true)
     }
-    Column(Modifier.width(160.px), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(160.px).item(if (role.isEmpty()) name else "$name, $role") { focus }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(140.px)
                 .trackRect { nav.faceRects[key] = it }
@@ -602,7 +602,7 @@ private fun TextButton(label: String, on: Boolean, tv: Boolean, extra: String? =
     val scale by animateFloatAsState(if (on) 1.07f else 1f, tween(300, easing = Ease), label = "s")
     Box(Modifier.height((if (tv) 64 else 68).px), contentAlignment = Alignment.CenterStart) {
         Row(Modifier.graphicsLayer { scaleX = scale; scaleY = scale; transformOrigin = TransformOrigin(0f, .5f) }, verticalAlignment = Alignment.Bottom) {
-            T(label, if (tv) 44f else 46f, weight = if (on) 400 else 300, colorProducer = { color })
+            T(label, if (tv) 44f else 46f, weight = if (on) 400 else 300, colorProducer = { color }, modifier = Modifier.item(label) { on })
             // "Resume" on a series: the episode, smaller and grey
             if (extra != null) T(extra, 26f, weight = 400, color = Ink45, modifier = Modifier.padding(start = 14.px, bottom = 7.px))
         }

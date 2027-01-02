@@ -62,7 +62,7 @@ fun UpdatePrompt(hidden: Boolean) {
                         val on = n == Updater.choice.intValue
                         val sc by animateFloatAsState(if (on) 1.07f else 1f, tween(250, easing = Ease), label = "ub")
                         T(l, 38f, weight = if (on) 400 else 300, color = if (on) Color.White else Ink45,
-                            modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) })
+                            modifier = Modifier.graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = TransformOrigin(0f, .5f) }.item(l) { on })
                     }
                 }
             }

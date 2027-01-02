@@ -61,7 +61,7 @@ fun Rail(
     LaunchedEffect(shift) { tx.animateTo(-shift * step, tween(RAIL_MS + 140, easing = RailEase)) }
     val w = window ?: ((shift - per)..(shift + 2 * per - 1))
     Box(modifier.size((width + 2 * pad).px, (height + 2 * pad).px).graphicsLayer { clip = true }) {
-        Box(Modifier.offset(pad.px, pad.px).graphicsLayer { translationX = tx.value.spx }) {
+        Box(Modifier.offset(pad.px, pad.px).stands().graphicsLayer { translationX = tx.value.spx }) {
             for (i in w) {
                 if (i < 0 || i >= count) continue
                 // keyed by index, so sliding the window reuses each poster instead of recomposing every slot
@@ -110,7 +110,7 @@ fun Poster(it: Item, w: Float, h: Float, lit: Boolean, near: Boolean = true, lit
     val scale by animateFloatAsState(if (lit) litScale else 1f, tween(300, easing = Ease), label = "ps")
     Box(
         Modifier.zIndex(if (lit) 2f else 0f).size(w.px, h.px)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer { scaleX = scale; scaleY = scale }.item(it.said()) { lit }
             .outline(Library.outline.value && outlined && lit, 4f, 4f)
             .clip(RoundedCornerShape(4.px))
             .background(Color(0xFF111111))

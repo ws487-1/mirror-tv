@@ -5,7 +5,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import im.wills.mirror.ui.GreetPhase
 import im.wills.mirror.ui.Greeting
 import im.wills.mirror.ui.Nav
@@ -81,7 +83,8 @@ abstract class OfflineTest(private val before: Boolean) {
         rule.mainClock.autoAdvance = false
         im.wills.mirror.data.Settings.saverAfter.value = 0 // left alone this long, the screensaver would take the press
         until("the message") { says("Can't connect") }
-        check(says("Trying again in") && says("Retry"))
+        check(says("Trying again in"))
+        rule.onNodeWithContentDescription("Retry").assertIsFocused() // the button, as anything outside Mirror sees it (ui/Outside.kt)
         if (System.getenv("MIRROR_SHOTS") != null && android.os.Build.VERSION.SDK_INT > 30) {
             pause(1000)
             val b = rule.onRoot().captureToImage().asAndroidBitmap()
