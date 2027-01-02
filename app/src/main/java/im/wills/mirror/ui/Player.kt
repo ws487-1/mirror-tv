@@ -635,7 +635,9 @@ fun PlayerScreen(nav: Nav, entry: Entry, args: SourcesArgs) {
                 error != null -> "error"; !firstFrame -> "loading"; !playing -> "paused"; buffering -> "buffering"; else -> "playing"
             }).put("position", pos).put("length", total).put("error", error ?: "")
                 .put("source", stream?.let { s -> (s.addon + " · " + s.name + " · " + s.title).replace(Regex("\\s+"), " ").take(200) } ?: "")
-        }, play = ::setPlaying, otherSource = ::otherSource)
+        }, play = ::setPlaying, otherSource = ::otherSource,
+            tracks = { k -> engine?.let { if (k == "subs") it.subs() else it.audio() }.orEmpty() },
+            select = { k, id -> engine?.let { if (k == "subs") it.selectSub(id) else it.selectAudio(id) } })
         Voice.player = link
         // the next player is there before this one goes
         onDispose { if (Voice.player === link) { Voice.player = null; Voice.report(false, "The player was closed") } }

@@ -138,6 +138,98 @@ class VoiceTest : ShotBase() {
         server.stop(0)
     }
 
+    private fun works(url: String, part: String = "") {
+        link(url); until("$url is done") { request().getString("state") != "working" }
+        check(request().getString("state") == "done" && part in request().getString("note")) { "$url: ${status()}" }
+    }
+
+    /** Pages, the Library, something at random, subtitles and audio. */
+    @Test fun more() {
+        rule.mainClock.autoAdvance = false
+        val server = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { x ->
+            val body = """{"streams":[{"name":"Fake 1080p","title":"Source a 2 GB","url":"https://example.invalid/a.mkv?key=secret"}]}""".toByteArray()
+            x.sendResponseHeaders(200, body.size.toLong()); x.responseBody.use { it.write(body) }
+        }
+        server.start()
+        PlayerHooks.engine = { _, s -> FakeEngine().also { engines += s?.url to it } }
+        ui { Addons.list.clear(); Library.clearWatched(); Library.clearSaved(rule.activity); Settings.skipSegments.value = "off" }
+
+        // pages, one straight after another
+        for (p in listOf("library", "explore", "search", "settings", "addons", "home")) {
+            works("mirror://open?page=$p"); check(status().getString("screen") == p) { "$p: ${status()}" }
+            check(nav.stack.size == if (p == "home") 1 else 2) { nav.stack.map { it.screen } }
+        }
+        fails("mirror://open?page=garage", "no page called garage"); fails("mirror://open", "none is open"); fails("mirror://open?title=qqzzxxqqzzxx", "couldn't find")
+        check(status().getString("screen") == "home")
+        val skip = Settings.skipDetails.value
+        ui { Settings.skipDetails.value = true } // a title's page opens whatever Settings say
+        works("mirror://open?title=severance&type=tv"); pause(1500); pic("voice-4-title")
+        status().let { check(it.getString("screen") == "title" && it.getString("title") == "Severance") { it } }
+        ui { Settings.skipDetails.value = skip }
+        works("mirror://open?title=severance&type=tv", "Already open")
+
+        // the Library: the title that's open, then by name
+        works("mirror://library?do=add", "Added Severance"); check(Library.saved.single().title == "Severance")
+        works("mirror://library?do=add&title=severance", "already"); check(Library.saved.size == 1)
+        works("mirror://open?page=episodes"); check(status().getString("screen") == "episodes")
+        works("mirror://library?do=add&title=Dune&year=1984&type=movie"); works("mirror://library?do=add&title=Dune&year=2021&type=movie")
+        fails("mirror://library?do=remove&title=dune", "more than one"); check(Library.saved.size == 3)
+        works("mirror://open?page=library"); pause(1000); pic("voice-5-library")
+        works("mirror://library?do=remove&title=dune&year=1984", "Removed Dune"); pause(1000); pic("voice-6-removed")
+        check(Library.saved.map { it.title + it.year } == listOf("Dune2021", "Severance2022")) { Library.saved.map { it.title + it.year } }
+        works("mirror://library?do=remove&title=Jaws", "isn't in your Library"); fails("mirror://library?title=Dune", "add or remove"); fails("mirror://library?do=add", "none is open")
+        works("mirror://open?person=tom%20hanks"); pause(1000); pic("voice-7-person"); check(status().getString("screen") == "person")
+        fails("mirror://open?page=episodes&title=Dune&type=movie", "no episodes")
+
+        // at random
+        fails("mirror://random", "no addons")
+        ui { Addons.list += Addon("http://127.0.0.1:${server.address.port}/manifest.json", "Fake", emptyList(), true, null) }
+        fails("mirror://random?genre=knitting", "no genre called knitting"); fails("mirror://random?from=library&genre=western", "Nothing in your Library fits")
+        fails("mirror://subtitles?lang=off", "Nothing is playing")
+        val seen = ArrayList<String>()
+        fun random(q: String, ok: (JSONObject) -> Boolean) {
+            val n = engines.size
+            link("mirror://random$q"); until("random$q", 60_000) { engines.size > n && player() != null || request().getString("state") == "failed" }
+            check(request().getString("state") == "working") { status() }
+            picture(); check(request().getString("state") == "done" && ok(player()!!)) { status() }
+            seen += player()!!.getString("title")
+        }
+        random("?from=library&type=movie") { it.getString("title") == "Dune" }
+        random("?from=library") { it.getString("title") == "Severance" && it.getInt("episode") == 1 } // not the same one again
+        random("?genre=science%20fiction&type=movie") { it.getString("type") == "movie" }
+        random("?genre=heist") { true }
+        random("") { true }
+        check(seen.toSet().size == 5) { seen }
+
+        // what's playing can be saved too; subtitles and audio
+        ui { Library.clearSaved(rule.activity) }; works("mirror://library?do=add"); check(Library.saved.single().title == seen.last())
+        val e = engines.last().second
+        works("mirror://subtitles"); check(e.subSel == "0") { e.subSel }; pause(300); pic("voice-8-subtitles")
+        check(player()!!.getString("subtitles") == "English" && player()!!.getString("audio") == "English") { status() }
+        works("mirror://subtitles?lang=es", "Spanish"); works("mirror://subtitles?lang=English%20SDH", "SDH"); works("mirror://subtitles?lang=next", "Spanish")
+        fails("mirror://subtitles?lang=Klingon", "no Klingon subtitles, only English"); check(e.subSel == "2")
+        works("mirror://subtitles?lang=off", "off"); check(e.subSel == "off" && player()!!.getString("subtitles") == "Off")
+        works("mirror://audio?lang=commentary"); check(e.audioSel == "2"); works("mirror://audio?lang=english"); check(e.audioSel == "0")
+        works("mirror://audio?lang=Dolby%20Digital"); check(e.audioSel == "1"); works("mirror://audio"); check(e.audioSel == "2")
+        check(!e.released)
+
+        // a page opens over what's playing, which stops
+        works("mirror://open?page=library"); check(e.released && player() == null && status().getString("screen") == "library")
+        server.stop(0)
+    }
+
+    @Test fun tracks() {
+        fun t(id: Int, label: String, detail: String = "", lang: String = "", on: Boolean = false) = im.wills.mirror.ui.TrackOpt("$id", label, on, detail, lang)
+        fun no(part: String, f: () -> Unit) { val m = runCatching(f).exceptionOrNull()?.message; check(m != null && part in m) { "$m" } }
+        val subs = listOf(t(1, "English", "Embedded · SRT · Forced", "English"), t(2, "SDH · English", "", "English"), t(3, "Full", "Embedded · PGS", "English"), t(4, "Français", "", "French"))
+        check(Voice.choose(subs, "english", true).id == "3" && Voice.choose(subs, "forced", true).id == "1" && Voice.choose(subs, "english sdh", true).id == "2")
+        check(Voice.choose(subs, "fr", true).id == "4" && Voice.choose(subs, "on", true).id == "3" && Voice.choose(subs, "next", true).id == "1")
+        no("only English, French") { Voice.choose(subs, "german", true) }; no("has no subtitles") { Voice.choose(emptyList(), "on", true) }
+        val audio = listOf(t(1, "Surround 5.1", "Dolby Digital · 5.1", "Japanese", on = true))
+        check(Voice.choose(audio, "japanese", false).id == "1"); no("only audio track") { Voice.choose(audio, "next", false) }; no("no English audio, only Japanese") { Voice.choose(audio, "english", false) }
+    }
+
     @Test fun titles() {
         fun item(id: Int, t: String, y: String) = Item(id, "tv", t, y, "", null, null, 0.0, emptyList(), emptyList())
         val l = listOf(item(1, "Bones and All", "2022"), item(2, "Bones", "2005"), item(3, "Bones", "1990"))

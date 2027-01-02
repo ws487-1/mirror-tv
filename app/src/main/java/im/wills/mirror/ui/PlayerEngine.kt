@@ -44,8 +44,9 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** One audio or subtitle choice. id "off" turns subtitles off. [detail] is the second line (codec, channels, kind). */
-class TrackOpt(val id: String, val label: String, val selected: Boolean, val detail: String = "")
+/** One audio or subtitle choice. id "off" turns subtitles off. [detail] is the second line (codec, channels, kind);
+ *  [lang] is its language in English when known, also when [label] doesn't say. */
+class TrackOpt(val id: String, val label: String, val selected: Boolean, val detail: String = "", val lang: String = "")
 
 /** One subtitle on screen: text, or a picture (PGS / VobSub) placed by fractions of the frame. */
 class SubCue(val text: String?, val bmp: android.graphics.Bitmap? = null, val x: Float = .5f, val y: Float = .9f, val w: Float = 0f, val h: Float = 0f)
@@ -110,6 +111,9 @@ private fun langName(code: String?): String? {
     if (code.isNullOrBlank() || code == "und") return null
     return Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code }
 }
+
+/** VLC calls a track "Surround - [English]". */
+private fun vlcLang(name: String) = name.substringAfterLast(" - [", "").removeSuffix("]")
 
 private fun channels(n: Int) = when (n) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> if (n > 0) "$n ch" else null }
 
@@ -304,7 +308,7 @@ class ExoEngine(ctx: Context, private val s: Stream, startMs: Long = 0L, val ret
             for (i in 0 until g.length) {
                 if (!g.isTrackSupported(i)) continue
                 val (l, d) = label(g.getTrackFormat(i))
-                out += TrackOpt("${out.size}", l, g.isTrackSelected(i), d) to (g to i)
+                out += TrackOpt("${out.size}", l, g.isTrackSelected(i), d, langName(g.getTrackFormat(i).language).orEmpty()) to (g to i)
             }
         }
         return out
@@ -510,11 +514,11 @@ class VlcEngine(ctx: Context, private val s: Stream, startMs: Long) : Engine {
         audioList = tracks.mapIndexed { n, t ->
             val a = found.getOrNull(n)
             TrackOpt(t.id.toString(), t.name.substringBefore(" - [").ifBlank { "Audio ${n + 1}" }, t.id == cur,
-                listOfNotNull(vlcCodec(a?.codec), a?.channels?.let { channels(it) }, a?.rate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" }).joinToString(" · "))
+                listOfNotNull(vlcCodec(a?.codec), a?.channels?.let { channels(it) }, a?.rate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" }).joinToString(" · "), vlcLang(t.name))
         }
         val sub = p.spuTrack
         subList = listOf(TrackOpt("off", "Off", sub < 0)) + (p.spuTracks ?: emptyArray()).filter { it.id >= 0 }.map {
-            TrackOpt(it.id.toString(), it.name.substringBefore(" - [").ifBlank { "Subtitles" }, it.id == sub, "Embedded")
+            TrackOpt(it.id.toString(), it.name.substringBefore(" - [").ifBlank { "Subtitles" }, it.id == sub, "Embedded", vlcLang(it.name))
         }
         val v = p.currentVideoTrack
         val a = found.getOrNull(tracks.indexOfFirst { it.id == cur }) ?: found.firstOrNull()
@@ -544,11 +548,11 @@ class VlcEngine(ctx: Context, private val s: Stream, startMs: Long) : Engine {
     override fun audio() = audioList
     override fun subs() = subList
     override fun selectAudio(id: String) {
-        audioList = audioList.map { TrackOpt(it.id, it.label, it.id == id, it.detail) }
+        audioList = audioList.map { TrackOpt(it.id, it.label, it.id == id, it.detail, it.lang) }
         vlc { it.setAudioTrack(id.toInt()) }
     }
     override fun selectSub(id: String) {
-        subList = subList.map { TrackOpt(it.id, it.label, it.id == id, it.detail) }
+        subList = subList.map { TrackOpt(it.id, it.label, it.id == id, it.detail, it.lang) }
         vlc { it.setSpuTrack(if (id == "off") -1 else id.toInt()) }
     }
     override fun setSpeed(s: Float) { speed = s; vlc { if (settled) it.setRate(s) } }
